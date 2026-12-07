@@ -1,3 +1,4 @@
+import { Announcement } from '../entities/Announcement';
 export declare class AdminService {
     private studentRepo;
     private residentRepo;
@@ -10,6 +11,12 @@ export declare class AdminService {
     private roomChangeRepo;
     private complaintRepo;
     private allocRepo;
+    private roomRepo;
+    private floorRepo;
+    private blockRepo;
+    private announcementRepo;
+    private feeRepo;
+    private challanRepo;
     getDashboardStats(): Promise<{
         totalStudents: number;
         totalResidents: number;
@@ -102,5 +109,95 @@ export declare class AdminService {
         message: string;
     }>;
     private getHostelById;
+    getResidents(filter?: {
+        isCurrentResident?: string | boolean;
+        hostelId?: number;
+    }): Promise<{
+        residentId: number;
+        studentId: number;
+        studentName: string;
+        cnic: string;
+        rollNumber: string;
+        department: string;
+        hostelId: number;
+        hostelName: string;
+        block: string;
+        room: string;
+        bed: string;
+        checkInDate: string;
+        checkOutDate: string | null;
+        isCurrentResident: boolean;
+        status: string;
+    }[]>;
+    assignResidentChallan(residentId: number, amount: number): Promise<{
+        message: string;
+        challanId: number;
+        challanNumber: string;
+        amount: number;
+        dueDate: string;
+    }>;
+    getApplications(filter?: {
+        status?: string;
+        search?: string;
+    }): Promise<{
+        applicationId: number;
+        id: number;
+        studentId: number;
+        cnic: string;
+        name: string;
+        rollNo: string;
+        rollNumber: string;
+        department: string;
+        province: string;
+        district: string;
+        batch: string;
+        status: string;
+        hostelId: number;
+        hostelName: string;
+        preferenceOrder: number;
+        submittedAt: Date | null;
+        createdAt: Date;
+    }[]>;
+    getRooms(hostelId?: number): Promise<{
+        roomId: number;
+        hostelId: number;
+        hostelName: string;
+        block: string;
+        floor: number;
+        number: string;
+        roomNumber: string;
+        roomType: string;
+        totalBeds: number;
+        isUnderMaintenance: boolean;
+        isActive: boolean;
+    }[]>;
+    getAnnouncements(): Promise<Announcement[]>;
+    createAnnouncement(adminId: number, body: {
+        title: string;
+        content: string;
+        targetAudience?: string;
+    }): Promise<Announcement>;
+    deleteAnnouncement(id: number): Promise<{
+        message: string;
+    }>;
+    getSettings(): Promise<{
+        processingFee: number;
+        hostelFee: number;
+        applicationDeadline: string | null;
+        allocationOpen: boolean;
+        academicYear: string;
+    }>;
+    updateSettings(dto: {
+        allocationOpen?: boolean;
+        applicationDeadline?: string;
+        processingFee?: number;
+        hostelFee?: number;
+    }): Promise<{
+        processingFee: number;
+        hostelFee: number;
+        applicationDeadline: string | null;
+        allocationOpen: boolean;
+        academicYear: string;
+    }>;
 }
 //# sourceMappingURL=admin.service.d.ts.map

@@ -16,7 +16,7 @@ exports.AppDataSource = new typeorm_1.DataSource({
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'SindhDormitoryDb',
     entities: [path_1.default.join(__dirname, '..', 'entities', '*.{ts,js}')],
-    synchronize: true, // Auto-sync schema in dev (matches EF Core EnsureCreated behavior)
+    synchronize: false, // Set to false to use existing database schema without table recreation conflicts
     logging: false,
     charset: 'utf8mb4',
 });

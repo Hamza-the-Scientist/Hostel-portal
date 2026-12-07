@@ -624,20 +624,27 @@ export class AdminApplicationViewComponent implements OnInit {
   }
 
   loadApplications() {
-    // Attempt to load from API.
-    // If backend returns data without student names or returns error, we fall back to robust mock data for presentation.
     this.admin.getApplications().subscribe({
       next: (data) => {
         if (data && data.length > 0) {
-          // If we had a joined payload we could map it here.
-          // For now, assuming standard DTO is just { studentId, hostelId, status }, map mock names to real IDs if needed.
-          this.allApplications.set(this.getMockApplications()); // Fallback for UI demonstration
+          const mapped: ApplicationViewDto[] = data.map((app: any) => ({
+            id: app.id || app.applicationId,
+            cnic: app.cnic || 'N/A',
+            name: app.name || 'Student',
+            rollNo: app.rollNo || app.rollNumber || 'N/A',
+            department: app.department || 'N/A',
+            province: app.province || 'Sindh',
+            district: app.district || 'N/A',
+            batch: app.batch || '2021',
+            status: app.status || 'Submitted',
+          }));
+          this.allApplications.set(mapped);
         } else {
-          this.allApplications.set(this.getMockApplications());
+          this.allApplications.set([]);
         }
       },
       error: () => {
-        this.allApplications.set(this.getMockApplications());
+        this.allApplications.set([]);
       }
     });
   }
@@ -681,16 +688,7 @@ export class AdminApplicationViewComponent implements OnInit {
     });
   }
 
-  // Realistic mock data mapped to the required statuses
   private getMockApplications(): ApplicationViewDto[] {
-    return [
-      { id: 1, cnic: '41304-1234567-1', name: 'Ali Raza', rollNo: 'CS-21-001', department: 'Computer Science', province: 'Sindh', district: 'Hyderabad', batch: '2021', status: 'In Processing' },
-      { id: 2, cnic: '41304-2345678-2', name: 'Sara Khan', rollNo: 'BBA-21-042', department: 'Business Admin', province: 'Sindh', district: 'Karachi', batch: '2021', status: 'Not Processed' },
-      { id: 3, cnic: '41304-3456789-3', name: 'Hassan Ali', rollNo: 'EE-20-015', department: 'Electrical Eng', province: 'Sindh', district: 'Sukkur', batch: '2020', status: 'Room Allocated' },
-      { id: 4, cnic: '41304-4567890-4', name: 'Fatima Ahmed', rollNo: 'MBBS-22-099', department: 'Medicine', province: 'Sindh', district: 'Larkana', batch: '2022', status: 'Allocation Complete' },
-      { id: 5, cnic: '41304-5678901-5', name: 'Usman Tariq', rollNo: 'CS-21-012', department: 'Computer Science', province: 'Punjab', district: 'Lahore', batch: '2021', status: 'Room Not Assigned' },
-      { id: 6, cnic: '41304-6789012-6', name: 'Zainab Bibi', rollNo: 'ENG-21-004', department: 'English Lit', province: 'Sindh', district: 'Jamshoro', batch: '2021', status: 'Allocation Complete' },
-      { id: 7, cnic: '41304-7890123-7', name: 'Ahmed Hassan', rollNo: 'CS-22-031', department: 'Computer Science', province: 'Sindh', district: 'Mirpurkhas', batch: '2022', status: 'In Processing' }
-    ];
+    return [];
   }
 }

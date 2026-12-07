@@ -63,5 +63,11 @@ export declare class StudentService {
             specialAccommodation: string | null;
         };
     }>;
+    getResidency(userId: number): Promise<import("typeorm").ObjectLiteral>;
+    getApplication(userId: number): Promise<import("typeorm").ObjectLiteral>;
+    getMeritResult(userId: number): Promise<{
+        cgpa: number;
+        semester: number;
+    }>;
 }
 //# sourceMappingURL=student.service.d.ts.map

@@ -19,7 +19,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class AdminService {
   private readonly http = inject(HttpClient);
-  private readonly base = `${environment.apiUrl}/api/admin`;
+  private readonly base = `${environment.apiBaseUrl ? environment.apiBaseUrl + '/admin' : environment.apiUrl + '/api/admin'}`;
 
   // Dashboard
   getDashboardStats(): Observable<DashboardStats> {

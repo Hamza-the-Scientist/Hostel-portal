@@ -88,6 +88,100 @@ class AdminController {
             next(error);
         }
     }
+    static async getResidents(req, res, next) {
+        try {
+            const { isCurrentResident, hostelId } = req.query;
+            const residents = await adminService.getResidents({
+                isCurrentResident: isCurrentResident,
+                hostelId: hostelId ? parseInt(hostelId, 10) : undefined,
+            });
+            res.json(residents);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async assignResidentChallan(req, res, next) {
+        try {
+            const residentId = parseInt(req.params.id, 10);
+            const { amount } = req.body;
+            const result = await adminService.assignResidentChallan(residentId, Number(amount) || 0);
+            res.json(result);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async getApplications(req, res, next) {
+        try {
+            const { status, search } = req.query;
+            const applications = await adminService.getApplications({
+                status: status,
+                search: search,
+            });
+            res.json(applications);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async getRooms(req, res, next) {
+        try {
+            const hostelId = req.params.id ? parseInt(req.params.id, 10) : (req.query.hostelId ? parseInt(req.query.hostelId, 10) : undefined);
+            const rooms = await adminService.getRooms(hostelId);
+            res.json(rooms);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async getAnnouncements(req, res, next) {
+        try {
+            const announcements = await adminService.getAnnouncements();
+            res.json(announcements);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async createAnnouncement(req, res, next) {
+        try {
+            const adminId = req.user?.userId || 1;
+            const announcement = await adminService.createAnnouncement(adminId, req.body);
+            res.status(201).json(announcement);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async deleteAnnouncement(req, res, next) {
+        try {
+            const id = parseInt(req.params.id, 10);
+            const result = await adminService.deleteAnnouncement(id);
+            res.json(result);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async getSettings(req, res, next) {
+        try {
+            const settings = await adminService.getSettings();
+            res.json(settings);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async updateSettings(req, res, next) {
+        try {
+            const updated = await adminService.updateSettings(req.body);
+            res.json(updated);
+        }
+        catch (error) {
+            next(error);
+        }
+    }
 }
 exports.AdminController = AdminController;
 //# sourceMappingURL=admin.controller.js.map

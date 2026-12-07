@@ -8,5 +8,14 @@ export declare class AdminController {
     static createHostel(req: Request, res: Response, next: NextFunction): Promise<void>;
     static updateHostel(req: Request, res: Response, next: NextFunction): Promise<void>;
     static deleteHostel(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getResidents(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static assignResidentChallan(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getApplications(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getRooms(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getAnnouncements(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static createAnnouncement(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static deleteAnnouncement(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getSettings(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static updateSettings(req: Request, res: Response, next: NextFunction): Promise<void>;
 }
 //# sourceMappingURL=admin.controller.d.ts.map

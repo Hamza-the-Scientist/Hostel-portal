@@ -60,7 +60,7 @@ class HostelService {
                 ? 'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=1200&q=80'
                 : 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=1200&q=80');
         }
-        const eligibilityList = hostel.eligibilityRules ? hostel.eligibilityRules.map((e) => e.ruleName) : [];
+        const eligibilityList = hostel.eligibilityRules ? hostel.eligibilityRules.map((e) => `${e.mode} ${e.ruleType}: ${e.values ? e.values.join(', ') : ''}`) : [];
         if (eligibilityList.length === 0 && hostel.eligibilityRequirement) {
             eligibilityList.push(hostel.eligibilityRequirement);
         }

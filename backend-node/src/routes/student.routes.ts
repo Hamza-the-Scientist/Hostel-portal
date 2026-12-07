@@ -8,5 +8,8 @@ router.use(authenticateJWT);
 
 router.get('/profile', requireRole('Student'), StudentController.getProfile);
 router.put('/profile', requireRole('Student'), StudentController.updateProfile);
+router.get('/residency', requireRole('Student'), StudentController.getResidency);
+router.get('/application', requireRole('Student'), StudentController.getApplication);
+router.get('/merit-result', requireRole('Student'), StudentController.getMeritResult);
 
 export default router;

@@ -97,6 +97,46 @@ class StudentService {
         await this.profileRepo.save(profile);
         return this.getProfile(userId);
     }
+    // New method: fetch active residency for a student
+    async getResidency(userId) {
+        const residentRepo = database_1.AppDataSource.getRepository('Resident');
+        const resident = await residentRepo.findOne({
+            where: { isCurrentResident: true, studentId: userId },
+            relations: ['allocation', 'allocation.student'],
+        });
+        if (!resident) {
+            throw { status: 404, message: 'No active residency found.' };
+        }
+        return resident;
+    }
+    // New method: fetch latest application for a student
+    async getApplication(userId) {
+        const applicationRepo = database_1.AppDataSource.getRepository('Application');
+        const application = await applicationRepo.findOne({
+            where: { studentId: userId },
+            order: { createdAt: 'DESC' },
+            relations: ['preferences', 'allocations'],
+        });
+        if (!application) {
+            throw { status: 404, message: 'Application not found.' };
+        }
+        return application;
+    }
+    // New method: compute merit result (CGPA & semester)
+    async getMeritResult(userId) {
+        const student = await this.studentRepo.findOne({
+            where: { userId },
+            relations: ['universityRecord'],
+        });
+        if (!student) {
+            throw { status: 404, message: 'Student not found.' };
+        }
+        const record = student.universityRecord;
+        return {
+            cgpa: record?.cgpa ?? 0.0,
+            semester: record?.semester ?? 1,
+        };
+    }
 }
 exports.StudentService = StudentService;
 //# sourceMappingURL=student.service.js.map

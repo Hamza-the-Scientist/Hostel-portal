@@ -60,11 +60,19 @@ export interface StudentDto {
 export interface ResidentDto {
   residentId?: number;
   studentId: number;
+  studentName?: string;
+  cnic?: string;
+  rollNumber?: string;
+  department?: string;
   hostelId: number;
+  hostelName?: string;
   block: string;
   room: string;
-  bed: number;
+  bed: string | number;
   status: string;
+  checkInDate?: string;
+  checkOutDate?: string | null;
+  isCurrentResident?: boolean;
 }
 
 export interface ApplicationDto {

@@ -697,33 +697,37 @@ export const seedDatabase = async (): Promise<void> => {
             preferenceOrder: 1,
           });
           await preferenceRepo.save(pref);
+        }
+      }
 
-          // If Status is 'Allocated', create Allocation & Resident records
-          if (acc.status === 'Allocated') {
-            const bed = firstBedMap.get(targetHostel.hostelId);
-            if (bed) {
-              let alloc = await allocationRepo.findOne({ where: { studentId: student.studentId } });
-              if (!alloc) {
-                alloc = allocationRepo.create({
-                  applicationId: app.applicationId,
-                  studentId: student.studentId,
-                  bedId: bed.bedId,
-                  allocatedAt: new Date(),
-                  isActive: true,
-                });
-                await allocationRepo.save(alloc);
+      // If Status is 'Allocated', ensure Allocation & Resident records always exist
+      if (acc.status === 'Allocated') {
+        const targetHostel = hostelMap.get(acc.hostelName);
+        const bed = (targetHostel ? firstBedMap.get(targetHostel.hostelId) : null) || (await bedRepo.findOne({ where: {} }));
+        if (bed && app) {
+          let alloc = await allocationRepo.findOne({ where: { studentId: student.studentId } });
+          if (!alloc) {
+            alloc = allocationRepo.create({
+              applicationId: app.applicationId,
+              studentId: student.studentId,
+              bedId: bed.bedId,
+              allocatedAt: new Date(),
+              isActive: true,
+            });
+            await allocationRepo.save(alloc);
+          }
 
-                let resRec = await residentRepo.findOne({ where: { allocationId: alloc.allocationId } });
-                if (!resRec) {
-                  resRec = residentRepo.create({
-                    allocationId: alloc.allocationId,
-                    checkInDate: '2025-09-01',
-                    isCurrentResident: true,
-                  });
-                  await residentRepo.save(resRec);
-                }
-              }
-            }
+          let resRec = await residentRepo.findOne({ where: { allocationId: alloc.allocationId } });
+          if (!resRec) {
+            resRec = residentRepo.create({
+              allocationId: alloc.allocationId,
+              checkInDate: '2025-09-01',
+              isCurrentResident: true,
+            });
+            await residentRepo.save(resRec);
+          } else if (!resRec.isCurrentResident) {
+            resRec.isCurrentResident = true;
+            await residentRepo.save(resRec);
           }
         }
       }
