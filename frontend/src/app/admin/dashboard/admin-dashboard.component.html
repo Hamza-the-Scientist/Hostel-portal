@@ -18,7 +18,9 @@
   <div class="cards-grid" *ngIf="stats() as s">
 
     <!-- Total Students -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/students')"
+      (keydown.enter)="navigateTo('/admin/students')">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -38,7 +40,9 @@
     </div>
 
     <!-- Total Residents -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/residents')"
+      (keydown.enter)="navigateTo('/admin/residents')">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -56,7 +60,9 @@
     </div>
 
     <!-- Total Applicants -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/applications')"
+      (keydown.enter)="navigateTo('/admin/applications')">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -76,7 +82,9 @@
     </div>
 
     <!-- Available Seats -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/rooms', { filter: 'vacant' })"
+      (keydown.enter)="navigateTo('/admin/rooms', { filter: 'vacant' })">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -93,7 +101,9 @@
     </div>
 
     <!-- Pending Applications -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/applications', { status: 'pending' })"
+      (keydown.enter)="navigateTo('/admin/applications', { status: 'pending' })">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -111,7 +121,9 @@
     </div>
 
     <!-- Pending Payments -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/payments', { status: 'pending' })"
+      (keydown.enter)="navigateTo('/admin/payments', { status: 'pending' })">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -129,7 +141,9 @@
     </div>
 
     <!-- Room Change Requests -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/room-changes')"
+      (keydown.enter)="navigateTo('/admin/room-changes')">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -147,7 +161,9 @@
     </div>
 
     <!-- Open Complaints -->
-    <div class="metric-card">
+    <div class="metric-card metric-card--clickable" role="link" tabindex="0"
+      (click)="navigateTo('/admin/complaints', { status: 'open' })"
+      (keydown.enter)="navigateTo('/admin/complaints', { status: 'open' })">
       <div class="metric-card__header">
         <span class="metric-card__icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

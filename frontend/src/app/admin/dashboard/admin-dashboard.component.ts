@@ -1,5 +1,6 @@
 import { Component, inject, OnInit, ChangeDetectorRef, signal } from '@angular/core';
 import { CommonModule, AsyncPipe, DatePipe } from '@angular/common';
+import { Router } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -18,6 +19,7 @@ export class AdminDashboardComponent implements OnInit {
   private admin = inject(AdminService);
   private snack = inject(MatSnackBar);
   private cdr = inject(ChangeDetectorRef);
+  private router = inject(Router);
 
   // Initial default stats so cards display instantly without flickering or waiting
   readonly stats = signal<DashboardStats>({
@@ -65,6 +67,10 @@ export class AdminDashboardComponent implements OnInit {
         this.cdr.markForCheck();
       }
     });
+  }
+
+  navigateTo(path: string, queryParams?: Record<string, string>) {
+    this.router.navigate([path], queryParams ? { queryParams } : undefined);
   }
 
   toggle(open: boolean) {

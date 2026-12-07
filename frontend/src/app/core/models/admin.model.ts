@@ -39,6 +39,161 @@ export interface RoomDto {
   isUnderMaintenance?: boolean;
 }
 
+/** Computed from bed + allocation data on the server. */
+export type RoomStatus = 'Vacant' | 'Partial' | 'Full' | 'Maintenance';
+
+/** GET /api/admin/rooms/hostels */
+export interface RoomHostelSummaryDto {
+  hostelId: number;
+  name: string;
+  gender: string;
+  isActive: boolean;
+  totalRooms: number;
+  totalBeds: number;
+  occupiedBeds: number;
+  vacantBeds: number;
+  maintenanceBeds: number;
+  vacantRooms: number;
+  partialRooms: number;
+  fullRooms: number;
+  maintenanceRooms: number;
+}
+
+/** GET /api/admin/rooms */
+export interface RoomOverviewDto {
+  roomId: number;
+  roomNumber: string;
+  roomType: string;
+  hostelId: number | null;
+  hostelName: string;
+  hostelGender: string;
+  blockId: number | null;
+  block: string;
+  floorId: number | null;
+  floor: number | null;
+  capacity: number;
+  maintenanceBeds: number;
+  usableBeds: number;
+  occupiedCount: number;
+  vacantBeds: number;
+  isUnderMaintenance: boolean;
+  status: RoomStatus;
+}
+
+export interface BedOccupantDto {
+  studentId: number;
+  name: string;
+  rollNumber: string;
+  department: string;
+  allocationId: number;
+  residentId: number | null;
+  checkInDate: string | null;
+}
+
+export interface BedDetailDto {
+  bedId: number;
+  bedLabel: string;
+  status: 'Available' | 'Occupied' | 'Reserved' | 'Maintenance';
+  isOccupied: boolean;
+  occupant: BedOccupantDto | null;
+}
+
+/** GET /api/admin/rooms/:roomId */
+export interface RoomDetailDto extends RoomOverviewDto {
+  beds: BedDetailDto[];
+}
+
+/** GET /api/admin/students/:studentId/details */
+export interface StudentDetailDto {
+  studentId: number;
+  name: string;
+  cnic: string;
+  rollNumber: string;
+  gender: string;
+  dateOfBirth: string | null;
+  email: string | null;
+  phoneNumber: string | null;
+  department: string | null;
+  program: string | null;
+  semester: number | null;
+  academicYear: string | null;
+  cgpa: number | null;
+  district: string | null;
+  province: string | null;
+  guardianName: string | null;
+  guardianPhone: string | null;
+  guardianRelation: string | null;
+  emergencyContact: string | null;
+  bloodGroup: string | null;
+  permanentAddress: string | null;
+  city: string | null;
+  residency: {
+    allocationId: number;
+    residentId: number | null;
+    hostelId: number | null;
+    hostel: string | null;
+    block: string | null;
+    floor: number | null;
+    roomId: number | null;
+    room: string | null;
+    bed: string | null;
+    checkInDate: string | null;
+    checkOutDate: string | null;
+    allocatedAt: string | null;
+  } | null;
+  residencyStatus: string;
+}
+
+/** GET /api/admin/payments */
+export interface PaymentRecordDto {
+  feeId: number;
+  applicationId: number;
+  studentId: number | null;
+  studentName: string;
+  rollNumber: string;
+  cnic: string;
+  department: string;
+  amount: number;
+  status: string;
+  dueDate: string;
+  challanNumber: string | null;
+  paidAt: string | null;
+  transactionRef: string | null;
+  createdAt: string;
+}
+
+/** GET /api/admin/room-changes */
+export interface RoomChangeRecordDto {
+  requestId: number;
+  residentId: number;
+  studentId: number | null;
+  studentName: string;
+  rollNumber: string;
+  currentHostel: string | null;
+  currentRoom: string | null;
+  currentBed: string | null;
+  requestedHostel: string | null;
+  requestedRoom: string | null;
+  reason: string | null;
+  status: string;
+  createdAt: string;
+}
+
+/** GET /api/admin/complaints */
+export interface ComplaintRecordDto {
+  complaintId: number;
+  residentId: number;
+  studentId: number | null;
+  studentName: string;
+  rollNumber: string;
+  hostel: string | null;
+  room: string | null;
+  category: string;
+  description: string;
+  status: string;
+  createdAt: string;
+}
+
 export interface EligibilityRuleDto {
   ruleId?: number;
   field: string;

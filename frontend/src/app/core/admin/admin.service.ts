@@ -13,7 +13,14 @@ import {
   ResidentDto,
   ApplicationDto,
   MeritResultDto,
-  AdminSettingsDto
+  AdminSettingsDto,
+  RoomHostelSummaryDto,
+  RoomOverviewDto,
+  RoomDetailDto,
+  StudentDetailDto,
+  PaymentRecordDto,
+  RoomChangeRecordDto,
+  ComplaintRecordDto
 } from '../models/admin.model';
 
 @Injectable({ providedIn: 'root' })
@@ -62,6 +69,23 @@ export class AdminService {
     return this.http.delete<void>(`${this.base}/hostels/${hostelId}/rooms/${roomId}`);
   }
 
+  // Rooms drill-down (occupancy computed server-side from beds + allocations)
+  getRoomHostelSummary(): Observable<RoomHostelSummaryDto[]> {
+    return this.http.get<RoomHostelSummaryDto[]>(`${this.base}/rooms/hostels`);
+  }
+  getRoomsOverview(filter: { hostelId?: number | null; status?: string; block?: string; floor?: string; search?: string } = {}): Observable<RoomOverviewDto[]> {
+    const params: Record<string, string> = {};
+    if (filter.hostelId) params['hostelId'] = String(filter.hostelId);
+    if (filter.status && filter.status !== 'all') params['status'] = filter.status;
+    if (filter.block && filter.block !== 'all') params['block'] = filter.block;
+    if (filter.floor && filter.floor !== 'all') params['floor'] = filter.floor;
+    if (filter.search && filter.search.trim()) params['search'] = filter.search.trim();
+    return this.http.get<RoomOverviewDto[]>(`${this.base}/rooms`, { params });
+  }
+  getRoomDetail(roomId: number): Observable<RoomDetailDto> {
+    return this.http.get<RoomDetailDto>(`${this.base}/rooms/${roomId}`);
+  }
+
   // Eligibility rules
   getEligibilityRules(hostelId: number): Observable<EligibilityRuleDto[]> {
     return this.http.get<EligibilityRuleDto[]>(`${this.base}/hostels/${hostelId}/eligibility`);
@@ -73,6 +97,24 @@ export class AdminService {
   // Students
   searchStudents(params: any): Observable<StudentDto[]> {
     return this.http.get<StudentDto[]>(`${this.base}/students`, { params });
+  }
+
+  getStudentDetails(studentId: number): Observable<StudentDetailDto> {
+    return this.http.get<StudentDetailDto>(`${this.base}/students/${studentId}/details`);
+  }
+
+  // Payments / Room changes / Complaints
+  getPayments(status?: string | null): Observable<PaymentRecordDto[]> {
+    const params: Record<string, string> = status ? { status } : {};
+    return this.http.get<PaymentRecordDto[]>(`${this.base}/payments`, { params });
+  }
+  getRoomChangeRequests(status?: string | null): Observable<RoomChangeRecordDto[]> {
+    const params: Record<string, string> = status ? { status } : {};
+    return this.http.get<RoomChangeRecordDto[]>(`${this.base}/room-changes`, { params });
+  }
+  getComplaints(status?: string | null): Observable<ComplaintRecordDto[]> {
+    const params: Record<string, string> = status ? { status } : {};
+    return this.http.get<ComplaintRecordDto[]>(`${this.base}/complaints`, { params });
   }
 
   // Residents

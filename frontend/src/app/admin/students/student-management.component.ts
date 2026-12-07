@@ -1,6 +1,6 @@
 // src/app/admin/students/student-management.component.ts
-import { Component, inject, Inject, OnInit } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, inject, Inject, OnInit, signal } from '@angular/core';
+import { CommonModule, DatePipe } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatInputModule } from '@angular/material/input';
@@ -9,13 +9,13 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDialog, MatDialogModule, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { AdminService } from '../../core/admin/admin.service';
-import { StudentDto } from '../../core/models/admin.model';
+import { StudentDetailDto, StudentDto } from '../../core/models/admin.model';
 
-/** Dialog component for displaying student details */
+/** Dialog component for displaying complete student details (reused by Student Management & Rooms Level 3) */
 @Component({
   selector: 'app-student-view-dialog',
   standalone: true,
-  imports: [CommonModule, MatButtonModule, MatDialogModule, MatIconModule],
+  imports: [CommonModule, DatePipe, MatButtonModule, MatDialogModule, MatIconModule],
   template: `
     <div class="student-dialog">
       <div class="dialog-header">
@@ -25,62 +25,156 @@ import { StudentDto } from '../../core/models/admin.model';
             <circle cx="12" cy="7" r="4"></circle>
           </svg>
         </div>
-        <h2>Student Details</h2>
-        <p class="header-subtitle">Complete student information</p>
+        <h2>{{ detail()?.name || data.name || 'Student Details' }}</h2>
+        <p class="header-subtitle">
+          {{ detail()?.rollNumber || data.rollNumber || 'Complete Student & Residency Profile' }}
+        </p>
       </div>
 
       <div class="dialog-body">
-        <div class="detail-grid">
-          <div class="detail-item">
-            <span class="label">
-              <mat-icon class="detail-icon">person</mat-icon>
-              Full Name
-            </span>
-            <span class="value">{{data.name}}</span>
-          </div>
-          <div class="detail-item">
-            <span class="label">
-              <mat-icon class="detail-icon">badge</mat-icon>
-              CNIC
-            </span>
-            <span class="value">{{data.cnic}}</span>
-          </div>
-          <div class="detail-item">
-            <span class="label">
-              <mat-icon class="detail-icon">tag</mat-icon>
-              Roll Number
-            </span>
-            <span class="value">{{data.rollNumber}}</span>
-          </div>
-          <div class="detail-item">
-            <span class="label">
-              <mat-icon class="detail-icon">school</mat-icon>
-              Department
-            </span>
-            <span class="value">{{data.department}}</span>
-          </div>
-          <div class="detail-item">
-            <span class="label">
-              <mat-icon class="detail-icon">calendar_today</mat-icon>
-              Academic Year
-            </span>
-            <span class="value">{{data.academicYear}}</span>
-          </div>
-          <div class="detail-item" *ngIf="data.gender">
-            <span class="label">
-              <mat-icon class="detail-icon">wc</mat-icon>
-              Gender
-            </span>
-            <span class="value">{{data.gender}}</span>
-          </div>
-          <div class="detail-item" *ngIf="data.district">
-            <span class="label">
-              <mat-icon class="detail-icon">location_on</mat-icon>
-              District
-            </span>
-            <span class="value">{{data.district}}</span>
-          </div>
+        <div class="loading-bar" *ngIf="loading()">
+          <div class="loading-bar-inner"></div>
         </div>
+
+        <ng-container *ngIf="detail() as d; else basicTemplate">
+          <!-- Academic & Personal Info -->
+          <div class="section-title">Personal & Academic Information</div>
+          <div class="detail-grid">
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">person</mat-icon>Full Name</span>
+              <span class="value">{{ d.name || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">badge</mat-icon>CNIC</span>
+              <span class="value mono">{{ d.cnic || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">tag</mat-icon>Roll Number</span>
+              <span class="value">{{ d.rollNumber || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">school</mat-icon>Department</span>
+              <span class="value">{{ d.department || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">menu_book</mat-icon>Program</span>
+              <span class="value">{{ d.program || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">calendar_today</mat-icon>Academic Year / Semester</span>
+              <span class="value">{{ d.academicYear || (d.semester ? 'Semester ' + d.semester : '—') }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">location_on</mat-icon>Home District</span>
+              <span class="value">{{ d.district || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">wc</mat-icon>Gender</span>
+              <span class="value">{{ d.gender || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">phone</mat-icon>Phone Number</span>
+              <span class="value">{{ d.phoneNumber || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">email</mat-icon>Email</span>
+              <span class="value">{{ d.email || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">bloodtype</mat-icon>Blood Group</span>
+              <span class="value">{{ d.bloodGroup || '—' }}</span>
+            </div>
+          </div>
+
+          <!-- Guardian & Address -->
+          <div class="section-title">Guardian & Address</div>
+          <div class="detail-grid">
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">supervisor_account</mat-icon>Guardian Name</span>
+              <span class="value">{{ d.guardianName || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">call</mat-icon>Guardian Phone</span>
+              <span class="value">{{ d.guardianPhone || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">family_restroom</mat-icon>Guardian Relation</span>
+              <span class="value">{{ d.guardianRelation || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">emergency</mat-icon>Emergency Contact</span>
+              <span class="value">{{ d.emergencyContact || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">home</mat-icon>Permanent Address</span>
+              <span class="value">{{ d.permanentAddress || '—' }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">location_city</mat-icon>City</span>
+              <span class="value">{{ d.city || '—' }}</span>
+            </div>
+          </div>
+
+          <!-- Hostel Residency -->
+          <div class="section-title">Hostel Residency</div>
+          <div class="detail-grid">
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">verified_user</mat-icon>Residency Status</span>
+              <span class="value">
+                <span class="status-pill" [class.pill-active]="d.residencyStatus === 'Active Resident'">
+                  {{ d.residencyStatus || 'Not Allocated' }}
+                </span>
+              </span>
+            </div>
+            <ng-container *ngIf="d.residency as r">
+              <div class="detail-item">
+                <span class="label"><mat-icon class="detail-icon">apartment</mat-icon>Hostel</span>
+                <span class="value">{{ r.hostel || '—' }}</span>
+              </div>
+              <div class="detail-item">
+                <span class="label"><mat-icon class="detail-icon">domain</mat-icon>Block</span>
+                <span class="value">{{ r.block || '—' }}</span>
+              </div>
+              <div class="detail-item">
+                <span class="label"><mat-icon class="detail-icon">meeting_room</mat-icon>Room</span>
+                <span class="value">{{ r.room || '—' }}</span>
+              </div>
+              <div class="detail-item">
+                <span class="label"><mat-icon class="detail-icon">bed</mat-icon>Bed</span>
+                <span class="value">{{ r.bed || '—' }}</span>
+              </div>
+              <div class="detail-item">
+                <span class="label"><mat-icon class="detail-icon">event</mat-icon>Check-in Date</span>
+                <span class="value">{{ r.checkInDate ? (r.checkInDate | date:'mediumDate') : '—' }}</span>
+              </div>
+            </ng-container>
+          </div>
+        </ng-container>
+
+        <ng-template #basicTemplate>
+          <div class="detail-grid" *ngIf="!loading()">
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">person</mat-icon>Full Name</span>
+              <span class="value">{{data.name}}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">badge</mat-icon>CNIC</span>
+              <span class="value mono">{{data.cnic}}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">tag</mat-icon>Roll Number</span>
+              <span class="value">{{data.rollNumber}}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">school</mat-icon>Department</span>
+              <span class="value">{{data.department}}</span>
+            </div>
+            <div class="detail-item">
+              <span class="label"><mat-icon class="detail-icon">calendar_today</mat-icon>Academic Year</span>
+              <span class="value">{{data.academicYear}}</span>
+            </div>
+          </div>
+        </ng-template>
       </div>
 
       <div class="dialog-footer">
@@ -96,7 +190,7 @@ import { StudentDto } from '../../core/models/admin.model';
     /* ── Header ── */
     .dialog-header {
       background: linear-gradient(135deg, #013828 0%, #015C3A 60%, #017A4A 100%);
-      padding: 2.5rem 1.75rem 1.25rem;
+      padding: 2rem 1.75rem 1.25rem;
       margin: -24px 0 0;
       border-radius: 4px 4px 0 0;
       text-align: center;
@@ -124,27 +218,63 @@ import { StudentDto } from '../../core/models/admin.model';
 
     .header-subtitle {
       margin: 0.25rem 0 0;
-      color: rgba(255, 255, 255, 0.7);
+      color: rgba(255, 255, 255, 0.78);
       font-size: 0.82rem;
       font-weight: 400;
     }
 
     /* ── Body ── */
     .dialog-body {
-      padding: 1.5rem 1.5rem 0.5rem;
+      padding: 1.25rem 1.5rem 0.75rem;
+      max-height: 65vh;
+      overflow-y: auto;
+    }
+
+    .loading-bar {
+      width: 100%;
+      height: 3px;
+      background: #e2e8f0;
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 1rem;
+    }
+    .loading-bar-inner {
+      width: 40%;
+      height: 100%;
+      background: linear-gradient(90deg, #015C3A, #D4AF37);
+      animation: loadSlide 1.2s ease-in-out infinite;
+    }
+    @keyframes loadSlide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(350%); }
+    }
+
+    .section-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #015C3A;
+      margin: 1rem 0 0.5rem;
+      padding-bottom: 0.3rem;
+      border-bottom: 1.5px solid #e2e8f0;
+    }
+    .section-title:first-child {
+      margin-top: 0;
     }
 
     .detail-grid {
       display: flex;
       flex-direction: column;
-      gap: 0.55rem;
+      gap: 0.45rem;
     }
 
     .detail-item {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 0.65rem 0.9rem;
+      gap: 1rem;
+      padding: 0.55rem 0.85rem;
       background: #f7fafc;
       border-radius: 8px;
       border: 1px solid #e2e8f0;
@@ -158,33 +288,53 @@ import { StudentDto } from '../../core/models/admin.model';
     .label {
       display: flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.45rem;
       font-weight: 600;
       color: #4a5568;
-      font-size: 0.88rem;
+      font-size: 0.84rem;
+      flex-shrink: 0;
     }
 
     .detail-icon {
-      font-size: 18px;
-      width: 18px;
-      height: 18px;
+      font-size: 17px;
+      width: 17px;
+      height: 17px;
       color: #015C3A;
     }
 
     .value {
       color: #1a202c;
       font-weight: 500;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
       text-align: right;
+      word-break: break-word;
+    }
+
+    .mono {
+      font-family: 'Consolas', 'Monaco', monospace;
+    }
+
+    .status-pill {
+      display: inline-block;
+      padding: 0.2rem 0.65rem;
+      border-radius: 16px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: #edf2f7;
+      color: #4a5568;
+    }
+    .pill-active {
+      background: #e6ffed;
+      color: #22543d;
     }
 
     /* ── Footer ── */
     .dialog-footer {
       display: flex;
       justify-content: flex-end;
-      padding: 1rem 1.5rem 0.25rem;
+      padding: 0.9rem 1.5rem 0.25rem;
       border-top: 1px solid #e2e8f0;
-      margin-top: 0.5rem;
+      margin-top: 0.25rem;
       margin-bottom: 0.5rem;
     }
 
@@ -208,8 +358,27 @@ import { StudentDto } from '../../core/models/admin.model';
     }
   `]
 })
-export class StudentViewDialogComponent {
-  constructor(@Inject(MAT_DIALOG_DATA) public data: StudentDto) { }
+export class StudentViewDialogComponent implements OnInit {
+  private admin = inject(AdminService);
+  detail = signal<StudentDetailDto | null>(null);
+  loading = signal(false);
+
+  constructor(@Inject(MAT_DIALOG_DATA) public data: Partial<StudentDto> & { studentId?: number }) {}
+
+  ngOnInit() {
+    if (this.data?.studentId) {
+      this.loading.set(true);
+      this.admin.getStudentDetails(this.data.studentId).subscribe({
+        next: (d) => {
+          this.detail.set(d);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loading.set(false);
+        }
+      });
+    }
+  }
 }
 
 /** Main component for student management */
@@ -708,7 +877,6 @@ export class StudentManagementComponent implements OnInit {
     this.loading = true;
     this.admin.searchStudents(this.filterForm.value).subscribe({
       next: (data) => {
-        console.log('Students API Raw Response:', data);
         this.students = [...data];
         this.loading = false;
         this.searched = true;
@@ -729,7 +897,8 @@ export class StudentManagementComponent implements OnInit {
 
   view(student: StudentDto) {
     this.dialog.open(StudentViewDialogComponent, {
-      width: '520px',
+      width: '560px',
+      maxWidth: '95vw',
       data: student
     });
   }

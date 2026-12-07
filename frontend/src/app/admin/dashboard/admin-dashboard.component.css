@@ -71,6 +71,22 @@
   border-color: var(--color-primary);
 }
 
+.metric-card--clickable {
+  cursor: pointer;
+}
+
+.metric-card--clickable:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 10px 24px rgba(1, 56, 40, 0.14);
+  border-color: var(--color-primary);
+}
+
+.metric-card--clickable:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+  box-shadow: 0 10px 24px rgba(1, 56, 40, 0.14);
+}
+
 .metric-card__header {
   display: flex;
   align-items: center;

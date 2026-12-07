@@ -1,5 +1,6 @@
 import { Component, inject, OnInit, ChangeDetectorRef, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { ActivatedRoute } from '@angular/router';
 import { ReactiveFormsModule, FormControl } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatIconModule } from '@angular/material/icon';
@@ -273,6 +274,7 @@ export class AdminApplicationDetailDialogComponent {
         <div class="filter-box">
           <select [formControl]="statusControl" class="status-select">
             <option value="All Statuses">All Statuses</option>
+            <option value="pending">Pending (All Uncompleted)</option>
             <option value="Not Processed">Not Processed</option>
             <option value="In Processing">In Processing</option>
             <option value="Room Allocated">Room Allocated</option>
@@ -600,6 +602,7 @@ export class AdminApplicationViewComponent implements OnInit {
   private admin = inject(AdminService);
   private cdr = inject(ChangeDetectorRef);
   private dialog = inject(MatDialog);
+  private route = inject(ActivatedRoute);
 
   searchControl = new FormControl('');
   statusControl = new FormControl('All Statuses');
@@ -610,8 +613,14 @@ export class AdminApplicationViewComponent implements OnInit {
   allApplications = signal<ApplicationViewDto[]>([]);
   displayed = ['cnic', 'name', 'rollNo', 'department', 'status', 'actions'];
 
-  // Combine real backend search logic with mock fallback
   ngOnInit() {
+    this.route.queryParams.subscribe(params => {
+      const st = (params['status'] || '').trim();
+      const targetStatus = st.toLowerCase() === 'pending' ? 'pending' : (st || 'All Statuses');
+      this.statusControl.setValue(targetStatus, { emitEvent: false });
+      this.statusQuery.set(targetStatus);
+    });
+
     this.loadApplications();
 
     // Subscribe to filter changes to update signals
@@ -654,7 +663,11 @@ export class AdminApplicationViewComponent implements OnInit {
     const search = this.searchQuery().toLowerCase().trim();
     const status = this.statusQuery();
 
-    if (status !== 'All Statuses') {
+    if (status === 'pending') {
+      list = list.filter(app =>
+        app.status !== 'AllocationComplete' && app.status !== 'Allocation Complete'
+      );
+    } else if (status !== 'All Statuses') {
       list = list.filter(app => app.status === status);
     }
 

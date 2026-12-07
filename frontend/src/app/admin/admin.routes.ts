@@ -10,6 +10,9 @@ import { ResidentManagementComponent } from './residents/resident-management.com
 import { AdminApplicationViewComponent } from './applications/admin-application-view.component';
 import { AdminMeritAllocationComponent } from './merit/admin-merit-allocation.component';
 import { AdminSettingsComponent } from './settings/admin-settings.component';
+import { AdminPaymentsComponent } from './payments/admin-payments.component';
+import { AdminRoomChangesComponent } from './room-changes/admin-room-changes.component';
+import { AdminComplaintsComponent } from './complaints/admin-complaints.component';
 
 export const ADMIN_ROUTES: Routes = [
   {
@@ -25,6 +28,9 @@ export const ADMIN_ROUTES: Routes = [
       { path: 'residents', component: ResidentManagementComponent },
       { path: 'applications', component: AdminApplicationViewComponent },
       { path: 'merit', component: AdminMeritAllocationComponent },
+      { path: 'payments', component: AdminPaymentsComponent },
+      { path: 'room-changes', component: AdminRoomChangesComponent },
+      { path: 'complaints', component: AdminComplaintsComponent },
       { path: 'settings', component: AdminSettingsComponent }
     ]
   }

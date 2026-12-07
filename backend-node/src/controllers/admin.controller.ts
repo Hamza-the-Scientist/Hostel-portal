@@ -128,9 +128,75 @@ export class AdminController {
 
   static async getRooms(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const hostelId = req.params.id ? parseInt(req.params.id, 10) : (req.query.hostelId ? parseInt(req.query.hostelId as string, 10) : undefined);
-      const rooms = await adminService.getRooms(hostelId);
+      const rawHostel = req.params.id ?? (req.query.hostelId as string | undefined);
+      const hostelId = rawHostel ? parseInt(rawHostel, 10) : undefined;
+      const { status, block, floor, search } = req.query;
+      const rooms = await adminService.getRooms({
+        hostelId: hostelId && !isNaN(hostelId) ? hostelId : undefined,
+        status: status as string | undefined,
+        block: block as string | undefined,
+        floor: floor as string | undefined,
+        search: search as string | undefined,
+      });
       res.json(rooms);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getRoomHostelSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await adminService.getRoomHostelSummary());
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getRoomDetail(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roomId = parseInt(req.params.roomId, 10);
+      if (isNaN(roomId)) {
+        res.status(400).json({ message: 'Invalid room id' });
+        return;
+      }
+      res.json(await adminService.getRoomDetail(roomId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getStudentDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const studentId = parseInt(req.params.studentId, 10);
+      if (isNaN(studentId)) {
+        res.status(400).json({ message: 'Invalid student id' });
+        return;
+      }
+      res.json(await adminService.getStudentDetails(studentId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getPayments(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await adminService.getPayments(req.query.status as string | undefined));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getRoomChangeRequests(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await adminService.getRoomChangeRequests(req.query.status as string | undefined));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getComplaints(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await adminService.getComplaints(req.query.status as string | undefined));
     } catch (error) {
       next(error);
     }

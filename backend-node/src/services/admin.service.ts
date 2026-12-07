@@ -17,6 +17,40 @@ import { Block } from '../entities/Block';
 import { Announcement } from '../entities/Announcement';
 import { ProcessingFee } from '../entities/ProcessingFee';
 import { Challan } from '../entities/Challan';
+import { Payment } from '../entities/Payment';
+
+/** Computed room status values (derived from bed + allocation data, never stored). */
+export type RoomStatus = 'Vacant' | 'Partial' | 'Full' | 'Maintenance';
+
+export interface RoomOccupancyRow {
+  roomId: number;
+  roomNumber: string;
+  roomType: string;
+  hostelId: number | null;
+  hostelName: string;
+  hostelGender: string;
+  blockId: number | null;
+  block: string;
+  floorId: number | null;
+  floor: number | null;
+  capacity: number;        // all (non-deleted) beds in the room
+  maintenanceBeds: number; // beds under maintenance (bed or room inactive)
+  usableBeds: number;      // capacity - maintenanceBeds
+  occupiedCount: number;   // usable beds with an active allocation
+  vacantBeds: number;      // usableBeds - occupiedCount
+  isUnderMaintenance: boolean;
+  status: RoomStatus;
+}
+
+const toNum = (v: any): number => (v === null || v === undefined ? 0 : Number(v) || 0);
+const toBool = (v: any): boolean => v === true || v === 1 || v === '1';
+const naturalCompare = (a: string, b: string) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+/** Application statuses that are NOT pending. Everything else counts as pending. */
+const COMPLETED_APPLICATION_STATUSES = ['AllocationComplete', 'Allocation Complete'];
+/** Complaint statuses treated as "open" (needs action). */
+const OPEN_COMPLAINT_STATUSES = ['Open', 'Submitted'];
 
 export class AdminService {
   private studentRepo = AppDataSource.getRepository(Student);
@@ -47,47 +81,24 @@ export class AdminService {
     });
 
     // 3. totalApplicants: COUNT(*) from applications table (matches Applications tab)
-    const totalApplicants = await this.appRepo.count();
+    const totalApplicants = await this.buildApplicationsQuery({}).getCount();
 
-    // 4. availableSeats: COUNT(*) from beds WHERE isOccupied = false (not actively allocated)
-    const availableSeats = await this.bedRepo
-      .createQueryBuilder('bed')
-      .leftJoin(
-        'bed.allocations',
-        'alloc',
-        'alloc.isActive = :isActive AND alloc.isDeleted = :isDeleted',
-        { isActive: true, isDeleted: false }
-      )
-      .where('bed.isActive = :bedActive AND bed.isDeleted = :bedDeleted', {
-        bedActive: true,
-        bedDeleted: false,
-      })
-      .andWhere('alloc.allocationId IS NULL')
-      .getCount();
+    // 4. availableSeats: SUM(vacantBeds) using the shared occupancy query (same as Rooms page).
+    //    usable beds (not under maintenance) minus beds with an active allocation.
+    const occupancy = await this.getRoomOccupancy();
+    const availableSeats = occupancy.reduce((sum, r) => sum + r.vacantBeds, 0);
 
-    // 5. pendingApplications: COUNT(*) from applications WHERE status = 'Pending' or 'InProcessing' / 'Submitted' / 'UnderReview'
-    const pendingApplications = await this.appRepo.count({
-      where: [
-        { status: 'Pending' },
-        { status: 'InProcessing' },
-        { status: 'In Processing' },
-        { status: 'Submitted' },
-        { status: 'UnderReview' },
-      ],
-    });
+    // 5. pendingApplications: same query builder as GET /admin/applications?status=pending
+    const pendingApplications = await this.buildApplicationsQuery({ status: 'pending' }).getCount();
 
-    // 6. pendingPayments: COUNT(*) from processing_fees WHERE status = 'Pending'
-    const pendingPayments = await this.feeRepo.count({
-      where: { status: 'Pending' },
-    });
+    // 6. pendingPayments: same query builder as GET /admin/payments?status=pending
+    const pendingPayments = await this.buildPaymentsQuery('pending').getCount();
 
-    // 7. roomChangeRequests: COUNT(*) from room_change_requests
-    const roomChangeRequests = await this.roomChangeRepo.count();
+    // 7. roomChangeRequests: same query builder as GET /admin/room-changes (all requests)
+    const roomChangeRequests = await this.buildRoomChangesQuery().getCount();
 
-    // 8. openComplaints: COUNT(*) from complaints WHERE status = 'Open' or 'Submitted'
-    const openComplaints = await this.complaintRepo.count({
-      where: [{ status: 'Open' }, { status: 'Submitted' }],
-    });
+    // 8. openComplaints: same query builder as GET /admin/complaints?status=open
+    const openComplaints = await this.buildComplaintsQuery('open').getCount();
 
     return {
       totalStudents,
@@ -461,7 +472,11 @@ export class AdminService {
   }
 
   // ── Applications ─────────────────────────────────────────────────────────────
-  async getApplications(filter: { status?: string; search?: string } = {}) {
+  /**
+   * Shared query for the Applications list AND the dashboard counters.
+   * status=pending -> every status except AllocationComplete.
+   */
+  private buildApplicationsQuery(filter: { status?: string; search?: string } = {}) {
     const qb = this.appRepo
       .createQueryBuilder('app')
       .leftJoinAndSelect('app.student', 'student')
@@ -473,8 +488,13 @@ export class AdminService {
       .leftJoinAndSelect('pref.hostel', 'hostel')
       .orderBy('app.applicationId', 'ASC');
 
-    if (filter.status && filter.status !== 'All' && filter.status !== 'All Statuses') {
-      qb.andWhere('app.status = :status', { status: filter.status });
+    const status = (filter.status || '').trim();
+    if (status.toLowerCase() === 'pending') {
+      qb.andWhere('(app.status IS NULL OR app.status NOT IN (:...doneStatuses))', {
+        doneStatuses: COMPLETED_APPLICATION_STATUSES,
+      });
+    } else if (status && status !== 'All' && status !== 'All Statuses' && status.toLowerCase() !== 'all') {
+      qb.andWhere('app.status = :status', { status });
     }
 
     if (filter.search) {
@@ -485,7 +505,11 @@ export class AdminService {
       );
     }
 
-    const apps = await qb.getMany();
+    return qb;
+  }
+
+  async getApplications(filter: { status?: string; search?: string } = {}) {
+    const apps = await this.buildApplicationsQuery(filter).getMany();
 
     return apps.map((app) => {
       const primaryPref = app.preferences?.find((p) => p.preferenceOrder === 1) || app.preferences?.[0];
@@ -514,36 +538,457 @@ export class AdminService {
     });
   }
 
-  // ── Rooms ────────────────────────────────────────────────────────────────────
-  async getRooms(hostelId?: number) {
+  // ── Rooms (shared occupancy logic) ──────────────────────────────────────────
+  /**
+   * SINGLE source of truth for occupancy (used by dashboard, hostels summary, rooms list, room detail).
+   *  - Only non-deleted rooms and non-deleted beds are considered.
+   *  - A bed is "under maintenance" when the bed OR its room is inactive; such beds are excluded
+   *    from both the usable-bed count and the occupied count.
+   *  - A bed is occupied when it has an active (isActive=1, isDeleted=0) allocation.
+   *  - vacantBeds = usableBeds - occupiedBeds.
+   * All joins are LEFT JOINs so a room never disappears because a floor/block/hostel/bed is missing.
+   */
+  private async getRoomOccupancy(filter: { hostelId?: number; roomId?: number } = {}): Promise<RoomOccupancyRow[]> {
     const qb = this.roomRepo
       .createQueryBuilder('room')
+      .leftJoin('room.floor', 'floor')
+      .leftJoin('floor.block', 'block')
+      .leftJoin('block.hostel', 'hostel')
+      .leftJoin('room.beds', 'bed', 'bed.isDeleted = :bedDeleted', { bedDeleted: false })
+      .leftJoin('bed.allocations', 'alloc', 'alloc.isActive = :allocActive AND alloc.isDeleted = :allocDeleted', {
+        allocActive: true,
+        allocDeleted: false,
+      })
+      .select('room.roomId', 'roomId')
+      .addSelect('room.roomNumber', 'roomNumber')
+      .addSelect('room.roomType', 'roomType')
+      .addSelect('room.isActive', 'roomActive')
+      .addSelect('floor.floorId', 'floorId')
+      .addSelect('floor.floorNumber', 'floorNumber')
+      .addSelect('block.blockId', 'blockId')
+      .addSelect('block.blockName', 'blockName')
+      .addSelect('hostel.hostelId', 'hostelId')
+      .addSelect('hostel.name', 'hostelName')
+      .addSelect('hostel.gender', 'hostelGender')
+      .addSelect('COUNT(DISTINCT bed.bedId)', 'totalBeds')
+      .addSelect('COUNT(DISTINCT CASE WHEN bed.isActive = 0 OR room.isActive = 0 THEN bed.bedId END)', 'maintenanceBeds')
+      .addSelect(
+        'COUNT(DISTINCT CASE WHEN alloc.allocationId IS NOT NULL AND bed.isActive = 1 AND room.isActive = 1 THEN bed.bedId END)',
+        'occupiedBeds'
+      )
+      .where('room.isDeleted = :roomDeleted', { roomDeleted: false })
+      .groupBy('room.roomId')
+      .addGroupBy('room.roomNumber')
+      .addGroupBy('room.roomType')
+      .addGroupBy('room.isActive')
+      .addGroupBy('floor.floorId')
+      .addGroupBy('floor.floorNumber')
+      .addGroupBy('block.blockId')
+      .addGroupBy('block.blockName')
+      .addGroupBy('hostel.hostelId')
+      .addGroupBy('hostel.name')
+      .addGroupBy('hostel.gender');
+
+    if (filter.hostelId) {
+      qb.andWhere('block.hostelId = :hostelId', { hostelId: filter.hostelId });
+    }
+    if (filter.roomId) {
+      qb.andWhere('room.roomId = :roomId', { roomId: filter.roomId });
+    }
+
+    const rows = await qb.getRawMany();
+
+    return rows.map((r) => {
+      const capacity = toNum(r.totalBeds);
+      const maintenanceBeds = toNum(r.maintenanceBeds);
+      const occupiedCount = toNum(r.occupiedBeds);
+      const usableBeds = Math.max(0, capacity - maintenanceBeds);
+      const vacantBeds = Math.max(0, usableBeds - occupiedCount);
+      const roomActive = toBool(r.roomActive);
+
+      let status: RoomStatus;
+      if (!roomActive || (capacity > 0 && usableBeds === 0)) status = 'Maintenance';
+      else if (occupiedCount === 0) status = 'Vacant';
+      else if (occupiedCount >= usableBeds) status = 'Full';
+      else status = 'Partial';
+
+      return {
+        roomId: toNum(r.roomId),
+        roomNumber: r.roomNumber,
+        roomType: r.roomType,
+        hostelId: r.hostelId !== null && r.hostelId !== undefined ? toNum(r.hostelId) : null,
+        hostelName: r.hostelName || '',
+        hostelGender: r.hostelGender || '',
+        blockId: r.blockId !== null && r.blockId !== undefined ? toNum(r.blockId) : null,
+        block: r.blockName || '',
+        floorId: r.floorId !== null && r.floorId !== undefined ? toNum(r.floorId) : null,
+        floor: r.floorNumber !== null && r.floorNumber !== undefined ? toNum(r.floorNumber) : null,
+        capacity,
+        maintenanceBeds,
+        usableBeds,
+        occupiedCount,
+        vacantBeds,
+        isUnderMaintenance: status === 'Maintenance',
+        status,
+      };
+    });
+  }
+
+  /** GET /admin/rooms/hostels — per-hostel bed/occupancy summary. Hostels with no rooms are still listed. */
+  async getRoomHostelSummary() {
+    const hostels = await this.hostelRepo
+      .createQueryBuilder('hostel')
+      .where('hostel.isDeleted = :del', { del: false })
+      .orderBy('hostel.name', 'ASC')
+      .getMany();
+
+    const rooms = await this.getRoomOccupancy();
+
+    return hostels.map((h) => {
+      const hostelRooms = rooms.filter((r) => r.hostelId === h.hostelId);
+      const totalBeds = hostelRooms.reduce((s, r) => s + r.usableBeds, 0);
+      const occupiedBeds = hostelRooms.reduce((s, r) => s + r.occupiedCount, 0);
+      const maintenanceBeds = hostelRooms.reduce((s, r) => s + r.maintenanceBeds, 0);
+      return {
+        hostelId: h.hostelId,
+        name: h.name,
+        gender: h.gender,
+        isActive: h.isActive,
+        totalRooms: hostelRooms.length,
+        totalBeds,
+        occupiedBeds,
+        vacantBeds: Math.max(0, totalBeds - occupiedBeds),
+        maintenanceBeds,
+        vacantRooms: hostelRooms.filter((r) => r.status === 'Vacant').length,
+        partialRooms: hostelRooms.filter((r) => r.status === 'Partial').length,
+        fullRooms: hostelRooms.filter((r) => r.status === 'Full').length,
+        maintenanceRooms: hostelRooms.filter((r) => r.status === 'Maintenance').length,
+      };
+    });
+  }
+
+  /** GET /admin/rooms?hostelId=&status=&block=&floor=&search= */
+  async getRooms(
+    filter: { hostelId?: number; status?: string; block?: string; floor?: string | number; search?: string } = {}
+  ) {
+    let rooms = await this.getRoomOccupancy({ hostelId: filter.hostelId });
+
+    const status = (filter.status || '').trim().toLowerCase();
+    if (status && status !== 'all') {
+      const map: Record<string, RoomStatus> = {
+        vacant: 'Vacant',
+        partial: 'Partial',
+        'partially occupied': 'Partial',
+        partially_occupied: 'Partial',
+        full: 'Full',
+        maintenance: 'Maintenance',
+      };
+      const wanted = map[status];
+      rooms = wanted ? rooms.filter((r) => r.status === wanted) : [];
+    }
+    if (filter.block && filter.block !== 'all') {
+      rooms = rooms.filter((r) => r.block === filter.block);
+    }
+    if (filter.floor !== undefined && filter.floor !== null && filter.floor !== '' && filter.floor !== 'all') {
+      const floorNum = Number(filter.floor);
+      rooms = rooms.filter((r) => r.floor === floorNum);
+    }
+    if (filter.search && filter.search.trim()) {
+      const term = filter.search.trim().toLowerCase();
+      rooms = rooms.filter((r) => String(r.roomNumber || '').toLowerCase().includes(term));
+    }
+
+    rooms.sort((a, b) => naturalCompare(a.hostelName, b.hostelName) || naturalCompare(a.roomNumber, b.roomNumber));
+
+    // Backwards-compatible aliases used by older UI code (number / totalBeds)
+    return rooms.map((r) => ({ ...r, number: r.roomNumber, totalBeds: r.capacity }));
+  }
+
+  /** GET /admin/rooms/:roomId — room summary + every bed with its occupant (or null). */
+  async getRoomDetail(roomId: number) {
+    const [summary] = await this.getRoomOccupancy({ roomId });
+    if (!summary) {
+      throw { status: 404, message: 'Room not found' };
+    }
+
+    const room = await this.roomRepo.findOne({ where: { roomId } });
+    const roomActive = room ? room.isActive : true;
+
+    const beds = await this.bedRepo
+      .createQueryBuilder('bed')
+      .leftJoinAndSelect('bed.allocations', 'alloc', 'alloc.isActive = :allocActive AND alloc.isDeleted = :allocDeleted', {
+        allocActive: true,
+        allocDeleted: false,
+      })
+      .leftJoinAndSelect('alloc.resident', 'resident')
+      .leftJoinAndSelect('alloc.student', 'student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('student.universityRecord', 'univRecord')
+      .leftJoinAndSelect('univRecord.department', 'dept')
+      .where('bed.roomId = :roomId', { roomId })
+      .andWhere('bed.isDeleted = :bedDeleted', { bedDeleted: false })
+      .getMany();
+
+    beds.sort((a, b) => naturalCompare(a.bedLabel, b.bedLabel));
+
+    return {
+      ...summary,
+      number: summary.roomNumber,
+      totalBeds: summary.capacity,
+      beds: beds.map((b) => {
+        const alloc = (b.allocations || [])[0];
+        const underMaintenance = !b.isActive || !roomActive;
+        let status: 'Available' | 'Occupied' | 'Reserved' | 'Maintenance';
+        if (underMaintenance) status = 'Maintenance';
+        else if (alloc && alloc.resident && alloc.resident.isCurrentResident) status = 'Occupied';
+        else if (alloc) status = 'Reserved'; // active allocation but not (yet) checked in
+        else status = 'Available';
+
+        const s = alloc?.student;
+        return {
+          bedId: b.bedId,
+          bedLabel: b.bedLabel,
+          status,
+          isOccupied: !underMaintenance && !!alloc,
+          occupant: alloc
+            ? {
+                studentId: alloc.studentId,
+                name: `${s?.user?.firstName || ''} ${s?.user?.lastName || ''}`.trim(),
+                rollNumber: s?.registrationNumber || '',
+                department: s?.universityRecord?.department?.name || '',
+                allocationId: alloc.allocationId,
+                residentId: alloc.resident?.residentId ?? null,
+                checkInDate: alloc.resident?.checkInDate ?? null,
+              }
+            : null,
+        };
+      }),
+    };
+  }
+
+  // ── Student full profile ────────────────────────────────────────────────────
+  /** GET /admin/students/:studentId/details */
+  async getStudentDetails(studentId: number) {
+    const s = await this.studentRepo
+      .createQueryBuilder('student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('student.district', 'district')
+      .leftJoinAndSelect('student.profile', 'profile')
+      .leftJoinAndSelect('student.universityRecord', 'univRecord')
+      .leftJoinAndSelect('univRecord.department', 'dept')
+      .leftJoinAndSelect('univRecord.program', 'prog')
+      .leftJoinAndSelect('student.allocations', 'alloc', 'alloc.isActive = :allocActive AND alloc.isDeleted = :allocDeleted', {
+        allocActive: true,
+        allocDeleted: false,
+      })
+      .leftJoinAndSelect('alloc.resident', 'resident')
+      .leftJoinAndSelect('alloc.bed', 'bed')
+      .leftJoinAndSelect('bed.room', 'room')
       .leftJoinAndSelect('room.floor', 'floor')
       .leftJoinAndSelect('floor.block', 'block')
       .leftJoinAndSelect('block.hostel', 'hostel')
-      .leftJoinAndSelect('room.beds', 'bed')
-      .where('room.isDeleted = :isDeleted', { isDeleted: false })
-      .orderBy('room.roomId', 'ASC');
+      .where('student.studentId = :studentId', { studentId })
+      .getOne();
 
-    if (hostelId) {
-      qb.andWhere('block.hostelId = :hostelId', { hostelId });
+    if (!s) {
+      throw { status: 404, message: 'Student not found' };
     }
 
-    const rooms = await qb.getMany();
+    const alloc = (s.allocations || [])[0];
+    const resident = alloc?.resident;
+    const rec = s.universityRecord;
 
-    return rooms.map((r) => ({
-      roomId: r.roomId,
-      hostelId: r.floor?.block?.hostelId,
-      hostelName: r.floor?.block?.hostel?.name || '',
-      block: r.floor?.block?.blockName || 'Block A',
-      floor: r.floor?.floorNumber ?? 1,
-      number: r.roomNumber,
-      roomNumber: r.roomNumber,
-      roomType: r.roomType,
-      totalBeds: r.beds ? r.beds.filter((b) => !b.isDeleted && b.isActive).length : 0,
-      isUnderMaintenance: !r.isActive,
-      isActive: r.isActive,
-    }));
+    let residencyStatus = 'Not Allocated';
+    if (alloc && resident) residencyStatus = resident.isCurrentResident ? 'Active Resident' : 'Checked Out';
+    else if (alloc) residencyStatus = 'Allocated (Not Checked In)';
+
+    return {
+      studentId: s.studentId,
+      name: `${s.user?.firstName || ''} ${s.user?.lastName || ''}`.trim(),
+      cnic: s.cnic,
+      rollNumber: s.registrationNumber,
+      gender: s.gender,
+      dateOfBirth: s.dateOfBirth,
+      email: s.user?.email || null,
+      phoneNumber: s.user?.phoneNumber || null,
+      department: rec?.department?.name || null,
+      program: rec?.program?.name || null,
+      semester: rec?.semester ?? null,
+      academicYear: rec?.semester ? `Semester ${rec.semester}` : null,
+      cgpa: rec?.cgpa !== undefined && rec?.cgpa !== null ? Number(rec.cgpa) : null,
+      district: s.district?.name || null,
+      province: s.district?.province || null,
+      guardianName: s.profile?.guardianName || null,
+      guardianPhone: s.profile?.guardianPhone || null,
+      guardianRelation: s.profile?.guardianRelation || null,
+      emergencyContact: s.profile?.emergencyContact || null,
+      bloodGroup: s.profile?.bloodGroup || null,
+      permanentAddress: s.profile?.homeAddress || null,
+      city: s.profile?.city || null,
+      residency: alloc
+        ? {
+            allocationId: alloc.allocationId,
+            residentId: resident?.residentId ?? null,
+            hostelId: alloc.bed?.room?.floor?.block?.hostel?.hostelId ?? null,
+            hostel: alloc.bed?.room?.floor?.block?.hostel?.name || null,
+            block: alloc.bed?.room?.floor?.block?.blockName || null,
+            floor: alloc.bed?.room?.floor?.floorNumber ?? null,
+            roomId: alloc.bed?.room?.roomId ?? null,
+            room: alloc.bed?.room?.roomNumber || null,
+            bed: alloc.bed?.bedLabel || null,
+            checkInDate: resident?.checkInDate ?? null,
+            checkOutDate: resident?.checkOutDate ?? null,
+            allocatedAt: alloc.allocatedAt,
+          }
+        : null,
+      residencyStatus,
+    };
+  }
+
+  // ── Payments (processing fees) ──────────────────────────────────────────────
+  /** Shared query for GET /admin/payments AND the dashboard "Pending Payments" counter. */
+  private buildPaymentsQuery(status?: string) {
+    const qb = this.feeRepo
+      .createQueryBuilder('fee')
+      .leftJoinAndMapOne('fee.application', Application, 'app', 'app.applicationId = fee.applicationId')
+      .leftJoinAndSelect('app.student', 'student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('student.universityRecord', 'univRecord')
+      .leftJoinAndSelect('univRecord.department', 'dept')
+      .leftJoinAndMapMany('fee.challans', Challan, 'challan', 'challan.feeId = fee.feeId')
+      .leftJoinAndMapMany('fee.payments', Payment, 'payment', 'payment.challanId = challan.challanId')
+      .orderBy('fee.feeId', 'DESC');
+
+    const st = (status || '').trim().toLowerCase();
+    if (st && st !== 'all') {
+      qb.andWhere('LOWER(fee.status) = :feeStatus', { feeStatus: st });
+    }
+    return qb;
+  }
+
+  async getPayments(status?: string) {
+    const fees = await this.buildPaymentsQuery(status).getMany();
+    return fees.map((f: any) => {
+      const challans: Challan[] = f.challans || [];
+      const payments: Payment[] = f.payments || [];
+      const latestChallan = challans.sort((a, b) => b.challanId - a.challanId)[0];
+      const latestPayment = payments.sort((a, b) => b.paymentId - a.paymentId)[0];
+      const st = f.application?.student;
+      return {
+        feeId: f.feeId,
+        applicationId: f.applicationId,
+        studentId: st?.studentId ?? null,
+        studentName: `${st?.user?.firstName || ''} ${st?.user?.lastName || ''}`.trim(),
+        rollNumber: st?.registrationNumber || '',
+        cnic: st?.cnic || '',
+        department: st?.universityRecord?.department?.name || '',
+        amount: Number(f.amount),
+        status: f.status,
+        dueDate: f.dueDate,
+        challanNumber: latestChallan?.challanNumber || null,
+        paidAt: latestPayment?.paidAt || null,
+        transactionRef: latestPayment?.transactionRef || null,
+        createdAt: f.createdAt,
+      };
+    });
+  }
+
+  // ── Room change requests ────────────────────────────────────────────────────
+  /** Shared query for GET /admin/room-changes AND the dashboard "Room Change Requests" counter. */
+  private buildRoomChangesQuery(status?: string) {
+    const qb = this.roomChangeRepo
+      .createQueryBuilder('rcr')
+      .leftJoinAndMapOne('rcr.resident', Resident, 'resident', 'resident.residentId = rcr.residentId')
+      .leftJoinAndSelect('resident.allocation', 'alloc')
+      .leftJoinAndSelect('alloc.student', 'student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('alloc.bed', 'bed')
+      .leftJoinAndSelect('bed.room', 'room')
+      .leftJoinAndSelect('room.floor', 'floor')
+      .leftJoinAndSelect('floor.block', 'block')
+      .leftJoinAndSelect('block.hostel', 'hostel')
+      .leftJoinAndMapOne('rcr.requestedRoom', Room, 'reqRoom', 'reqRoom.roomId = rcr.requestedRoomId')
+      .leftJoinAndSelect('reqRoom.floor', 'reqFloor')
+      .leftJoinAndSelect('reqFloor.block', 'reqBlock')
+      .leftJoinAndSelect('reqBlock.hostel', 'reqHostel')
+      .orderBy('rcr.createdAt', 'DESC');
+
+    const st = (status || '').trim().toLowerCase();
+    if (st && st !== 'all') {
+      qb.andWhere('LOWER(rcr.status) = :rcrStatus', { rcrStatus: st });
+    }
+    return qb;
+  }
+
+  async getRoomChangeRequests(status?: string) {
+    const rows = await this.buildRoomChangesQuery(status).getMany();
+    return rows.map((r: any) => {
+      const a = r.resident?.allocation;
+      const curRoom = a?.bed?.room;
+      const req = r.requestedRoom;
+      return {
+        requestId: r.requestId,
+        residentId: r.residentId,
+        studentId: a?.studentId ?? null,
+        studentName: `${a?.student?.user?.firstName || ''} ${a?.student?.user?.lastName || ''}`.trim(),
+        rollNumber: a?.student?.registrationNumber || '',
+        currentHostel: curRoom?.floor?.block?.hostel?.name || null,
+        currentRoom: curRoom?.roomNumber || null,
+        currentBed: a?.bed?.bedLabel || null,
+        requestedHostel: req?.floor?.block?.hostel?.name || null,
+        requestedRoom: req?.roomNumber || null,
+        reason: r.reason,
+        status: r.status,
+        createdAt: r.createdAt,
+      };
+    });
+  }
+
+  // ── Complaints ──────────────────────────────────────────────────────────────
+  /** Shared query for GET /admin/complaints AND the dashboard "Open Complaints" counter. */
+  private buildComplaintsQuery(status?: string) {
+    const qb = this.complaintRepo
+      .createQueryBuilder('complaint')
+      .leftJoinAndMapOne('complaint.resident', Resident, 'resident', 'resident.residentId = complaint.residentId')
+      .leftJoinAndSelect('resident.allocation', 'alloc')
+      .leftJoinAndSelect('alloc.student', 'student')
+      .leftJoinAndSelect('student.user', 'user')
+      .leftJoinAndSelect('alloc.bed', 'bed')
+      .leftJoinAndSelect('bed.room', 'room')
+      .leftJoinAndSelect('room.floor', 'floor')
+      .leftJoinAndSelect('floor.block', 'block')
+      .leftJoinAndSelect('block.hostel', 'hostel')
+      .where('complaint.isDeleted = :complaintDeleted', { complaintDeleted: false })
+      .orderBy('complaint.createdAt', 'DESC');
+
+    const st = (status || '').trim().toLowerCase();
+    if (st === 'open') {
+      qb.andWhere('complaint.status IN (:...openStatuses)', { openStatuses: OPEN_COMPLAINT_STATUSES });
+    } else if (st && st !== 'all') {
+      qb.andWhere('LOWER(complaint.status) = :complaintStatus', { complaintStatus: st });
+    }
+    return qb;
+  }
+
+  async getComplaints(status?: string) {
+    const rows = await this.buildComplaintsQuery(status).getMany();
+    return rows.map((c: any) => {
+      const a = c.resident?.allocation;
+      const room = a?.bed?.room;
+      return {
+        complaintId: c.complaintId,
+        residentId: c.residentId,
+        studentId: a?.studentId ?? null,
+        studentName: `${a?.student?.user?.firstName || ''} ${a?.student?.user?.lastName || ''}`.trim(),
+        rollNumber: a?.student?.registrationNumber || '',
+        hostel: room?.floor?.block?.hostel?.name || null,
+        room: room?.roomNumber || null,
+        category: c.category,
+        description: c.description,
+        status: c.status,
+        createdAt: c.createdAt,
+      };
+    });
   }
 
   // ── Announcements ────────────────────────────────────────────────────────────
