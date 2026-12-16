@@ -6,6 +6,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { HostelDto } from '../../core/models/admin.model';
 import { HostelFormComponent } from './hostel-form.component';
@@ -80,14 +81,14 @@ import { HostelFormComponent } from './hostel-form.component';
           <ng-container matColumnDef="allotedRooms">
             <th mat-header-cell *matHeaderCellDef>Alloted Rooms</th>
             <td mat-cell *matCellDef="let h">
-              <span class="room-pill alloted">{{ h.allotedRooms ?? (h.totalRooms ? Math.round(h.totalRooms * 0.65) : 0) }}</span>
+              <span class="room-pill alloted">{{ h.allotedRooms ?? 0 }}</span>
             </td>
           </ng-container>
 
           <ng-container matColumnDef="availableRooms">
             <th mat-header-cell *matHeaderCellDef>Available Rooms</th>
             <td mat-cell *matCellDef="let h">
-              <span class="room-pill available">{{ h.availableRooms ?? (h.totalRooms ? Math.max(0, h.totalRooms - (h.allotedRooms || Math.round(h.totalRooms * 0.65))) : 0) }}</span>
+              <span class="room-pill available">{{ h.availableRooms ?? 0 }}</span>
             </td>
           </ng-container>
 
@@ -106,7 +107,7 @@ import { HostelFormComponent } from './hostel-form.component';
               <button class="action-btn edit-btn" title="Edit" (click)="openForm(h)">
                 <mat-icon>edit</mat-icon>
               </button>
-              <button class="action-btn delete-btn" title="Delete" (click)="deactivate(h.hostelId!)">
+              <button class="action-btn delete-btn" title="Delete" (click)="askDelete(h)">
                 <mat-icon>delete</mat-icon>
               </button>
             </td>
@@ -115,6 +116,25 @@ import { HostelFormComponent } from './hostel-form.component';
           <tr mat-header-row *matHeaderRowDef="displayed"></tr>
           <tr mat-row *matRowDef="let row; columns: displayed;" class="data-row"></tr>
         </table>
+      </div>
+
+      <!-- Themed Delete Confirmation Modal -->
+      <div class="confirm-backdrop" *ngIf="confirmTarget() as target" (click)="confirmTarget.set(null)">
+        <div class="confirm-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+          <div class="confirm-modal__header">
+            <mat-icon>warning_amber</mat-icon>
+            <h3>Delete Hostel</h3>
+          </div>
+          <div class="confirm-modal__body">
+            Are you sure you want to delete <strong>{{ target.name }}</strong>? Hostels with active allocations cannot be deleted.
+          </div>
+          <div class="confirm-modal__footer">
+            <button type="button" class="btn-cancel-dlg" (click)="confirmTarget.set(null)" [disabled]="deleting()">Cancel</button>
+            <button type="button" class="btn-confirm-del" (click)="confirmDelete()" [disabled]="deleting()">
+              {{ deleting() ? 'Deleting...' : 'Delete Hostel' }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   `,
@@ -390,6 +410,35 @@ import { HostelFormComponent } from './hostel-form.component';
       color: #9b2c2c;
       box-shadow: 0 2px 6px rgba(197, 48, 48, 0.2);
     }
+
+    .confirm-backdrop {
+      position: fixed; inset: 0; background: rgba(1, 30, 20, 0.55); backdrop-filter: blur(2px);
+      display: flex; align-items: center; justify-content: center; z-index: 1200; padding: 1rem;
+    }
+    .confirm-modal {
+      background: #fff; border-radius: 12px; width: 100%; max-width: 420px; overflow: hidden;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.25);
+    }
+    .confirm-modal__header {
+      background: linear-gradient(135deg, #013828, #015C3A); color: #fff;
+      padding: 1rem 1.25rem; display: flex; align-items: center; gap: 0.6rem;
+    }
+    .confirm-modal__header mat-icon { color: #D4AF37; }
+    .confirm-modal__header h3 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+    .confirm-modal__body { padding: 1.25rem; color: #2d3748; font-size: 0.92rem; line-height: 1.5; }
+    .confirm-modal__footer {
+      display: flex; justify-content: flex-end; gap: 0.65rem; padding: 0.85rem 1.25rem;
+      background: #f7fafc; border-top: 1px solid #e2e8f0;
+    }
+    .btn-cancel-dlg {
+      padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid #cbd5e0; background: #fff;
+      color: #4a5568; font-weight: 600; cursor: pointer;
+    }
+    .btn-confirm-del {
+      padding: 0.5rem 1.1rem; border-radius: 8px; border: none; background: #c53030;
+      color: #fff; font-weight: 600; cursor: pointer;
+    }
+    .btn-confirm-del:disabled { opacity: 0.6; cursor: not-allowed; }
   `]
 })
 export class HostelListComponent implements OnInit {
@@ -401,7 +450,8 @@ export class HostelListComponent implements OnInit {
   hostels = signal<HostelDto[]>([]);
   displayed = ['name', 'gender', 'address', 'totalRooms', 'allotedRooms', 'availableRooms', 'status', 'actions'];
   loading = signal<boolean>(false);
-  Math = Math;
+  confirmTarget = signal<HostelDto | null>(null);
+  deleting = signal<boolean>(false);
 
   ngOnInit() {
     this.load();
@@ -445,17 +495,26 @@ export class HostelListComponent implements OnInit {
     });
   }
 
-  deactivate(id: number) {
-    if (!confirm('Are you sure you want to delete this hostel?')) return;
-    this.admin.deactivateHostel(id).subscribe({
-      next: () => {
-        this.snack.open('Hostel deleted successfully', '✓', { duration: 3000 });
-        this.load();
-      },
-      error: (err) => {
-        console.error('Failed to delete hostel:', err);
-        this.snack.open('Failed to delete hostel', 'Dismiss', { duration: 3000 });
-      }
-    });
+  askDelete(hostel: HostelDto) {
+    this.confirmTarget.set(hostel);
+  }
+
+  confirmDelete() {
+    const target = this.confirmTarget();
+    if (!target?.hostelId) return;
+    this.deleting.set(true);
+    this.admin.deactivateHostel(target.hostelId)
+      .pipe(finalize(() => this.deleting.set(false)))
+      .subscribe({
+        next: () => {
+          this.confirmTarget.set(null);
+          this.snack.open('Hostel deleted successfully', '✓', { duration: 3000 });
+          this.load();
+        },
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to delete hostel';
+          this.snack.open(msg, 'Dismiss', { duration: 4500 });
+        }
+      });
   }
 }

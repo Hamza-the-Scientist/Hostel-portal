@@ -20,6 +20,12 @@ export class AdminSettings {
   @Column({ name: 'EffectiveFrom', type: 'datetime' })
   effectiveFrom!: Date;
 
+  @Column({ name: 'AnnualResidentFee', type: 'decimal', precision: 10, scale: 2, default: 25000 })
+  annualResidentFee!: number;
+
+  @Column({ name: 'ProcessingFee', type: 'decimal', precision: 10, scale: 2, default: 100 })
+  processingFee!: number;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

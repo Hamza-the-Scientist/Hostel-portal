@@ -1,10 +1,13 @@
 // src/app/admin/rooms/room-list.component.ts
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import {
   BedDetailDto,
@@ -24,7 +27,7 @@ interface HostelRoomGroup {
 @Component({
   selector: 'app-room-list',
   standalone: true,
-  imports: [CommonModule, MatDialogModule, MatIconModule, MatButtonModule],
+  imports: [CommonModule, FormsModule, MatDialogModule, MatIconModule, MatButtonModule],
   template: `
     <div class="rooms-page">
       <!-- Page Header -->
@@ -259,14 +262,24 @@ interface HostelRoomGroup {
                       </span>
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        class="btn-inspect"
-                        (click)="openRoom(r); $event.stopPropagation()"
-                      >
-                        <mat-icon>visibility</mat-icon>
-                        View Beds
-                      </button>
+                      <div class="action-row-btns">
+                        <button
+                          type="button"
+                          class="btn-inspect"
+                          (click)="openRoom(r); $event.stopPropagation()"
+                        >
+                          <mat-icon>visibility</mat-icon>
+                          View Beds
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-edit-room"
+                          title="Edit Room"
+                          (click)="openEditRoom(r); $event.stopPropagation()"
+                        >
+                          <mat-icon>edit</mat-icon>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
@@ -391,7 +404,108 @@ interface HostelRoomGroup {
           </div>
 
           <div class="room-modal__footer">
+            <button
+              type="button"
+              class="btn-edit-room-modal"
+              *ngIf="roomDetail() as rd"
+              (click)="openEditRoom(rd)"
+            >
+              <mat-icon>edit</mat-icon>
+              Edit Room
+            </button>
             <button type="button" class="btn-modal-close" (click)="closeRoomModal()">Close</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- EDIT ROOM MODAL -->
+      <div
+        class="modal-backdrop"
+        *ngIf="editRoomTarget() as ert"
+        (click)="closeEditRoom()"
+      >
+        <div
+          class="edit-room-modal"
+          role="dialog"
+          aria-modal="true"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="room-modal__header">
+            <div class="room-modal__breadcrumb">
+              <strong>Edit Room {{ ert.roomNumber }}</strong>
+              <span>({{ ert.hostelName || 'Hostel' }})</span>
+            </div>
+            <button type="button" class="modal-close-x" (click)="closeEditRoom()">
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+
+          <div class="room-modal__body">
+            <div class="edit-field">
+              <label for="editRoomNumber">Room Number</label>
+              <input id="editRoomNumber" type="text" [(ngModel)]="editRoomForm.roomNumber" />
+            </div>
+
+            <div class="edit-field">
+              <label for="editRoomCapacity">Bed Capacity (occupied: {{ ert.occupiedCount }})</label>
+              <input id="editRoomCapacity" type="number" [min]="ert.occupiedCount || 1" [(ngModel)]="editRoomForm.capacity" />
+            </div>
+
+            <div class="edit-field">
+              <label for="editRoomStatus">Room Status</label>
+              <select id="editRoomStatus" [(ngModel)]="editRoomForm.status">
+                <option value="Available">Available</option>
+                <option value="Maintenance">Maintenance</option>
+              </select>
+            </div>
+
+            <div class="edit-error-banner" *ngIf="editRoomError()">
+              <mat-icon>error_outline</mat-icon>
+              <span>{{ editRoomError() }}</span>
+            </div>
+          </div>
+
+          <div class="room-modal__footer">
+            <button
+              type="button"
+              class="btn-delete-room"
+              *ngIf="ert.occupiedCount === 0"
+              [disabled]="savingRoom()"
+              (click)="askDeleteRoom(ert)"
+            >
+              Remove Room
+            </button>
+            <button type="button" class="btn-modal-close" (click)="closeEditRoom()" [disabled]="savingRoom()">
+              Cancel
+            </button>
+            <button type="button" class="btn-save-room" (click)="saveRoomEdit()" [disabled]="savingRoom()">
+              {{ savingRoom() ? 'Saving...' : 'Save Changes' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- DELETE ROOM CONFIRM MODAL -->
+      <div
+        class="modal-backdrop"
+        *ngIf="deleteRoomTarget() as drt"
+        (click)="deleteRoomTarget.set(null)"
+      >
+        <div class="edit-room-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+          <div class="room-modal__header">
+            <div class="room-modal__breadcrumb"><strong>Remove Room {{ drt.roomNumber }}</strong></div>
+            <button type="button" class="modal-close-x" (click)="deleteRoomTarget.set(null)">
+              <mat-icon>close</mat-icon>
+            </button>
+          </div>
+          <div class="room-modal__body">
+            <p>Are you sure you want to deactivate <strong>Room {{ drt.roomNumber }}</strong> in {{ drt.hostelName }}? Existing allocation history is preserved.</p>
+          </div>
+          <div class="room-modal__footer">
+            <button type="button" class="btn-modal-close" (click)="deleteRoomTarget.set(null)" [disabled]="savingRoom()">Cancel</button>
+            <button type="button" class="btn-delete-room" (click)="confirmDeleteRoom()" [disabled]="savingRoom()">
+              {{ savingRoom() ? 'Removing...' : 'Confirm Remove' }}
+            </button>
           </div>
         </div>
       </div>
@@ -835,6 +949,45 @@ interface HostelRoomGroup {
       cursor: pointer;
     }
     .btn-modal-close:hover { background: #015C3A; color: #ffffff; }
+    .action-row-btns { display: flex; align-items: center; gap: 0.45rem; }
+    .btn-edit-room {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 32px; height: 32px; border-radius: 8px; border: 1px solid #cbd5e0;
+      background: #fff; color: #2b6cb0; cursor: pointer;
+    }
+    .btn-edit-room:hover { background: #ebf8ff; border-color: #2b6cb0; }
+    .btn-edit-room mat-icon { font-size: 16px; width: 16px; height: 16px; }
+    .btn-edit-room-modal {
+      display: inline-flex; align-items: center; gap: 0.35rem; margin-right: auto;
+      padding: 0.55rem 1.1rem; border: none; border-radius: 8px;
+      background: #015C3A; color: #fff; font-weight: 700; cursor: pointer;
+    }
+    .btn-edit-room-modal mat-icon { font-size: 17px; width: 17px; height: 17px; }
+    .edit-room-modal {
+      background: #fff; border-radius: 14px; width: 100%; max-width: 460px;
+      overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,0.28);
+    }
+    .edit-field { margin-bottom: 1rem; }
+    .edit-field label { display: block; font-size: 0.82rem; font-weight: 600; color: #2d3748; margin-bottom: 0.35rem; }
+    .edit-field input, .edit-field select {
+      width: 100%; padding: 0.6rem 0.85rem; border: 1.5px solid #cbd5e0; border-radius: 8px;
+      font-size: 0.9rem; box-sizing: border-box;
+    }
+    .edit-field input:focus, .edit-field select:focus { outline: none; border-color: #015C3A; }
+    .edit-error-banner {
+      display: flex; align-items: center; gap: 0.5rem; padding: 0.65rem 0.85rem;
+      background: #fff5f5; border: 1px solid #feb2b2; border-radius: 8px; color: #9b2c2c; font-size: 0.85rem; font-weight: 600;
+    }
+    .btn-save-room {
+      padding: 0.55rem 1.25rem; border: none; border-radius: 8px;
+      background: linear-gradient(135deg, #013828, #015C3A); color: #fff; font-weight: 700; cursor: pointer;
+    }
+    .btn-save-room:disabled, .btn-delete-room:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-delete-room {
+      margin-right: auto; padding: 0.55rem 1rem; border: none; border-radius: 8px;
+      background: #c53030; color: #fff; font-weight: 700; cursor: pointer;
+    }
+    .room-modal__footer { gap: 0.6rem; }
   `],
 })
 export class RoomListComponent implements OnInit {
@@ -842,6 +995,7 @@ export class RoomListComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private dialog = inject(MatDialog);
+  private snack = inject(MatSnackBar);
 
   level = signal<1 | 2>(1);
   loading = signal(false);
@@ -858,6 +1012,16 @@ export class RoomListComponent implements OnInit {
   roomDetailOpen = signal(false);
   roomDetailLoading = signal(false);
   roomDetail = signal<RoomDetailDto | null>(null);
+
+  editRoomTarget = signal<RoomOverviewDto | null>(null);
+  deleteRoomTarget = signal<RoomOverviewDto | null>(null);
+  savingRoom = signal(false);
+  editRoomError = signal<string | null>(null);
+  editRoomForm: { roomNumber: string; capacity: number; status: 'Available' | 'Maintenance' } = {
+    roomNumber: '',
+    capacity: 1,
+    status: 'Available',
+  };
 
   totalVacantBeds = computed(() =>
     this.hostels().reduce((sum, h) => sum + (h.vacantBeds || 0), 0)
@@ -1047,6 +1211,84 @@ export class RoomListComponent implements OnInit {
   closeRoomModal() {
     this.roomDetailOpen.set(false);
     this.roomDetail.set(null);
+  }
+
+  openEditRoom(room: RoomOverviewDto) {
+    this.editRoomError.set(null);
+    this.editRoomTarget.set(room);
+    this.editRoomForm = {
+      roomNumber: room.roomNumber,
+      capacity: room.capacity || 1,
+      status: room.status === 'Maintenance' ? 'Maintenance' : 'Available',
+    };
+  }
+
+  closeEditRoom() {
+    this.editRoomTarget.set(null);
+    this.editRoomError.set(null);
+  }
+
+  saveRoomEdit() {
+    const target = this.editRoomTarget();
+    if (!target) return;
+    if (!this.editRoomForm.roomNumber.trim()) {
+      this.editRoomError.set('Room number is required.');
+      return;
+    }
+    this.savingRoom.set(true);
+    this.editRoomError.set(null);
+    this.admin
+      .updateRoomById(target.roomId, {
+        roomNumber: this.editRoomForm.roomNumber.trim(),
+        capacity: Number(this.editRoomForm.capacity),
+        status: this.editRoomForm.status,
+      })
+      .pipe(finalize(() => this.savingRoom.set(false)))
+      .subscribe({
+        next: (updated) => {
+          this.snack.open('Room updated successfully', '✓', { duration: 3000 });
+          this.closeEditRoom();
+          if (this.roomDetailOpen() && this.roomDetail()?.roomId === target.roomId) {
+            this.roomDetail.set(updated);
+          }
+          this.loadHostels();
+          this.loadRooms(this.selectedHostel()?.hostelId ?? null);
+        },
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to update room.';
+          this.editRoomError.set(msg);
+          this.snack.open(msg, 'Close', { duration: 4000 });
+        },
+      });
+  }
+
+  askDeleteRoom(room: RoomOverviewDto) {
+    this.deleteRoomTarget.set(room);
+  }
+
+  confirmDeleteRoom() {
+    const target = this.deleteRoomTarget();
+    if (!target) return;
+    this.savingRoom.set(true);
+    this.admin
+      .deleteRoomById(target.roomId)
+      .pipe(finalize(() => this.savingRoom.set(false)))
+      .subscribe({
+        next: () => {
+          this.snack.open('Room deactivated successfully', '✓', { duration: 3000 });
+          this.deleteRoomTarget.set(null);
+          this.closeEditRoom();
+          if (this.roomDetailOpen() && this.roomDetail()?.roomId === target.roomId) {
+            this.closeRoomModal();
+          }
+          this.loadHostels();
+          this.loadRooms(this.selectedHostel()?.hostelId ?? null);
+        },
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to remove room.';
+          this.snack.open(msg, 'Close', { duration: 4000 });
+        },
+      });
   }
 
   openStudentModal(bed: BedDetailDto) {

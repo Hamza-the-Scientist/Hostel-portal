@@ -79,5 +79,16 @@ export class StudentController {
     }
   }
 
-
+  static async getChallans(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        res.status(401).json({ message: 'Unauthorized' });
+        return;
+      }
+      res.json(await studentService.getChallans(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
 }

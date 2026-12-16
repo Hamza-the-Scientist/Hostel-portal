@@ -1,7 +1,17 @@
 import { Request, Response, NextFunction } from 'express';
-import { AdminService } from '../services/admin.service';
+import { AdminActor, AdminService } from '../services/admin.service';
 
 const adminService = new AdminService();
+
+function actorFromReq(req: Request): AdminActor {
+  return {
+    userId: req.user?.userId || 1,
+    email: req.user?.email,
+    firstName: req.user?.firstName,
+    lastName: req.user?.lastName,
+    ipAddress: req.ip,
+  };
+}
 
 export class AdminController {
   static async getDashboardStats(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -102,12 +112,54 @@ export class AdminController {
     }
   }
 
+  static async getResidentDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const residentId = parseInt(req.params.id, 10);
+      if (isNaN(residentId)) {
+        res.status(400).json({ message: 'Invalid resident id' });
+        return;
+      }
+      res.json(await adminService.getResidentDetails(residentId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async assignResidentChallan(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const residentId = parseInt(req.params.id, 10);
-      const { amount } = req.body;
-      const result = await adminService.assignResidentChallan(residentId, Number(amount) || 0);
+      if (isNaN(residentId)) {
+        res.status(400).json({ message: 'Invalid resident id' });
+        return;
+      }
+      const result = await adminService.assignResidentChallan(residentId, actorFromReq(req));
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async verifyChallan(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const challanId = parseInt(req.params.id, 10);
+      if (isNaN(challanId)) {
+        res.status(400).json({ message: 'Invalid challan id' });
+        return;
+      }
+      res.json(await adminService.verifyChallan(challanId, req.body || {}, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async rejectChallan(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const challanId = parseInt(req.params.id, 10);
+      if (isNaN(challanId)) {
+        res.status(400).json({ message: 'Invalid challan id' });
+        return;
+      }
+      res.json(await adminService.rejectChallan(challanId, req.body || {}, actorFromReq(req)));
     } catch (error) {
       next(error);
     }
@@ -121,6 +173,58 @@ export class AdminController {
         search: search as string | undefined,
       });
       res.json(applications);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getApplicationDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        res.status(400).json({ message: 'Invalid application id' });
+        return;
+      }
+      res.json(await adminService.getApplicationDetails(id));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async verifyApplicationFee(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        res.status(400).json({ message: 'Invalid application id' });
+        return;
+      }
+      res.json(await adminService.verifyApplicationFee(id, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateApplicationStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        res.status(400).json({ message: 'Invalid application id' });
+        return;
+      }
+      res.json(await adminService.updateApplicationStatus(id, req.body || {}, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async addApplicationRemark(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        res.status(400).json({ message: 'Invalid application id' });
+        return;
+      }
+      res.json(await adminService.addApplicationRemark(id, req.body?.remark || '', actorFromReq(req)));
     } catch (error) {
       next(error);
     }
@@ -160,6 +264,32 @@ export class AdminController {
         return;
       }
       res.json(await adminService.getRoomDetail(roomId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roomId = parseInt(req.params.roomId, 10);
+      if (isNaN(roomId)) {
+        res.status(400).json({ message: 'Invalid room id' });
+        return;
+      }
+      res.json(await adminService.updateRoom(roomId, req.body || {}));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async deleteRoom(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roomId = parseInt(req.params.roomId, 10);
+      if (isNaN(roomId)) {
+        res.status(400).json({ message: 'Invalid room id' });
+        return;
+      }
+      res.json(await adminService.deleteRoom(roomId));
     } catch (error) {
       next(error);
     }

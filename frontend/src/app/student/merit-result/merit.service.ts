@@ -60,6 +60,6 @@ export class MeritService {
   }
 
   getChallans(): Observable<ChallanListDto> {
-    return this.http.get<ChallanListDto>(`${this.api}/payments/challans`);
+    return this.http.get<ChallanListDto>(`${this.api}/students/challans`);
   }
 }

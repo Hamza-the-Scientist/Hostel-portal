@@ -11,7 +11,9 @@ import {
   EligibilityRuleDto,
   StudentDto,
   ResidentDto,
+  ResidentDetailDto,
   ApplicationDto,
+  ApplicationDetailDto,
   MeritResultDto,
   AdminSettingsDto,
   RoomHostelSummaryDto,
@@ -85,6 +87,15 @@ export class AdminService {
   getRoomDetail(roomId: number): Observable<RoomDetailDto> {
     return this.http.get<RoomDetailDto>(`${this.base}/rooms/${roomId}`);
   }
+  updateRoomById(
+    roomId: number,
+    dto: { roomNumber: string; capacity: number; status: 'Available' | 'Maintenance' }
+  ): Observable<RoomDetailDto> {
+    return this.http.put<RoomDetailDto>(`${this.base}/rooms/${roomId}`, dto);
+  }
+  deleteRoomById(roomId: number): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${this.base}/rooms/${roomId}`);
+  }
 
   // Eligibility rules
   getEligibilityRules(hostelId: number): Observable<EligibilityRuleDto[]> {
@@ -95,7 +106,11 @@ export class AdminService {
   }
 
   // Students
-  searchStudents(params: any): Observable<StudentDto[]> {
+  searchStudents(rawParams: { name?: string | null; cnic?: string | null; rollNumber?: string | null } = {}): Observable<StudentDto[]> {
+    const params: Record<string, string> = {};
+    if (rawParams.name && rawParams.name.trim()) params['name'] = rawParams.name.trim();
+    if (rawParams.cnic && rawParams.cnic.trim()) params['cnic'] = rawParams.cnic.trim();
+    if (rawParams.rollNumber && rawParams.rollNumber.trim()) params['rollNumber'] = rawParams.rollNumber.trim();
     return this.http.get<StudentDto[]>(`${this.base}/students`, { params });
   }
 
@@ -117,17 +132,48 @@ export class AdminService {
     return this.http.get<ComplaintRecordDto[]>(`${this.base}/complaints`, { params });
   }
 
-  // Residents
+  // Residents & Challans
   getResidents(filter: any = {}): Observable<ResidentDto[]> {
     return this.http.get<ResidentDto[]>(`${this.base}/residents`, { params: filter });
   }
-  assignChallan(residentId: number, amount: number): Observable<void> {
-    return this.http.post<void>(`${this.base}/residents/${residentId}/challan`, { amount });
+  getResidentDetails(residentId: number): Observable<ResidentDetailDto> {
+    return this.http.get<ResidentDetailDto>(`${this.base}/residents/${residentId}/details`);
+  }
+  assignChallan(residentId: number): Observable<any> {
+    return this.http.post<any>(`${this.base}/residents/${residentId}/challan`, {});
+  }
+  verifyChallan(
+    challanId: number,
+    dto: { transactionReference: string; paymentDate?: string; notes?: string }
+  ): Observable<any> {
+    return this.http.post<any>(`${this.base}/challans/${challanId}/verify`, dto);
+  }
+  rejectChallan(challanId: number, reason: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/challans/${challanId}/reject`, { reason });
   }
 
   // Applications
   getApplications(filter: any = {}): Observable<ApplicationDto[]> {
     return this.http.get<ApplicationDto[]>(`${this.base}/applications`, { params: filter });
+  }
+  getApplicationDetails(applicationId: number): Observable<ApplicationDetailDto> {
+    return this.http.get<ApplicationDetailDto>(`${this.base}/applications/${applicationId}/details`);
+  }
+  verifyApplicationFee(applicationId: number): Observable<ApplicationDetailDto> {
+    return this.http.post<ApplicationDetailDto>(`${this.base}/applications/${applicationId}/verify-fee`, {});
+  }
+  updateApplicationStatus(
+    applicationId: number,
+    status: string,
+    reason?: string
+  ): Observable<ApplicationDetailDto> {
+    return this.http.put<ApplicationDetailDto>(`${this.base}/applications/${applicationId}/status`, {
+      status,
+      reason,
+    });
+  }
+  addApplicationRemark(applicationId: number, remark: string): Observable<ApplicationDetailDto> {
+    return this.http.post<ApplicationDetailDto>(`${this.base}/applications/${applicationId}/remarks`, { remark });
   }
 
   // Merit & Allocation

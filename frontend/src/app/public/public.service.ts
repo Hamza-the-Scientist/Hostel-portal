@@ -833,17 +833,11 @@ export class PublicService {
 
 
   getHostels(): Observable<HostelSummary[]> {
-    return this.http.get<HostelSummary[]>(`${environment.apiUrl}/api/hostels`).pipe(
-      map(res => (res && res.length > 0) ? res : this.hostelsList),
-      catchError(() => of(this.hostelsList))
-    );
+    return this.http.get<HostelSummary[]>(`${environment.apiUrl}/api/hostels`);
   }
 
   getHostelById(id: number): Observable<HostelDetail | null> {
-    return this.http.get<HostelDetail>(`${environment.apiUrl}/api/hostels/${id}`).pipe(
-      map(res => res || this.getFallbackHostelDetail(id)),
-      catchError(() => of(this.getFallbackHostelDetail(id)))
-    );
+    return this.http.get<HostelDetail>(`${environment.apiUrl}/api/hostels/${id}`);
   }
 
   private getFallbackHostelDetail(id: number): HostelDetail | null {

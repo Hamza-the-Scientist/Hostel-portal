@@ -219,7 +219,7 @@ export interface ResidentDto {
   cnic?: string;
   rollNumber?: string;
   department?: string;
-  hostelId: number;
+  hostelId: number | null;
   hostelName?: string;
   block: string;
   room: string;
@@ -228,6 +228,116 @@ export interface ResidentDto {
   checkInDate?: string;
   checkOutDate?: string | null;
   isCurrentResident?: boolean;
+  academicYear?: string;
+  currentChallanId?: number | null;
+  challanNumber?: string | null;
+  challanRawStatus?: string | null;
+  challanStatus?: string;
+  challanAmount?: number | null;
+}
+
+export interface ResidentChallanDto {
+  challanId: number;
+  challanNumber: string;
+  academicYear: string;
+  amount: number;
+  status: 'Pending' | 'Paid' | 'Verified' | 'Rejected' | 'Expired' | string;
+  statusLabel: string;
+  dueDate: string;
+  paymentMethod: 'Manual' | 'Gateway' | null;
+  transactionReference: string | null;
+  paymentDate: string | null;
+  notes: string | null;
+  rejectionReason: string | null;
+  verifiedBy: number | null;
+  verifiedAt: string | null;
+  createdAt: string;
+}
+
+export interface ResidentDetailDto {
+  residentId: number;
+  studentId: number | null;
+  studentName: string;
+  cnic: string;
+  rollNumber: string;
+  gender: string;
+  dateOfBirth: string | null;
+  email: string | null;
+  phoneNumber: string | null;
+  department: string | null;
+  program: string | null;
+  semester: number | null;
+  district: string | null;
+  guardianName: string | null;
+  guardianPhone: string | null;
+  guardianRelation: string | null;
+  emergencyContact: string | null;
+  bloodGroup: string | null;
+  permanentAddress: string | null;
+  city: string | null;
+  hostelName: string | null;
+  block: string | null;
+  floor: number | null;
+  room: string | null;
+  bed: string | null;
+  checkInDate: string;
+  checkOutDate: string | null;
+  isCurrentResident: boolean;
+  residencyStatus: string;
+  currentAcademicYear: string;
+  annualResidentFee: number;
+  challans: ResidentChallanDto[];
+}
+
+export interface ApplicationPreferenceDto {
+  preferenceOrder: number;
+  hostelId: number;
+  hostelName: string;
+  gender: string;
+}
+
+export interface ApplicationStatusHistoryDto {
+  historyId: number;
+  adminUserId: number | null;
+  adminName: string;
+  oldStatus: string | null;
+  newStatus: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface ApplicationDetailDto {
+  applicationId: number;
+  status: string;
+  adminRemarks: string | null;
+  submittedAt: string | null;
+  createdAt: string;
+  student: {
+    studentId: number | null;
+    name: string;
+    cnic: string;
+    rollNumber: string;
+    gender: string;
+    email: string | null;
+    phoneNumber: string | null;
+    department: string;
+    program: string;
+    semester: number | null;
+    cgpa: number | null;
+    district: string;
+    province: string;
+  };
+  preferences: ApplicationPreferenceDto[];
+  processingFee: {
+    feeId: number | null;
+    amount: number;
+    status: string;
+    dueDate: string | null;
+    verifiedBy: number | null;
+    verifiedAt: string | null;
+  };
+  eligibilityResult: string;
+  history: ApplicationStatusHistoryDto[];
 }
 
 export interface ApplicationDto {
@@ -248,6 +358,7 @@ export interface MeritResultDto {
 export interface AdminSettingsDto {
   processingFee: number;
   hostelFee: number;
+  annualResidentFee?: number;
   applicationDeadline: string | null;
   allocationOpen: boolean;
   academicYear: string;

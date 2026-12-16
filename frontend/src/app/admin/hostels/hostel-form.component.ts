@@ -1,10 +1,12 @@
 // src/app/admin/hostels/hostel-form.component.ts
-import { Component, inject, OnInit, Inject } from '@angular/core';
+import { Component, inject, OnInit, Inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { ReactiveFormsModule, FormBuilder, Validators, FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { HostelDto } from '../../core/models/admin.model';
 
@@ -71,6 +73,13 @@ interface FacilityTile {
           <div class="form-group">
             <label for="hostelDescription">Description</label>
             <textarea id="hostelDescription" formControlName="description" rows="3" placeholder="Brief overview of hostel facilities, history, environment..."></textarea>
+          </div>
+
+          <div class="form-group status-toggle-row">
+            <label class="toggle-label">
+              <input type="checkbox" formControlName="isActive">
+              <span>Hostel is Active &amp; Available on Public Portal</span>
+            </label>
           </div>
 
           <!-- SECTION 2: FACILITIES / AMENITIES TILES -->
@@ -171,15 +180,21 @@ interface FacilityTile {
             </div>
           </div>
 
+          <!-- Server / Validation Error Banner -->
+          <div class="server-error-banner" *ngIf="errorMsg()">
+            <mat-icon>error_outline</mat-icon>
+            <span>{{ errorMsg() }}</span>
+          </div>
+
         </div>
 
         <!-- Sticky Footer -->
         <div class="dialog-footer">
-          <button type="button" class="btn-cancel" (click)="onCancel()">Cancel</button>
-          <button type="submit" class="btn-save" [disabled]="form.invalid || saving">
-            <span *ngIf="saving" class="spinner"></span>
-            <mat-icon *ngIf="!saving">save</mat-icon>
-            {{ saving ? 'Saving...' : (data ? 'Update Hostel' : 'Add Hostel') }}
+          <button type="button" class="btn-cancel" (click)="onCancel()" [disabled]="saving()">Cancel</button>
+          <button type="submit" class="btn-save" [disabled]="form.invalid || saving()">
+            <span *ngIf="saving()" class="spinner"></span>
+            <mat-icon *ngIf="!saving()">save</mat-icon>
+            {{ saving() ? 'Saving...' : (data ? 'Update Hostel' : 'Add Hostel') }}
           </button>
         </div>
       </form>
@@ -676,19 +691,72 @@ interface FacilityTile {
     @keyframes spin {
       to { transform: rotate(360deg); }
     }
+
+    .status-toggle-row {
+      margin-top: 0.75rem;
+      padding: 0.65rem 0.9rem;
+      background: #f0faf4;
+      border: 1px solid #b7d8c4;
+      border-radius: 8px;
+    }
+
+    .toggle-label {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: #013828;
+      cursor: pointer;
+      margin: 0;
+    }
+
+    .toggle-label input[type="checkbox"] {
+      width: 17px;
+      height: 17px;
+      accent-color: #015C3A;
+      cursor: pointer;
+    }
+
+    .server-error-banner {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 1rem;
+      padding: 0.75rem 1rem;
+      background: #fff5f5;
+      border: 1.5px solid #feb2b2;
+      border-radius: 8px;
+      color: #9b2c2c;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+
+    .server-error-banner mat-icon {
+      color: #c53030;
+      font-size: 20px;
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+    }
   `]
 })
 export class HostelFormComponent implements OnInit {
   private fb = inject(FormBuilder);
   private admin = inject(AdminService);
+  private snack = inject(MatSnackBar);
   private dialogRef = inject(MatDialogRef<HostelFormComponent>);
-  
-  saving = false;
+
+  saving = signal(false);
+  errorMsg = signal<string | null>(null);
   data: HostelDto | null;
 
   customFacilityInput = '';
   imageUrlInput = '';
   attachedImages: string[] = [];
+
+  private readonly allowedImageTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+  private readonly maxImageBytes = 5 * 1024 * 1024; // 5 MB
 
   facilityTiles: FacilityTile[] = [
     { name: 'Attached Bathroom', icon: 'bathtub', selected: true },
@@ -714,12 +782,13 @@ export class HostelFormComponent implements OnInit {
   ];
 
   form = this.fb.group({
-    name: ['', Validators.required],
+    name: ['', [Validators.required, Validators.minLength(2)]],
     gender: ['Male', Validators.required],
     address: ['', Validators.required],
-    totalRooms: [50, [Validators.required, Validators.min(1)]],
+    totalRooms: [50, [Validators.required, Validators.min(1), Validators.pattern(/^\d+$/)]],
     description: [''],
-    eligibilityRequirement: ['']
+    eligibilityRequirement: [''],
+    isActive: [true]
   });
 
   constructor(@Inject(MAT_DIALOG_DATA) data: HostelDto | null) {
@@ -732,9 +801,10 @@ export class HostelFormComponent implements OnInit {
         name: this.data.name,
         gender: this.data.gender,
         address: this.data.address,
-        totalRooms: this.data.totalRooms || 50,
+        totalRooms: this.data.totalRooms && this.data.totalRooms > 0 ? this.data.totalRooms : 1,
         description: this.data.description || '',
-        eligibilityRequirement: this.data.eligibilityRequirement || ''
+        eligibilityRequirement: this.data.eligibilityRequirement || '',
+        isActive: this.data.isActive !== false
       });
 
       // Restore facilities
@@ -775,8 +845,21 @@ export class HostelFormComponent implements OnInit {
   onFileSelected(event: Event) {
     const input = event.target as HTMLInputElement;
     if (!input.files || input.files.length === 0) return;
+    this.errorMsg.set(null);
     for (let i = 0; i < input.files.length; i++) {
       const file = input.files[i];
+      if (!this.allowedImageTypes.includes(file.type)) {
+        const msg = `Unsupported file "${file.name}". Allowed types: PNG, JPG, WEBP.`;
+        this.errorMsg.set(msg);
+        this.snack.open(msg, 'Close', { duration: 4000 });
+        continue;
+      }
+      if (file.size > this.maxImageBytes) {
+        const msg = `Image "${file.name}" exceeds the 5MB limit.`;
+        this.errorMsg.set(msg);
+        this.snack.open(msg, 'Close', { duration: 4000 });
+        continue;
+      }
       const reader = new FileReader();
       reader.onload = (e: any) => {
         if (e.target?.result) {
@@ -785,12 +868,22 @@ export class HostelFormComponent implements OnInit {
       };
       reader.readAsDataURL(file);
     }
+    input.value = '';
   }
 
   addImageUrl() {
     const url = this.imageUrlInput.trim();
     if (!url) return;
-    this.attachedImages.push(url);
+    if (!/^https?:\/\/.+/i.test(url) && !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(url)) {
+      const msg = 'Please enter a valid http(s):// image URL.';
+      this.errorMsg.set(msg);
+      this.snack.open(msg, 'Close', { duration: 3500 });
+      return;
+    }
+    this.errorMsg.set(null);
+    if (!this.attachedImages.includes(url)) {
+      this.attachedImages.push(url);
+    }
     this.imageUrlInput = '';
   }
 
@@ -805,8 +898,11 @@ export class HostelFormComponent implements OnInit {
   }
 
   save() {
+    this.form.markAllAsTouched();
     if (this.form.invalid) return;
-    this.saving = true;
+
+    this.saving.set(true);
+    this.errorMsg.set(null);
 
     const selectedAmenities = this.facilityTiles
       .filter(t => t.selected)
@@ -814,12 +910,13 @@ export class HostelFormComponent implements OnInit {
 
     const payload: HostelDto = {
       ...(this.data?.hostelId ? { hostelId: this.data.hostelId } : {}),
-      name: this.form.value.name!,
+      name: this.form.value.name!.trim(),
       gender: this.form.value.gender as 'Male' | 'Female',
-      address: this.form.value.address!,
+      address: this.form.value.address!.trim(),
       totalRooms: Number(this.form.value.totalRooms || 0),
-      description: this.form.value.description || '',
-      eligibilityRequirement: this.form.value.eligibilityRequirement || '',
+      description: (this.form.value.description || '').trim(),
+      eligibilityRequirement: (this.form.value.eligibilityRequirement || '').trim(),
+      isActive: this.form.value.isActive !== false,
       amenities: selectedAmenities,
       images: this.attachedImages
     };
@@ -828,15 +925,14 @@ export class HostelFormComponent implements OnInit {
       ? this.admin.updateHostel(this.data.hostelId!, payload)
       : this.admin.createHostel(payload);
 
-    req.subscribe({
+    req.pipe(finalize(() => this.saving.set(false))).subscribe({
       next: () => {
-        this.saving = false;
         this.dialogRef.close(true);
       },
       error: (err) => {
-        this.saving = false;
-        console.error('Failed to save hostel:', err);
-        this.dialogRef.close(false);
+        const msg = err?.error?.message || err?.message || 'Failed to save hostel.';
+        this.errorMsg.set(msg);
+        this.snack.open(msg, 'Close', { duration: 4500 });
       }
     });
   }

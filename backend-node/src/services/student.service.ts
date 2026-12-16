@@ -1,6 +1,11 @@
 import { AppDataSource } from '../config/database';
 import { Student } from '../entities/Student';
 import { StudentProfile } from '../entities/StudentProfile';
+import { Challan } from '../entities/Challan';
+import { Resident } from '../entities/Resident';
+import { AcademicYear } from '../entities/AcademicYear';
+import { ProcessingFee } from '../entities/ProcessingFee';
+import { Application } from '../entities/Application';
 
 export class StudentService {
   private studentRepo = AppDataSource.getRepository(Student);
@@ -140,4 +145,70 @@ export class StudentService {
     };
   }
 
+  /** GET /api/students/challans — returns the student's resident annual challans & processing fee challans */
+  async getChallans(userId: number) {
+    const student = await this.studentRepo.findOne({ where: { userId } });
+    if (!student) {
+      throw { status: 404, message: 'Student not found.' };
+    }
+
+    const residentRepo = AppDataSource.getRepository(Resident);
+    const challanRepo = AppDataSource.getRepository(Challan);
+    const feeRepo = AppDataSource.getRepository(ProcessingFee);
+    const appRepo = AppDataSource.getRepository(Application);
+
+    const residents = await residentRepo
+      .createQueryBuilder('r')
+      .leftJoin('r.allocation', 'alloc')
+      .where('alloc.studentId = :studentId', { studentId: student.studentId })
+      .getMany();
+
+    const residentIds = residents.map((r) => r.residentId);
+    let annualChallans: any[] = [];
+    if (residentIds.length > 0) {
+      const rows = await challanRepo
+        .createQueryBuilder('c')
+        .leftJoinAndMapOne('c.academicYear', AcademicYear, 'ay', 'ay.academicYearId = c.academicYearId')
+        .where('c.residentId IN (:...residentIds)', { residentIds })
+        .orderBy('c.createdAt', 'DESC')
+        .getMany();
+
+      annualChallans = rows.map((c: any) => ({
+        challanId: c.challanId,
+        challanNumber: c.challanNumber,
+        academicYear: c.academicYear?.label || '',
+        amount: c.amount !== null && c.amount !== undefined ? Number(c.amount) : 0,
+        status: c.status,
+        dueDate: c.dueDate,
+        paymentMethod: c.paymentMethod,
+        transactionReference: c.transactionReference,
+        verifiedAt: c.verifiedAt,
+        createdAt: c.createdAt,
+      }));
+    }
+
+    const latestApp = await appRepo.findOne({
+      where: { studentId: student.studentId },
+      order: { createdAt: 'DESC' },
+    });
+
+    let processingFee: any = null;
+    if (latestApp) {
+      const fee = await feeRepo.findOne({ where: { applicationId: latestApp.applicationId } });
+      if (fee) {
+        processingFee = {
+          feeId: fee.feeId,
+          amount: Number(fee.amount),
+          status: fee.status,
+          dueDate: fee.dueDate,
+        };
+      }
+    }
+
+    return {
+      annualChallans,
+      finalHostelChallan: annualChallans[0] || null,
+      processingFeeChallan: processingFee,
+    };
+  }
 }

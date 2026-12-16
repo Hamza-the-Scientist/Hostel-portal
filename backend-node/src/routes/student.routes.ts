@@ -11,5 +11,6 @@ router.put('/profile', requireRole('Student'), StudentController.updateProfile);
 router.get('/residency', requireRole('Student'), StudentController.getResidency);
 router.get('/application', requireRole('Student'), StudentController.getApplication);
 router.get('/merit-result', requireRole('Student'), StudentController.getMeritResult);
+router.get('/challans', requireRole('Student'), StudentController.getChallans);
 
 export default router;

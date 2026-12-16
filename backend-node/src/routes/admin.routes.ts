@@ -14,9 +14,17 @@ router.get('/students', AdminController.getStudents);
 router.get('/students/:studentId/details', AdminController.getStudentDetails);
 
 router.get('/residents', AdminController.getResidents);
+router.get('/residents/:id/details', AdminController.getResidentDetails);
 router.post('/residents/:id/challan', AdminController.assignResidentChallan);
 
+router.post('/challans/:id/verify', AdminController.verifyChallan);
+router.post('/challans/:id/reject', AdminController.rejectChallan);
+
 router.get('/applications', AdminController.getApplications);
+router.get('/applications/:id/details', AdminController.getApplicationDetails);
+router.post('/applications/:id/verify-fee', AdminController.verifyApplicationFee);
+router.put('/applications/:id/status', AdminController.updateApplicationStatus);
+router.post('/applications/:id/remarks', AdminController.addApplicationRemark);
 
 router.get('/hostels', AdminController.getHostels);
 router.post('/hostels', AdminController.createHostel);
@@ -27,7 +35,11 @@ router.delete('/hostels/:id', AdminController.deleteHostel);
 router.get('/rooms/hostels', AdminController.getRoomHostelSummary);
 router.get('/rooms', AdminController.getRooms);
 router.get('/rooms/:roomId', AdminController.getRoomDetail);
+router.put('/rooms/:roomId', AdminController.updateRoom);
+router.delete('/rooms/:roomId', AdminController.deleteRoom);
 router.get('/hostels/:id/rooms', AdminController.getRooms);
+router.put('/hostels/:id/rooms/:roomId', AdminController.updateRoom);
+router.delete('/hostels/:id/rooms/:roomId', AdminController.deleteRoom);
 
 router.get('/payments', AdminController.getPayments);
 router.get('/room-changes', AdminController.getRoomChangeRequests);

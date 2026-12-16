@@ -3,6 +3,7 @@ import express, { Request, Response } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { AppDataSource } from './config/database';
+import { ensureSchema } from './config/ensureSchema';
 import { seedDatabase } from './seeders/seed';
 import { errorHandler } from './middleware/errorHandler';
 
@@ -17,6 +18,15 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+// Disable ETag and prevent 304 Not Modified / stale browser caching on API responses
+app.set('etag', false);
+app.use('/api', (_req: Request, res: Response, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 
 // ── CORS Configuration ────────────────────────────────────────────────────────
 app.use(
@@ -63,6 +73,9 @@ app.use(errorHandler);
 AppDataSource.initialize()
   .then(async () => {
     console.log('✅ Database connected via TypeORM (MySQL)');
+
+    // Ensure schema extensions (status history, challan & fee columns, unique constraint)
+    await ensureSchema();
 
     // Seed initial demo & admin data
     try {

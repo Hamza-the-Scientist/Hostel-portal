@@ -15,8 +15,11 @@ export class Application {
   @Column({ name: 'AcademicYearId', type: 'int' })
   academicYearId!: number;
 
-  @Column({ name: 'Status', type: 'varchar', length: 20, default: 'Submitted' })
+  @Column({ name: 'Status', type: 'varchar', length: 40, default: 'Submitted' })
   status!: string;
+
+  @Column({ name: 'AdminRemarks', type: 'text', nullable: true })
+  adminRemarks!: string | null;
 
   @Column({ name: 'SubmittedAt', type: 'datetime', nullable: true })
   submittedAt!: Date | null;

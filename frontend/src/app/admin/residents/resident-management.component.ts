@@ -1,125 +1,433 @@
 // src/app/admin/residents/resident-management.component.ts
-import { Component, inject, OnInit, ChangeDetectorRef, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, inject, Inject, OnInit, signal, computed } from '@angular/core';
+import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatDialog, MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
+import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
-import { ResidentDto } from '../../core/models/admin.model';
+import { ResidentChallanDto, ResidentDetailDto, ResidentDto } from '../../core/models/admin.model';
+
+/** Themed modal for full resident profile + challan history + manual payment verification */
+@Component({
+  selector: 'app-resident-detail-dialog',
+  standalone: true,
+  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule],
+  template: `
+    <div class="resident-dialog">
+      <div class="dialog-header">
+        <div class="header-icon">
+          <mat-icon>person_pin</mat-icon>
+        </div>
+        <h2>{{ detail()?.studentName || data.studentName || 'Resident Profile' }}</h2>
+        <p class="header-subtitle">
+          {{ detail()?.rollNumber || data.rollNumber }} • {{ detail()?.residencyStatus || data.status }}
+        </p>
+      </div>
+
+      <div class="dialog-body">
+        <div class="loading-bar" *ngIf="loading()">
+          <div class="loading-bar-inner"></div>
+        </div>
+
+        <ng-container *ngIf="detail() as d">
+          <!-- Student Details -->
+          <div class="section-title">Student Details</div>
+          <div class="detail-grid">
+            <div class="detail-item"><span class="label">Full Name</span><span class="value">{{ d.studentName }}</span></div>
+            <div class="detail-item"><span class="label">CNIC</span><span class="value mono">{{ d.cnic }}</span></div>
+            <div class="detail-item"><span class="label">Roll Number</span><span class="value">{{ d.rollNumber }}</span></div>
+            <div class="detail-item"><span class="label">Gender</span><span class="value">{{ d.gender || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Department / Program</span><span class="value">{{ d.department || '—' }} ({{ d.program || '—' }})</span></div>
+            <div class="detail-item"><span class="label">Semester / District</span><span class="value">Sem {{ d.semester ?? '—' }} • {{ d.district || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Phone / Email</span><span class="value">{{ d.phoneNumber || '—' }} • {{ d.email || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Blood Group</span><span class="value">{{ d.bloodGroup || '—' }}</span></div>
+          </div>
+
+          <!-- Guardian & Emergency -->
+          <div class="section-title">Guardian &amp; Emergency Details</div>
+          <div class="detail-grid">
+            <div class="detail-item"><span class="label">Guardian Name</span><span class="value">{{ d.guardianName || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Guardian Phone</span><span class="value">{{ d.guardianPhone || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Relation</span><span class="value">{{ d.guardianRelation || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Emergency Contact</span><span class="value">{{ d.emergencyContact || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Permanent Address</span><span class="value">{{ d.permanentAddress || '—' }}</span></div>
+            <div class="detail-item"><span class="label">City</span><span class="value">{{ d.city || '—' }}</span></div>
+          </div>
+
+          <!-- Hostel Allocation -->
+          <div class="section-title">Residency &amp; Room Allocation</div>
+          <div class="detail-grid">
+            <div class="detail-item"><span class="label">Hostel</span><span class="value">{{ d.hostelName || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Block / Floor</span><span class="value">{{ d.block || '—' }} • Floor {{ d.floor ?? '—' }}</span></div>
+            <div class="detail-item"><span class="label">Room / Bed</span><span class="value">Room {{ d.room || '—' }} • {{ d.bed || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Check-in Date</span><span class="value">{{ d.checkInDate ? (d.checkInDate | date:'mediumDate') : '—' }}</span></div>
+            <div class="detail-item"><span class="label">Residency Status</span><span class="value">{{ d.residencyStatus }}</span></div>
+            <div class="detail-item"><span class="label">Annual Fee ({{ d.currentAcademicYear }})</span><span class="value">PKR {{ d.annualResidentFee | number:'1.0-0' }}</span></div>
+          </div>
+
+          <!-- Challan History -->
+          <div class="section-title">Challan History</div>
+          <div class="empty-challans" *ngIf="d.challans.length === 0">
+            No annual challans have been assigned to this resident yet.
+          </div>
+
+          <div class="challan-table-wrap" *ngIf="d.challans.length > 0">
+            <table class="challan-table">
+              <thead>
+                <tr>
+                  <th>Challan #</th>
+                  <th>Year</th>
+                  <th>Amount</th>
+                  <th>Due Date</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let c of d.challans">
+                  <td>
+                    <div class="mono">{{ c.challanNumber }}</div>
+                    <div class="ref-sub" *ngIf="c.transactionReference">Ref: {{ c.transactionReference }} ({{ c.paymentMethod || 'Manual' }})</div>
+                    <div class="rej-sub" *ngIf="c.rejectionReason">Rejected: {{ c.rejectionReason }}</div>
+                  </td>
+                  <td>{{ c.academicYear }}</td>
+                  <td><strong>PKR {{ c.amount | number:'1.0-0' }}</strong></td>
+                  <td>{{ c.dueDate | date:'mediumDate' }}</td>
+                  <td>
+                    <span class="challan-badge" [ngClass]="getChallanBadgeClass(c.status)">
+                      {{ c.statusLabel }}
+                    </span>
+                  </td>
+                  <td>
+                    <div class="challan-actions" *ngIf="c.status === 'Pending' || c.status === 'Paid'; else doneActionTpl">
+                      <button type="button" class="btn-verify-sm" (click)="startVerify(c)" [disabled]="acting()">
+                        Mark Paid &amp; Verify
+                      </button>
+                      <button type="button" class="btn-reject-sm" (click)="startReject(c)" [disabled]="acting()">
+                        Reject
+                      </button>
+                    </div>
+                    <ng-template #doneActionTpl>
+                      <span class="muted-text">{{ c.verifiedAt ? (c.verifiedAt | date:'shortDate') : '—' }}</span>
+                    </ng-template>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Manual Verification Inline Form -->
+          <div class="action-panel" *ngIf="verifyTarget() as vt">
+            <h4>Manual Payment Verification — {{ vt.challanNumber }}</h4>
+            <div class="panel-grid">
+              <div>
+                <label for="verifyRef">Receipt / Transaction Reference *</label>
+                <input id="verifyRef" type="text" [(ngModel)]="verifyForm.transactionReference" placeholder="e.g. HBL-2026-88412" />
+              </div>
+              <div>
+                <label for="verifyDate">Payment Date</label>
+                <input id="verifyDate" type="date" [(ngModel)]="verifyForm.paymentDate" />
+              </div>
+            </div>
+            <div class="panel-field">
+              <label for="verifyNotes">Notes (optional)</label>
+              <input id="verifyNotes" type="text" [(ngModel)]="verifyForm.notes" placeholder="Bank branch or counter receipt note..." />
+            </div>
+            <div class="panel-btns">
+              <button type="button" class="btn-cancel-sm" (click)="verifyTarget.set(null)" [disabled]="acting()">Cancel</button>
+              <button type="button" class="btn-confirm-green" (click)="submitVerify()" [disabled]="acting()">
+                {{ acting() ? 'Verifying...' : 'Confirm & Verify' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Reject Payment Inline Form -->
+          <div class="action-panel action-panel--danger" *ngIf="rejectTarget() as rt">
+            <h4>Reject Payment — {{ rt.challanNumber }}</h4>
+            <div class="panel-field">
+              <label for="rejectReason">Rejection Reason *</label>
+              <textarea id="rejectReason" rows="2" [(ngModel)]="rejectReason" placeholder="Explain why this payment is rejected..."></textarea>
+            </div>
+            <div class="panel-btns">
+              <button type="button" class="btn-cancel-sm" (click)="rejectTarget.set(null)" [disabled]="acting()">Cancel</button>
+              <button type="button" class="btn-confirm-red" (click)="submitReject()" [disabled]="acting()">
+                {{ acting() ? 'Rejecting...' : 'Confirm Reject' }}
+              </button>
+            </div>
+          </div>
+        </ng-container>
+      </div>
+
+      <div class="dialog-footer">
+        <button class="btn-close" (click)="close()">Close</button>
+      </div>
+    </div>
+  `,
+  styles: [`
+    .resident-dialog { font-family: 'Inter', 'Segoe UI', sans-serif; }
+    .dialog-header {
+      background: linear-gradient(135deg, #013828 0%, #015C3A 60%, #017A4A 100%);
+      padding: 1.75rem 1.5rem 1.15rem; margin: -24px 0 0; border-radius: 4px 4px 0 0; text-align: center;
+    }
+    .header-icon {
+      display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+      border-radius: 12px; background: rgba(212, 175, 55, 0.2); color: #D4AF37; margin-bottom: 0.45rem;
+    }
+    .dialog-header h2 { margin: 0; color: #FFFFFF; font-size: 1.2rem; font-weight: 700; }
+    .header-subtitle { margin: 0.25rem 0 0; color: rgba(255, 255, 255, 0.82); font-size: 0.82rem; }
+    .dialog-body { padding: 1.25rem 1.4rem 0.75rem; max-height: 68vh; overflow-y: auto; }
+    .loading-bar { width: 100%; height: 3px; background: #e2e8f0; border-radius: 2px; overflow: hidden; margin-bottom: 1rem; }
+    .loading-bar-inner { width: 40%; height: 100%; background: linear-gradient(90deg, #015C3A, #D4AF37); animation: loadSlide 1.2s ease-in-out infinite; }
+    @keyframes loadSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+    .section-title {
+      font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px;
+      color: #015C3A; margin: 1rem 0 0.5rem; padding-bottom: 0.3rem; border-bottom: 1.5px solid #e2e8f0;
+    }
+    .section-title:first-child { margin-top: 0; }
+    .detail-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.45rem; }
+    .detail-item {
+      display: flex; flex-direction: column; gap: 0.15rem;
+      padding: 0.5rem 0.75rem; background: #f7fafc; border-radius: 8px; border: 1px solid #e2e8f0;
+    }
+    .label { font-weight: 600; color: #718096; font-size: 0.74rem; }
+    .value { color: #1a202c; font-weight: 600; font-size: 0.84rem; word-break: break-word; }
+    .mono { font-family: monospace; font-size: 0.82rem; }
+    .empty-challans { padding: 1rem; text-align: center; background: #f7fafc; border-radius: 8px; color: #718096; font-size: 0.86rem; }
+    .challan-table-wrap { border: 1px solid #e2e8f0; border-radius: 10px; overflow-x: auto; }
+    .challan-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    .challan-table th { background: #f7fafc; color: #013828; font-weight: 700; text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid #e2e8f0; }
+    .challan-table td { padding: 0.6rem 0.75rem; border-bottom: 1px solid #edf2f7; vertical-align: middle; }
+    .challan-table tr:last-child td { border-bottom: none; }
+    .ref-sub { font-size: 0.72rem; color: #015C3A; margin-top: 0.15rem; }
+    .rej-sub { font-size: 0.72rem; color: #c53030; margin-top: 0.15rem; }
+    .challan-badge { display: inline-block; padding: 0.18rem 0.55rem; border-radius: 14px; font-size: 0.73rem; font-weight: 700; white-space: nowrap; }
+    .cb-pending { background: #fef3c7; color: #b45309; }
+    .cb-paid { background: #ebf8ff; color: #2b6cb0; }
+    .cb-verified { background: #dcfce7; color: #166534; }
+    .cb-rejected { background: #fee2e2; color: #b91c1c; }
+    .cb-expired { background: #e2e8f0; color: #475569; }
+    .challan-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+    .btn-verify-sm { padding: 0.3rem 0.6rem; border: none; border-radius: 6px; background: #015C3A; color: #fff; font-size: 0.74rem; font-weight: 600; cursor: pointer; }
+    .btn-reject-sm { padding: 0.3rem 0.6rem; border: none; border-radius: 6px; background: #c53030; color: #fff; font-size: 0.74rem; font-weight: 600; cursor: pointer; }
+    .btn-verify-sm:disabled, .btn-reject-sm:disabled { opacity: 0.6; cursor: not-allowed; }
+    .muted-text { color: #718096; font-size: 0.76rem; }
+    .action-panel { margin-top: 0.85rem; padding: 0.9rem; background: #f0faf4; border: 1.5px solid #b7d8c4; border-radius: 10px; }
+    .action-panel--danger { background: #fff5f5; border-color: #feb2b2; }
+    .action-panel h4 { margin: 0 0 0.65rem; font-size: 0.9rem; color: #013828; }
+    .action-panel--danger h4 { color: #9b2c2c; }
+    .panel-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 0.65rem; margin-bottom: 0.55rem; }
+    .panel-field { margin-bottom: 0.6rem; }
+    .action-panel label { display: block; font-size: 0.76rem; font-weight: 600; color: #2d3748; margin-bottom: 0.25rem; }
+    .action-panel input, .action-panel textarea { width: 100%; padding: 0.45rem 0.65rem; border: 1px solid #cbd5e0; border-radius: 6px; font-size: 0.84rem; box-sizing: border-box; font-family: inherit; }
+    .panel-btns { display: flex; justify-content: flex-end; gap: 0.5rem; }
+    .btn-cancel-sm { padding: 0.4rem 0.85rem; border: 1px solid #cbd5e0; border-radius: 6px; background: #fff; cursor: pointer; font-weight: 600; }
+    .btn-confirm-green { padding: 0.4rem 0.95rem; border: none; border-radius: 6px; background: #015C3A; color: #fff; font-weight: 600; cursor: pointer; }
+    .btn-confirm-red { padding: 0.4rem 0.95rem; border: none; border-radius: 6px; background: #c53030; color: #fff; font-weight: 600; cursor: pointer; }
+    .dialog-footer { display: flex; justify-content: flex-end; padding: 0.9rem 1.4rem 0.25rem; border-top: 1px solid #e2e8f0; margin-top: 0.25rem; margin-bottom: 0.5rem; }
+    .btn-close {
+      padding: 0.55rem 1.35rem; font-size: 0.88rem; font-weight: 600;
+      border: 1.5px solid #015C3A; border-radius: 8px; background: #ffffff; color: #015C3A; cursor: pointer;
+    }
+    .btn-close:hover { background: #015C3A; color: #ffffff; }
+  `]
+})
+export class ResidentDetailDialogComponent implements OnInit {
+  private admin = inject(AdminService);
+  private snack = inject(MatSnackBar);
+  private dialogRef = inject(MatDialogRef<ResidentDetailDialogComponent>);
+
+  detail = signal<ResidentDetailDto | null>(null);
+  loading = signal(false);
+  acting = signal(false);
+  verifyTarget = signal<ResidentChallanDto | null>(null);
+  rejectTarget = signal<ResidentChallanDto | null>(null);
+  verifyForm = { transactionReference: '', paymentDate: new Date().toISOString().split('T')[0], notes: '' };
+  rejectReason = '';
+  private changed = false;
+
+  constructor(@Inject(MAT_DIALOG_DATA) public data: ResidentDto) {}
+
+  ngOnInit() {
+    this.loadDetails();
+  }
+
+  loadDetails() {
+    if (!this.data.residentId) return;
+    this.loading.set(true);
+    this.admin.getResidentDetails(this.data.residentId)
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (d) => this.detail.set(d),
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to load resident details', 'Close', { duration: 4000 })
+      });
+  }
+
+  startVerify(c: ResidentChallanDto) {
+    this.rejectTarget.set(null);
+    this.verifyForm = {
+      transactionReference: c.transactionReference || '',
+      paymentDate: new Date().toISOString().split('T')[0],
+      notes: '',
+    };
+    this.verifyTarget.set(c);
+  }
+
+  startReject(c: ResidentChallanDto) {
+    this.verifyTarget.set(null);
+    this.rejectReason = '';
+    this.rejectTarget.set(c);
+  }
+
+  submitVerify() {
+    const target = this.verifyTarget();
+    if (!target) return;
+    if (!this.verifyForm.transactionReference.trim()) {
+      this.snack.open('Receipt or reference number is required.', 'Close', { duration: 3000 });
+      return;
+    }
+    this.acting.set(true);
+    this.admin.verifyChallan(target.challanId, {
+      transactionReference: this.verifyForm.transactionReference.trim(),
+      paymentDate: this.verifyForm.paymentDate,
+      notes: this.verifyForm.notes.trim() || undefined,
+    })
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: () => {
+          this.verifyTarget.set(null);
+          this.changed = true;
+          this.snack.open('Challan marked as Paid and Verified', '✓', { duration: 3000 });
+          this.loadDetails();
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Verification failed', 'Close', { duration: 4000 })
+      });
+  }
+
+  submitReject() {
+    const target = this.rejectTarget();
+    if (!target) return;
+    if (!this.rejectReason.trim()) {
+      this.snack.open('Rejection reason is required.', 'Close', { duration: 3000 });
+      return;
+    }
+    this.acting.set(true);
+    this.admin.rejectChallan(target.challanId, this.rejectReason.trim())
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: () => {
+          this.rejectTarget.set(null);
+          this.changed = true;
+          this.snack.open('Challan payment rejected', '✓', { duration: 3000 });
+          this.loadDetails();
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Rejection failed', 'Close', { duration: 4000 })
+      });
+  }
+
+  getChallanBadgeClass(status: string): string {
+    switch (status) {
+      case 'Verified': return 'cb-verified';
+      case 'Paid': return 'cb-paid';
+      case 'Rejected': return 'cb-rejected';
+      case 'Expired': return 'cb-expired';
+      default: return 'cb-pending';
+    }
+  }
+
+  close() {
+    this.dialogRef.close(this.changed);
+  }
+}
 
 @Component({
   selector: 'app-resident-management',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatTableModule, MatButtonModule, MatIconModule, MatSnackBarModule],
+  imports: [CommonModule, FormsModule, MatTableModule, MatButtonModule, MatIconModule, MatDialogModule],
   template: `
-    <div class="residents-page">
-      <!-- Header -->
+    <div class="resident-page">
       <div class="page-header">
-        <div class="header-left">
-          <div class="header-icon-box">
-            <mat-icon>hotel</mat-icon>
-          </div>
-          <div>
-            <h1 class="page-title">Current Residents</h1>
-            <p class="page-subtitle">Manage active dormitory residents, room allocations, and fee challans</p>
-          </div>
+        <div>
+          <h2 class="page-title">Residents Directory</h2>
+          <p class="page-subtitle">Manage active dormitory residents, room allocations, and annual fee challans</p>
         </div>
-        <div class="header-actions">
-          <button class="btn-refresh" (click)="load()" title="Reload data">
-            <mat-icon [class.spinning]="loading">refresh</mat-icon>
-            Refresh
-          </button>
+        <div class="header-stats">
+          <div class="stat-pill">
+            <mat-icon>people</mat-icon>
+            <span>{{ filteredResidents().length }} Active Resident{{ filteredResidents().length === 1 ? '' : 's' }}</span>
+          </div>
         </div>
       </div>
 
-      <!-- Filter Bar -->
-      <div class="filter-card">
+      <div class="controls-bar">
         <div class="search-box">
           <mat-icon class="search-icon">search</mat-icon>
           <input
             type="text"
-            [(ngModel)]="searchTerm"
-            placeholder="Search by student name, roll number, hostel, or room..."
-            class="search-input"
+            [ngModel]="searchTerm()"
+            (ngModelChange)="searchTerm.set($event)"
+            placeholder="Search by Student Name, Roll No, CNIC, or Hostel..."
           />
-          <button *ngIf="searchTerm" (click)="searchTerm = ''" class="clear-btn">
-            <mat-icon>close</mat-icon>
-          </button>
         </div>
-        <div class="count-badge">
-          <mat-icon>people</mat-icon>
-          <span>{{ filteredResidents().length }} Active Resident{{ filteredResidents().length === 1 ? '' : 's' }}</span>
-        </div>
+        <button class="btn-refresh" (click)="load()" [disabled]="loading()" title="Refresh List">
+          <mat-icon>refresh</mat-icon>
+          <span>Refresh</span>
+        </button>
       </div>
 
-      <!-- Loading State -->
-      <div class="loading-state" *ngIf="loading">
-        <div class="spinner"></div>
-        <p>Loading residents from database...</p>
-      </div>
-
-      <!-- Empty State -->
-      <div class="empty-state" *ngIf="!loading && filteredResidents().length === 0">
-        <mat-icon class="empty-icon">hotel_class</mat-icon>
+      <div class="empty-state" *ngIf="!loading() && filteredResidents().length === 0">
+        <mat-icon class="empty-icon">person_off</mat-icon>
         <h3>No Residents Found</h3>
-        <p *ngIf="searchTerm">No residents match your search term "{{ searchTerm }}".</p>
-        <p *ngIf="!searchTerm">No resident records are currently active in the database.</p>
+        <p *ngIf="searchTerm()">No residents matched your search query "{{ searchTerm() }}".</p>
+        <p *ngIf="!searchTerm()">There are currently no active residents in the dormitory system.</p>
       </div>
 
-      <!-- Table Card -->
-      <div class="table-card" *ngIf="!loading && filteredResidents().length > 0">
+      <div class="table-card" *ngIf="!loading() && filteredResidents().length > 0">
         <table mat-table [dataSource]="filteredResidents()" class="resident-table">
-          <!-- Student Name Column -->
           <ng-container matColumnDef="studentName">
-            <th mat-header-cell *matHeaderCellDef>Student Name</th>
+            <th mat-header-cell *matHeaderCellDef>Resident</th>
             <td mat-cell *matCellDef="let r">
               <div class="student-cell">
-                <div class="avatar">{{ r.studentName ? r.studentName.charAt(0) : 'S' }}</div>
-                <div class="student-info">
-                  <span class="name-text">{{ r.studentName || 'Student #' + r.studentId }}</span>
-                  <span class="roll-text">{{ r.rollNumber || r.cnic || 'ID: ' + r.studentId }}</span>
+                <span class="avatar">{{ r.studentName?.charAt(0) || 'R' }}</span>
+                <div>
+                  <div class="student-name">{{ r.studentName || ('Resident #' + r.residentId) }}</div>
+                  <div class="student-meta">{{ r.rollNumber || r.cnic || 'ID: ' + r.studentId }}</div>
                 </div>
               </div>
             </td>
           </ng-container>
 
-          <!-- Hostel Column -->
           <ng-container matColumnDef="hostelName">
             <th mat-header-cell *matHeaderCellDef>Hostel</th>
             <td mat-cell *matCellDef="let r">
-              <span class="hostel-name">{{ r.hostelName || 'Hostel #' + r.hostelId }}</span>
+              <span class="hostel-badge">{{ r.hostelName || ('Hostel #' + r.hostelId) }}</span>
             </td>
           </ng-container>
 
-          <!-- Block Column -->
           <ng-container matColumnDef="block">
             <th mat-header-cell *matHeaderCellDef>Block</th>
-            <td mat-cell *matCellDef="let r">
-              <span class="block-badge">{{ r.block || 'Block A' }}</span>
-            </td>
+            <td mat-cell *matCellDef="let r">{{ r.block }}</td>
           </ng-container>
 
-          <!-- Room Column -->
           <ng-container matColumnDef="room">
             <th mat-header-cell *matHeaderCellDef>Room</th>
             <td mat-cell *matCellDef="let r">
-              <span class="room-pill">{{ r.room || 'N/A' }}</span>
+              <span class="room-tag">Room {{ r.room }}</span>
             </td>
           </ng-container>
 
-          <!-- Bed Column -->
           <ng-container matColumnDef="bed">
             <th mat-header-cell *matHeaderCellDef>Bed</th>
             <td mat-cell *matCellDef="let r">
-              <span class="bed-text">{{ r.bed || 'Bed-1' }}</span>
+              <span class="bed-tag">{{ r.bed }}</span>
             </td>
           </ng-container>
 
-          <!-- Status Column -->
           <ng-container matColumnDef="status">
-            <th mat-header-cell *matHeaderCellDef>Status</th>
+            <th mat-header-cell *matHeaderCellDef>Residency</th>
             <td mat-cell *matCellDef="let r">
               <span class="status-badge" [class.badge-active]="r.status === 'Active' || r.isCurrentResident">
                 {{ r.status || (r.isCurrentResident ? 'Active' : 'Inactive') }}
@@ -127,339 +435,164 @@ import { ResidentDto } from '../../core/models/admin.model';
             </td>
           </ng-container>
 
-          <!-- Actions Column -->
           <ng-container matColumnDef="actions">
-            <th mat-header-cell *matHeaderCellDef>Actions</th>
+            <th mat-header-cell *matHeaderCellDef>Challan &amp; Actions</th>
             <td mat-cell *matCellDef="let r">
-              <button class="btn-challan" (click)="assignChallan(r)" title="Assign fee challan to resident">
-                <mat-icon>receipt_long</mat-icon>
-                <span>Assign Challan</span>
-              </button>
+              <div class="actions-cell">
+                <button class="action-btn view-btn" title="View Resident Details & Challans" (click)="viewDetails(r)">
+                  <mat-icon>visibility</mat-icon>
+                </button>
+
+                <button
+                  class="btn-challan"
+                  [disabled]="!!r.currentChallanId || assigningId() === r.residentId"
+                  (click)="askAssignChallan(r)"
+                  [title]="r.currentChallanId ? 'Annual challan already assigned' : 'Assign annual fee challan'"
+                >
+                  <mat-icon>receipt_long</mat-icon>
+                  <span>{{ assigningId() === r.residentId ? 'Assigning...' : 'Assign Challan' }}</span>
+                </button>
+
+                <span class="challan-status-badge" [ngClass]="getChallanBadgeClass(r.challanStatus)">
+                  {{ r.challanStatus || 'Not Assigned' }}
+                </span>
+              </div>
             </td>
           </ng-container>
 
           <tr mat-header-row *matHeaderRowDef="displayed"></tr>
-          <tr mat-row *matRowDef="let row; columns: displayed;" class="resident-row"></tr>
+          <tr mat-row *matRowDef="let row; columns: displayed;" class="data-row"></tr>
         </table>
+      </div>
+
+      <div class="loading-box" *ngIf="loading()">
+        <div class="spinner"></div>
+        <p>Loading residents directory...</p>
+      </div>
+
+      <!-- Themed Assign Challan Confirmation Modal -->
+      <div class="confirm-backdrop" *ngIf="assignTarget() as at" (click)="assignTarget.set(null)">
+        <div class="confirm-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+          <div class="confirm-modal__header">
+            <mat-icon>receipt_long</mat-icon>
+            <h3>Assign Annual Resident Challan</h3>
+          </div>
+          <div class="confirm-modal__body">
+            <p>
+              Issue the annual hostel fee challan for <strong>{{ at.studentName }}</strong>
+              ({{ at.academicYear || 'Current Academic Year' }})?
+            </p>
+            <p class="fee-note">
+              The challan amount is read automatically from <strong>Admin Settings &rarr; Annual Resident Fee</strong>.
+              Only one annual challan per resident per academic year is allowed.
+            </p>
+          </div>
+          <div class="confirm-modal__footer">
+            <button type="button" class="btn-cancel-dlg" (click)="assignTarget.set(null)" [disabled]="assigningId() !== null">Cancel</button>
+            <button type="button" class="btn-confirm-green" (click)="confirmAssignChallan()" [disabled]="assigningId() !== null">
+              {{ assigningId() !== null ? 'Assigning...' : 'Assign Challan' }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   `,
   styles: [`
-    .residents-page {
-      padding: 1.5rem;
-      max-width: 1300px;
-      margin: 0 auto;
+    .resident-page { font-family: 'Inter', 'Segoe UI', sans-serif; padding-bottom: 2rem; }
+    .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem; }
+    .page-title { margin: 0; color: #013828; font-size: 1.55rem; font-weight: 700; }
+    .page-subtitle { margin: 0.25rem 0 0; color: #4a5568; font-size: 0.9rem; }
+    .stat-pill { display: inline-flex; align-items: center; gap: 0.5rem; background: #e8f5ef; color: #015C3A; padding: 0.5rem 1rem; border-radius: 999px; font-weight: 600; font-size: 0.88rem; border: 1px solid #b7d8c4; }
+    .stat-pill mat-icon { font-size: 19px; width: 19px; height: 19px; }
+    .controls-bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap; }
+    .search-box { flex: 1; min-width: 260px; position: relative; display: flex; align-items: center; }
+    .search-icon { position: absolute; left: 12px; color: #718096; font-size: 20px; width: 20px; height: 20px; }
+    .search-box input {
+      width: 100%; padding: 0.65rem 1rem 0.65rem 2.5rem; border: 1px solid #cbd5e0; border-radius: 10px;
+      font-size: 0.9rem; font-family: inherit; color: #2d3748; background: #fff;
     }
-
-    /* ── Header ── */
-    .page-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 1.5rem;
-    }
-    .header-left {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-    }
-    .header-icon-box {
-      width: 48px;
-      height: 48px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #013828 0%, #015C3A 100%);
-      color: #ffffff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 4px 12px rgba(1, 92, 58, 0.25);
-    }
-    .header-icon-box mat-icon {
-      font-size: 26px;
-      width: 26px;
-      height: 26px;
-    }
-    .page-title {
-      font-size: 1.5rem;
-      font-weight: 700;
-      color: #1a202c;
-      margin: 0;
-    }
-    .page-subtitle {
-      font-size: 0.88rem;
-      color: #718096;
-      margin: 0.25rem 0 0;
-    }
+    .search-box input:focus { outline: none; border-color: #015C3A; box-shadow: 0 0 0 3px rgba(1, 92, 58, 0.12); }
     .btn-refresh {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      padding: 0.55rem 1.1rem;
-      background: #ffffff;
-      border: 1.5px solid #015C3A;
-      color: #015C3A;
-      border-radius: 8px;
-      font-weight: 600;
-      font-size: 0.85rem;
-      cursor: pointer;
-      transition: all 0.2s ease;
+      display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.6rem 1.15rem;
+      background: #ffffff; border: 1px solid #cbd5e0; border-radius: 10px; color: #2d3748;
+      font-weight: 600; font-size: 0.88rem; cursor: pointer;
     }
-    .btn-refresh:hover {
-      background: #015C3A;
-      color: #ffffff;
-    }
-    .spinning {
-      animation: spin 1s linear infinite;
-    }
-    @keyframes spin {
-      100% { transform: rotate(360deg); }
-    }
-
-    /* ── Filter Card ── */
-    .filter-card {
-      background: #ffffff;
-      border-radius: 12px;
-      padding: 1rem 1.25rem;
-      margin-bottom: 1.25rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-      border: 1px solid #e2e8f0;
-      gap: 1rem;
-    }
-    .search-box {
-      position: relative;
-      flex: 1;
-      max-width: 500px;
-      display: flex;
-      align-items: center;
-    }
-    .search-icon {
-      position: absolute;
-      left: 12px;
-      color: #a0aec0;
-      font-size: 20px;
-      width: 20px;
-      height: 20px;
-    }
-    .search-input {
-      width: 100%;
-      padding: 0.6rem 2.2rem 0.6rem 2.5rem;
-      border: 1.5px solid #e2e8f0;
-      border-radius: 8px;
-      font-size: 0.88rem;
-      color: #2d3748;
-      outline: none;
-      transition: border-color 0.2s ease;
-    }
-    .search-input:focus {
-      border-color: #015C3A;
-      box-shadow: 0 0 0 3px rgba(1, 92, 58, 0.1);
-    }
-    .clear-btn {
-      position: absolute;
-      right: 8px;
-      background: none;
-      border: none;
-      color: #a0aec0;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-    }
-    .count-badge {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      background: #e6ffed;
-      color: #015C3A;
-      padding: 0.45rem 0.9rem;
-      border-radius: 20px;
-      font-size: 0.82rem;
-      font-weight: 600;
-    }
-    .count-badge mat-icon {
-      font-size: 18px;
-      width: 18px;
-      height: 18px;
-    }
-
-    /* ── Table Card ── */
-    .table-card {
-      background: #ffffff;
-      border-radius: 12px;
-      overflow: hidden;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-      border: 1px solid #e2e8f0;
-    }
-    .resident-table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    .resident-table th {
-      background: #f7fafc;
-      color: #4a5568;
-      font-weight: 600;
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      padding: 0.85rem 1rem;
-      border-bottom: 2px solid #edf2f7;
-    }
-    .resident-table td {
-      padding: 0.9rem 1rem;
-      border-bottom: 1px solid #edf2f7;
-      font-size: 0.88rem;
-      color: #2d3748;
-      vertical-align: middle;
-    }
-    .resident-row:hover {
-      background-color: #f7fafc;
-    }
-
-    /* Student Cell */
-    .student-cell {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-    }
+    .btn-refresh:hover:not(:disabled) { border-color: #015C3A; color: #015C3A; background: #f0faf4; }
+    .btn-refresh:disabled { opacity: 0.6; cursor: not-allowed; }
+    .table-card { background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05); overflow-x: auto; }
+    .resident-table { width: 100%; }
+    :host ::ng-deep .mat-mdc-header-row { background: linear-gradient(135deg, #013828, #015C3A) !important; }
+    :host ::ng-deep .mat-mdc-header-cell { color: #ddd22eff !important; font-weight: 700 !important; font-size: 0.84rem !important; border-bottom: 2px solid #b7d8c4 !important; }
+    :host ::ng-deep .mat-mdc-cell { font-size: 0.88rem; color: #2d3748; padding-top: 0.7rem; padding-bottom: 0.7rem; }
+    :host ::ng-deep .data-row:hover { background: #f0faf4 !important; }
+    .student-cell { display: flex; align-items: center; gap: 0.75rem; }
     .avatar {
-      width: 36px;
-      height: 36px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #015C3A 0%, #028054 100%);
-      color: #ffffff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 700;
-      font-size: 0.88rem;
-      flex-shrink: 0;
+      width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #013828, #015C3A);
+      color: #D4AF37; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.9rem; flex-shrink: 0;
     }
-    .student-info {
-      display: flex;
-      flex-direction: column;
-    }
-    .name-text {
-      font-weight: 600;
-      color: #1a202c;
-    }
-    .roll-text {
-      font-size: 0.75rem;
-      color: #718096;
-      font-family: monospace;
-    }
-    .hostel-name {
-      font-weight: 500;
-      color: #2d3748;
-    }
-    .block-badge {
-      display: inline-block;
-      padding: 0.2rem 0.55rem;
-      background: #edf2f7;
-      color: #4a5568;
-      border-radius: 6px;
-      font-size: 0.78rem;
-      font-weight: 500;
-    }
-    .room-pill {
-      display: inline-block;
-      padding: 0.2rem 0.6rem;
-      background: #ebf8ff;
-      color: #2b6cb0;
-      border-radius: 12px;
-      font-weight: 600;
-      font-size: 0.8rem;
-    }
-    .bed-text {
-      font-weight: 500;
-      color: #4a5568;
-    }
-    .status-badge {
-      display: inline-block;
-      padding: 0.25rem 0.65rem;
-      border-radius: 20px;
-      font-size: 0.75rem;
-      font-weight: 600;
-      background: #edf2f7;
-      color: #718096;
-    }
-    .badge-active {
-      background: #e6ffed;
-      color: #015C3A;
-    }
-
-    /* Actions */
+    .student-name { font-weight: 600; color: #1a202c; }
+    .student-meta { font-size: 0.76rem; color: #718096; font-family: monospace; }
+    .hostel-badge { display: inline-block; padding: 0.25rem 0.75rem; border-radius: 6px; font-size: 0.82rem; font-weight: 600; background: #edf2f7; color: #2d3748; }
+    .room-tag { font-weight: 600; color: #013828; }
+    .bed-tag { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 4px; background: #f0faf4; color: #015C3A; font-weight: 600; font-size: 0.8rem; border: 1px solid #c6f6d5; }
+    .status-badge { display: inline-block; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.78rem; font-weight: 600; background: #edf2f7; color: #4a5568; }
+    .status-badge.badge-active { background: #e6ffed; color: #22543d; border: 1px solid #9ae6b4; }
+    .actions-cell { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+    .action-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 8px; border: none; cursor: pointer; }
+    .action-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
+    .view-btn { background: #ebf8ff; color: #2b6cb0; }
+    .view-btn:hover { background: #bee3f8; color: #2c5282; }
     .btn-challan {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      padding: 0.4rem 0.8rem;
-      background: #ffffff;
-      border: 1px solid #015C3A;
-      color: #015C3A;
-      border-radius: 6px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
+      display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.42rem 0.8rem; border-radius: 8px; border: none;
+      background: linear-gradient(135deg, #013828 0%, #015C3A 100%); color: #ffffff; font-size: 0.78rem; font-weight: 600; cursor: pointer;
     }
-    .btn-challan mat-icon {
-      font-size: 16px;
-      width: 16px;
-      height: 16px;
+    .btn-challan mat-icon { font-size: 15px; width: 15px; height: 15px; }
+    .btn-challan:disabled { opacity: 0.45; cursor: not-allowed; }
+    .challan-status-badge { display: inline-block; padding: 0.22rem 0.65rem; border-radius: 16px; font-size: 0.74rem; font-weight: 700; white-space: nowrap; }
+    .cs-none { background: #edf2f7; color: #4a5568; }
+    .cs-pending { background: #fef3c7; color: #b45309; }
+    .cs-paid { background: #ebf8ff; color: #2b6cb0; }
+    .cs-verified { background: #dcfce7; color: #166534; }
+    .cs-rejected { background: #fee2e2; color: #b91c1c; }
+    .cs-expired { background: #e2e8f0; color: #475569; }
+    .empty-state { text-align: center; padding: 4rem 1.5rem; background: #ffffff; border: 2px dashed #cbd5e0; border-radius: 12px; color: #718096; }
+    .empty-icon { font-size: 56px; width: 56px; height: 56px; color: #a0aec0; margin-bottom: 0.5rem; }
+    .empty-state h3 { margin: 0.5rem 0 0.25rem; color: #2d3748; font-weight: 600; }
+    .loading-box { text-align: center; padding: 3rem; color: #718096; }
+    .spinner { width: 32px; height: 32px; border: 3px solid #edf2f7; border-top-color: #015C3A; border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto 1rem; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .confirm-backdrop {
+      position: fixed; inset: 0; background: rgba(1, 30, 20, 0.55); backdrop-filter: blur(2px);
+      display: flex; align-items: center; justify-content: center; z-index: 1200; padding: 1rem;
     }
-    .btn-challan:hover {
-      background: #015C3A;
-      color: #ffffff;
-    }
-
-    /* Loading & Empty */
-    .loading-state, .empty-state {
-      background: #ffffff;
-      border-radius: 12px;
-      padding: 3rem 1.5rem;
-      text-align: center;
-      border: 1px solid #e2e8f0;
-      color: #718096;
-    }
-    .empty-icon {
-      font-size: 48px;
-      width: 48px;
-      height: 48px;
-      color: #cbd5e0;
-      margin-bottom: 0.5rem;
-    }
-    .empty-state h3 {
-      font-size: 1.15rem;
-      font-weight: 600;
-      color: #2d3748;
-      margin: 0 0 0.5rem;
-    }
-    .spinner {
-      width: 32px;
-      height: 32px;
-      border: 3px solid #edf2f7;
-      border-top-color: #015C3A;
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-      margin: 0 auto 1rem;
-    }
+    .confirm-modal { background: #fff; border-radius: 12px; width: 100%; max-width: 440px; overflow: hidden; box-shadow: 0 20px 45px rgba(0,0,0,0.25); }
+    .confirm-modal__header { background: linear-gradient(135deg, #013828, #015C3A); color: #fff; padding: 1rem 1.25rem; display: flex; align-items: center; gap: 0.6rem; }
+    .confirm-modal__header mat-icon { color: #D4AF37; }
+    .confirm-modal__header h3 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+    .confirm-modal__body { padding: 1.25rem; color: #2d3748; font-size: 0.9rem; line-height: 1.5; }
+    .confirm-modal__body p { margin: 0 0 0.65rem; }
+    .fee-note { font-size: 0.82rem; color: #4a5568; background: #f0faf4; padding: 0.65rem; border-radius: 8px; border: 1px solid #b7d8c4; }
+    .confirm-modal__footer { display: flex; justify-content: flex-end; gap: 0.65rem; padding: 0.85rem 1.25rem; background: #f7fafc; border-top: 1px solid #e2e8f0; }
+    .btn-cancel-dlg { padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid #cbd5e0; background: #fff; color: #4a5568; font-weight: 600; cursor: pointer; }
+    .btn-confirm-green { padding: 0.5rem 1.1rem; border-radius: 8px; border: none; background: #015C3A; color: #fff; font-weight: 600; cursor: pointer; }
+    .btn-confirm-green:disabled { opacity: 0.6; cursor: not-allowed; }
   `]
 })
 export class ResidentManagementComponent implements OnInit {
   private admin = inject(AdminService);
   private snack = inject(MatSnackBar);
-  private cdr = inject(ChangeDetectorRef);
+  private dialog = inject(MatDialog);
 
   residents = signal<ResidentDto[]>([]);
-  loading = false;
-  searchTerm = '';
+  loading = signal(false);
+  searchTerm = signal('');
+  assignTarget = signal<ResidentDto | null>(null);
+  assigningId = signal<number | null>(null);
   displayed = ['studentName', 'hostelName', 'block', 'room', 'bed', 'status', 'actions'];
 
   filteredResidents = computed(() => {
     const list = this.residents();
-    const query = this.searchTerm.toLowerCase().trim();
+    const query = this.searchTerm().toLowerCase().trim();
     if (!query) return list;
 
     return list.filter((r) =>
@@ -477,38 +610,59 @@ export class ResidentManagementComponent implements OnInit {
   }
 
   load() {
-    this.loading = true;
-    this.admin.getResidents().subscribe({
-      next: (data) => {
-        this.loading = false;
-        this.residents.set(data || []);
-        this.cdr.detectChanges();
-      },
-      error: (err) => {
-        this.loading = false;
-        console.error('Failed to load residents from API:', err);
-        this.snack.open('Failed to load residents: ' + (err.message || 'Unknown error'), 'Close', { duration: 4000 });
-        this.cdr.detectChanges();
-      }
+    this.loading.set(true);
+    this.admin.getResidents()
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (data) => this.residents.set(data || []),
+        error: (err) => {
+          console.error('Failed to load residents from API:', err);
+          this.snack.open('Failed to load residents: ' + (err?.error?.message || err.message || 'Unknown error'), 'Close', { duration: 4000 });
+        }
+      });
+  }
+
+  viewDetails(resident: ResidentDto) {
+    const ref = this.dialog.open(ResidentDetailDialogComponent, {
+      width: '720px',
+      maxWidth: '96vw',
+      data: resident
+    });
+    ref.afterClosed().subscribe((changed) => {
+      if (changed) this.load();
     });
   }
 
-  assignChallan(resident: ResidentDto) {
-    const amountStr = prompt(`Enter fee challan amount for ${resident.studentName || 'Resident #' + resident.residentId} (PKR):`, '25000');
-    if (amountStr !== null) {
-      const amount = Number(amountStr);
-      if (!isNaN(amount) && amount > 0) {
-        this.admin.assignChallan(resident.residentId!, amount).subscribe({
-          next: (res: any) => {
-            this.snack.open(res?.message || `Challan of PKR ${amount} assigned successfully!`, 'OK', { duration: 3000 });
-          },
-          error: (err) => {
-            this.snack.open('Error assigning challan: ' + (err.message || 'Server error'), 'Close', { duration: 4000 });
-          }
-        });
-      } else {
-        this.snack.open('Please enter a valid numeric amount.', 'Close', { duration: 2500 });
-      }
-    }
+  askAssignChallan(resident: ResidentDto) {
+    if (resident.currentChallanId) return;
+    this.assignTarget.set(resident);
+  }
+
+  confirmAssignChallan() {
+    const target = this.assignTarget();
+    if (!target?.residentId) return;
+    this.assigningId.set(target.residentId);
+    this.admin.assignChallan(target.residentId)
+      .pipe(finalize(() => this.assigningId.set(null)))
+      .subscribe({
+        next: (res: any) => {
+          this.assignTarget.set(null);
+          this.snack.open(res?.message || 'Annual challan assigned successfully!', '✓', { duration: 3500 });
+          this.load();
+        },
+        error: (err) => {
+          this.assignTarget.set(null);
+          this.snack.open(err?.error?.message || 'Error assigning challan', 'Close', { duration: 4500 });
+        }
+      });
+  }
+
+  getChallanBadgeClass(status?: string): string {
+    if (!status || status === 'Not Assigned') return 'cs-none';
+    if (status === 'Verified') return 'cs-verified';
+    if (status.startsWith('Paid')) return 'cs-paid';
+    if (status === 'Rejected') return 'cs-rejected';
+    if (status === 'Expired') return 'cs-expired';
+    return 'cs-pending';
   }
 }

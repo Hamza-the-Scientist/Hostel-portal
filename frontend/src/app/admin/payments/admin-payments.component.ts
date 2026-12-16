@@ -21,8 +21,11 @@ import { PaymentRecordDto } from '../../core/models/admin.model';
           <label for="paymentStatusFilter">Status</label>
           <select id="paymentStatusFilter" [value]="statusFilter()" (change)="onStatusChange($event)" class="status-select">
             <option value="all">All</option>
-            <option value="pending">Pending</option>
-            <option value="paid">Paid</option>
+            <option value="pending">Pending (Not Verified)</option>
+            <option value="paid">Paid (Awaiting Verification)</option>
+            <option value="verified">Verified</option>
+            <option value="rejected">Rejected</option>
+            <option value="expired">Expired</option>
           </select>
         </div>
       </div>
@@ -85,8 +88,11 @@ import { PaymentRecordDto } from '../../core/models/admin.model';
           <ng-container matColumnDef="status">
             <th mat-header-cell *matHeaderCellDef>Status</th>
             <td mat-cell *matCellDef="let p">
-              <span class="status-badge" [class.badge-warning]="p.status === 'Pending'" [class.badge-success]="p.status === 'Paid'">
-                {{ p.status }}
+              <span class="status-badge"
+                [class.badge-warning]="p.status === 'Pending' || p.status === 'Paid'"
+                [class.badge-success]="p.status === 'Verified'"
+                [class.badge-danger]="p.status === 'Rejected'">
+                {{ p.status === 'Paid' ? 'Paid (awaiting verification)' : p.status }}
               </span>
             </td>
           </ng-container>
@@ -130,6 +136,7 @@ import { PaymentRecordDto } from '../../core/models/admin.model';
     .status-badge { display: inline-block; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.78rem; font-weight: 600; background: #edf2f7; color: #4a5568; }
     .badge-warning { background: #fef3c7; color: #b45309; }
     .badge-success { background: #e6ffed; color: #22543d; }
+    .badge-danger { background: #fee2e2; color: #b91c1c; }
   `]
 })
 export class AdminPaymentsComponent implements OnInit {
