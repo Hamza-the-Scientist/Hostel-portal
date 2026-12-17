@@ -3,11 +3,14 @@
 
   <!-- ── Greeting Banner ─────────────────────────────────────────── -->
   <div class="greeting-banner">
-    <div class="greeting-banner__content">
-      <h1 class="greeting-banner__title">{{ greetingTime() }}, {{ studentName() }}</h1>
-      <p class="greeting-banner__subtitle">
-        Welcome to your Sindh University Hostel Portal overview. Here is your latest status.
-      </p>
+    <div style="display:flex; align-items:center; gap:1rem;">
+      <app-student-avatar [name]="studentName()" [size]="56"></app-student-avatar>
+      <div class="greeting-banner__content">
+        <h1 class="greeting-banner__title">{{ greetingTime() }}, {{ studentName() }}</h1>
+        <p class="greeting-banner__subtitle">
+          Welcome to your Sindh University Hostel Portal overview. Here is your latest status.
+        </p>
+      </div>
     </div>
     <div class="greeting-banner__meta">
       <span class="portal-badge">Academic Session 2025–2026</span>

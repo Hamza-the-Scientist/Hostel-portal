@@ -23,7 +23,17 @@ import { Notification } from '../entities/Notification';
 import { AuditLog } from '../entities/AuditLog';
 import { AcademicYear } from '../entities/AcademicYear';
 import { User } from '../entities/User';
+import { StudentHostelForm } from '../entities/StudentHostelForm';
+import { StudentDocument, StudentDocumentType } from '../entities/StudentDocument';
 import { ManualVerificationProvider, PaymentVerificationService } from './payment-verification.service';
+import { universityVerificationService } from './university-verification.service';
+import {
+  StudentDocumentsService,
+  deriveApplicantType,
+  formatCnic,
+  getRequiredDocumentTypes,
+} from './student-documents.service';
+import { Response } from 'express';
 
 export interface AdminActor {
   userId: number;
@@ -89,7 +99,55 @@ export class AdminService {
   private auditRepo = AppDataSource.getRepository(AuditLog);
   private academicYearRepo = AppDataSource.getRepository(AcademicYear);
   private userRepo = AppDataSource.getRepository(User);
+  private hostelFormRepo = AppDataSource.getRepository(StudentHostelForm);
+  private studentDocRepo = AppDataSource.getRepository(StudentDocument);
+  private docsService = new StudentDocumentsService();
   private paymentVerifier: PaymentVerificationService = new ManualVerificationProvider();
+
+  /** Batch-loads photo & form metadata for lists so avatars and status chips render without N+1 queries. */
+  private async getStudentMetaMap(studentIds: number[]) {
+    const map = new Map<
+      number,
+      {
+        hasPhoto: boolean;
+        photoVersion: number | null;
+        formStatus: string;
+        docTypes: Set<StudentDocumentType>;
+      }
+    >();
+    const cleanIds = Array.from(new Set(studentIds.filter((id) => typeof id === 'number' && id > 0)));
+    if (cleanIds.length === 0) return map;
+
+    const [docs, forms] = await Promise.all([
+      this.studentDocRepo
+        .createQueryBuilder('d')
+        .where('d.studentId IN (:...ids)', { ids: cleanIds })
+        .getMany(),
+      this.hostelFormRepo
+        .createQueryBuilder('f')
+        .where('f.studentId IN (:...ids)', { ids: cleanIds })
+        .getMany(),
+    ]);
+
+    for (const id of cleanIds) {
+      map.set(id, { hasPhoto: false, photoVersion: null, formStatus: 'Not Started', docTypes: new Set() });
+    }
+    for (const f of forms) {
+      const entry = map.get(f.studentId);
+      if (entry) entry.formStatus = f.status || 'Draft';
+    }
+    for (const d of docs) {
+      const entry = map.get(d.studentId);
+      if (entry) {
+        entry.docTypes.add(d.type);
+        if (d.type === 'Photo') {
+          entry.hasPhoto = true;
+          entry.photoVersion = new Date(d.updatedAt).getTime();
+        }
+      }
+    }
+    return map;
+  }
 
   private async getActorDisplayName(actor?: AdminActor): Promise<string> {
     if (!actor?.userId) return 'Admin';
@@ -277,17 +335,49 @@ export class AdminService {
     }
 
     const students = await qb.getMany();
+    const studentIds = students.map((s) => s.studentId);
 
-    return students.map((s) => ({
-      studentId: s.studentId,
-      cnic: s.cnic,
-      rollNumber: s.registrationNumber,
-      name: `${s.user?.firstName || ''} ${s.user?.lastName || ''}`.trim(),
-      department: s.universityRecord?.department?.name || '—',
-      academicYear: s.universityRecord?.semester ? `Semester ${s.universityRecord.semester}` : '2025-2026',
-      district: s.district?.name || '—',
-      gender: s.gender,
-    }));
+    const [metaMap, activeResidents] = await Promise.all([
+      this.getStudentMetaMap(studentIds),
+      studentIds.length > 0
+        ? this.residentRepo
+            .createQueryBuilder('r')
+            .leftJoinAndSelect('r.allocation', 'alloc')
+            .where('alloc.studentId IN (:...ids) AND r.isCurrentResident = :cur', {
+              ids: studentIds,
+              cur: true,
+            })
+            .getMany()
+        : Promise.resolve([]),
+    ]);
+
+    const residentStudentSet = new Set<number>(
+      activeResidents.map((r) => r.allocation?.studentId).filter((id): id is number => !!id)
+    );
+
+    return students.map((s) => {
+      const meta = metaMap.get(s.studentId);
+      const sem = s.universityRecord?.semester ?? 1;
+      const appType = deriveApplicantType(sem, '2025-2026', residentStudentSet.has(s.studentId));
+      const reqTypes = getRequiredDocumentTypes(appType);
+      const documentsUploaded = reqTypes.filter((t) => meta?.docTypes.has(t)).length;
+
+      return {
+        studentId: s.studentId,
+        cnic: s.cnic,
+        rollNumber: s.registrationNumber,
+        name: `${s.user?.firstName || ''} ${s.user?.lastName || ''}`.trim(),
+        department: s.universityRecord?.department?.name || '—',
+        academicYear: s.universityRecord?.semester ? `Semester ${s.universityRecord.semester}` : '2025-2026',
+        district: s.district?.name || '—',
+        gender: s.gender,
+        hasPhoto: meta?.hasPhoto ?? false,
+        photoVersion: meta?.photoVersion ?? null,
+        formStatus: meta?.formStatus || 'Not Started',
+        documentsUploaded,
+        documentsRequired: reqTypes.length,
+      };
+    });
   }
 
   async getHostels() {
@@ -895,6 +985,9 @@ export class AdminService {
     }
 
     const residents = await qb.getMany();
+    const metaMap = await this.getStudentMetaMap(
+      residents.map((r: any) => r.allocation?.studentId).filter((id: any) => !!id)
+    );
 
     return residents.map((r: any) => {
       const challan: Challan | null = r.currentChallan || null;
@@ -902,6 +995,7 @@ export class AdminService {
       let challanStatus = 'Not Assigned';
       if (rawStatus === 'Paid') challanStatus = 'Paid (awaiting verification)';
       else if (rawStatus) challanStatus = rawStatus;
+      const meta = r.allocation?.studentId ? metaMap.get(r.allocation.studentId) : undefined;
 
       return {
         residentId: r.residentId,
@@ -925,6 +1019,8 @@ export class AdminService {
         challanRawStatus: rawStatus,
         challanStatus,
         challanAmount: challan?.amount ? Number(challan.amount) : null,
+        hasPhoto: meta?.hasPhoto ?? false,
+        photoVersion: meta?.photoVersion ?? null,
       };
     });
   }
@@ -1288,11 +1384,13 @@ export class AdminService {
 
   async getApplications(filter: { status?: string; search?: string } = {}) {
     const apps = await this.buildApplicationsQuery(filter).getMany();
+    const metaMap = await this.getStudentMetaMap(apps.map((a) => a.studentId));
 
     return apps.map((app) => {
       const primaryPref = app.preferences?.find((p) => p.preferenceOrder === 1) || app.preferences?.[0];
       const roll = app.student?.registrationNumber || '';
       const batch = roll.includes('/') ? roll.split('/')[0] : (roll.includes('-') ? roll.split('-')[1] : '2021');
+      const meta = metaMap.get(app.studentId);
 
       return {
         applicationId: app.applicationId,
@@ -1312,6 +1410,8 @@ export class AdminService {
         preferenceOrder: primaryPref?.preferenceOrder || 1,
         submittedAt: app.submittedAt,
         createdAt: app.createdAt,
+        hasPhoto: meta?.hasPhoto ?? false,
+        photoVersion: meta?.photoVersion ?? null,
       };
     });
   }
@@ -1797,6 +1897,9 @@ export class AdminService {
       .getMany();
 
     beds.sort((a, b) => naturalCompare(a.bedLabel, b.bedLabel));
+    const occMeta = await this.getStudentMetaMap(
+      beds.map((b) => (b.allocations || [])[0]?.studentId).filter((id): id is number => !!id)
+    );
 
     return {
       ...summary,
@@ -1812,6 +1915,7 @@ export class AdminService {
         else status = 'Available';
 
         const s = alloc?.student;
+        const meta = alloc?.studentId ? occMeta.get(alloc.studentId) : undefined;
         return {
           bedId: b.bedId,
           bedLabel: b.bedLabel,
@@ -1826,6 +1930,8 @@ export class AdminService {
                 allocationId: alloc.allocationId,
                 residentId: alloc.resident?.residentId ?? null,
                 checkInDate: alloc.resident?.checkInDate ?? null,
+                hasPhoto: meta?.hasPhoto ?? false,
+                photoVersion: meta?.photoVersion ?? null,
               }
             : null,
         };
@@ -1865,32 +1971,129 @@ export class AdminService {
     const resident = alloc?.resident;
     const rec = s.universityRecord;
 
+    const [verifiedRec, formRow, docs, apps, activeYear] = await Promise.all([
+      universityVerificationService.findByCnicOrRoll(s.cnic, s.registrationNumber),
+      this.hostelFormRepo.findOne({ where: { studentId } }),
+      this.studentDocRepo.find({ where: { studentId } }),
+      this.appRepo
+        .createQueryBuilder('app')
+        .leftJoinAndSelect('app.preferences', 'pref')
+        .leftJoinAndSelect('pref.hostel', 'hostel')
+        .where('app.studentId = :studentId', { studentId })
+        .orderBy('app.createdAt', 'DESC')
+        .getMany(),
+      this.getActiveAcademicYear(),
+    ]);
+
+    let latestChallan: Challan | null = null;
+    if (resident?.residentId) {
+      latestChallan = await this.challanRepo.findOne({
+        where: { residentId: resident.residentId, academicYearId: activeYear.academicYearId },
+      });
+    }
+
+    const semester = verifiedRec?.currentSemester ?? rec?.semester ?? 1;
+    const academicYear = verifiedRec?.academicYear || '2025-2026';
+    const applicantType = deriveApplicantType(semester, academicYear, !!resident?.isCurrentResident);
+
+    const docMap = new Map<StudentDocumentType, StudentDocument>();
+    for (const d of docs) docMap.set(d.type, d);
+
+    const docLabels: Record<StudentDocumentType, string> = {
+      Photo: 'Applicant Photograph (white background)',
+      CnicFront: 'Applicant CNIC - Front',
+      CnicBack: 'Applicant CNIC - Back',
+      AdmissionChallan: 'Admission Challan',
+      StudentIdCard: 'Student Identity Card',
+    };
+
+    const reqTypes = getRequiredDocumentTypes(applicantType);
+    const documents = reqTypes.map((type) => {
+      const doc = docMap.get(type);
+      return {
+        type,
+        label: docLabels[type],
+        required: true,
+        uploaded: !!doc,
+        originalName: doc?.originalName || null,
+        mimeType: doc?.mimeType || null,
+        sizeBytes: doc?.sizeBytes ?? null,
+        hasThumbnail: doc?.hasThumbnail ?? false,
+        uploadedAt: doc?.uploadedAt || null,
+        version: doc ? new Date(doc.updatedAt).getTime() : null,
+      };
+    });
+
+    const photoDoc = docMap.get('Photo');
+    const documentsUploaded = documents.filter((d) => d.uploaded).length;
+
     let residencyStatus = 'Not Allocated';
     if (alloc && resident) residencyStatus = resident.isCurrentResident ? 'Active Resident' : 'Checked Out';
     else if (alloc) residencyStatus = 'Allocated (Not Checked In)';
 
+    const fullName = verifiedRec?.fullName || `${s.user?.firstName || ''} ${s.user?.lastName || ''}`.trim();
+
     return {
       studentId: s.studentId,
-      name: `${s.user?.firstName || ''} ${s.user?.lastName || ''}`.trim(),
-      cnic: s.cnic,
-      rollNumber: s.registrationNumber,
-      gender: s.gender,
-      dateOfBirth: s.dateOfBirth,
+      name: fullName,
+      fullName,
+      cnic: formatCnic(verifiedRec?.cnic || s.cnic) || s.cnic,
+      rollNumber: verifiedRec?.rollNumber || s.registrationNumber,
+      gender: verifiedRec?.gender || s.gender,
+      dateOfBirth: verifiedRec?.dateOfBirth || s.dateOfBirth,
       email: s.user?.email || null,
       phoneNumber: s.user?.phoneNumber || null,
-      department: rec?.department?.name || null,
-      program: rec?.program?.name || null,
-      semester: rec?.semester ?? null,
-      academicYear: rec?.semester ? `Semester ${rec.semester}` : null,
-      cgpa: rec?.cgpa !== undefined && rec?.cgpa !== null ? Number(rec.cgpa) : null,
-      district: s.district?.name || null,
-      province: s.district?.province || null,
-      guardianName: s.profile?.guardianName || null,
-      guardianPhone: s.profile?.guardianPhone || null,
+      registrationDate: s.user?.createdAt || s.createdAt,
+      accountStatus: s.user?.isActive !== false ? 'Active' : 'Inactive',
+      department: verifiedRec?.department || rec?.department?.name || null,
+      academicProgram: verifiedRec?.academicProgram || rec?.program?.name || null,
+      program: verifiedRec?.academicProgram || rec?.program?.name || null,
+      semester,
+      currentSemester: semester,
+      academicYear,
+      admissionCategory: verifiedRec?.admissionCategory || 'Merit',
+      cgpa: verifiedRec?.cgpa ?? (rec?.cgpa !== undefined && rec?.cgpa !== null ? Number(rec.cgpa) : null),
+      district: verifiedRec?.district || s.district?.name || null,
+      province: verifiedRec?.province || s.district?.province || null,
+      applicantType,
+      hasPhoto: !!photoDoc,
+      photoVersion: photoDoc ? new Date(photoDoc.updatedAt).getTime() : null,
+      formStatus: formRow?.status || 'Not Started',
+      documentsUploaded,
+      documentsRequired: reqTypes.length,
+      hostelForm: formRow
+        ? {
+            formId: formRow.formId,
+            applicantType: formRow.applicantType,
+            fatherName: formRow.fatherName,
+            surname: formRow.surname,
+            passportNo: formRow.passportNo,
+            visaValidUpto: formRow.visaValidUpto,
+            dateOfBirth: formRow.dateOfBirth,
+            religion: formRow.religion,
+            nationality: formRow.nationality,
+            candidateContactNo: formRow.candidateContactNo,
+            guardianName: formRow.guardianName,
+            guardianProfession: formRow.guardianProfession,
+            guardianNicNo: formRow.guardianNicNo,
+            permanentAddress: formRow.permanentAddress,
+            postalAddress: formRow.postalAddress,
+            homeTelephoneNo: formRow.homeTelephoneNo,
+            guardianMobileNo: formRow.guardianMobileNo,
+            declarationAccepted: formRow.declarationAccepted,
+            declarationAcceptedAt: formRow.declarationAcceptedAt,
+            status: formRow.status,
+            submittedAt: formRow.submittedAt,
+            updatedAt: formRow.updatedAt,
+          }
+        : null,
+      documents,
+      guardianName: formRow?.guardianName || s.profile?.guardianName || null,
+      guardianPhone: formRow?.guardianMobileNo || s.profile?.guardianPhone || null,
       guardianRelation: s.profile?.guardianRelation || null,
       emergencyContact: s.profile?.emergencyContact || null,
       bloodGroup: s.profile?.bloodGroup || null,
-      permanentAddress: s.profile?.homeAddress || null,
+      permanentAddress: formRow?.permanentAddress || s.profile?.homeAddress || null,
       city: s.profile?.city || null,
       residency: alloc
         ? {
@@ -1909,7 +2112,37 @@ export class AdminService {
           }
         : null,
       residencyStatus,
+      annualChallanStatus: latestChallan
+        ? {
+            challanId: latestChallan.challanId,
+            challanNumber: latestChallan.challanNumber,
+            academicYear: activeYear.label,
+            amount: Number(latestChallan.amount ?? 0),
+            status: latestChallan.status,
+            dueDate: latestChallan.dueDate,
+          }
+        : null,
+      applications: apps.map((a) => ({
+        applicationId: a.applicationId,
+        status: a.status,
+        submittedAt: a.submittedAt,
+        createdAt: a.createdAt,
+        preferences: (a.preferences || [])
+          .slice()
+          .sort((x, y) => x.preferenceOrder - y.preferenceOrder)
+          .map((p) => p.hostel?.name || `Hostel #${p.hostelId}`),
+      })),
     };
+  }
+
+  /** GET /admin/students/:studentId/documents/:type/file */
+  async streamStudentDocument(
+    studentId: number,
+    docType: StudentDocumentType,
+    size: string | undefined,
+    res: Response
+  ) {
+    await this.docsService.streamDocument(studentId, docType, size, res);
   }
 
   // ── Payments (challans) ─────────────────────────────────────────────────────

@@ -16,7 +16,8 @@ import {
   RoomOverviewDto,
   RoomStatus,
 } from '../../core/models/admin.model';
-import { StudentViewDialogComponent } from '../students/student-management.component';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
 
 interface HostelRoomGroup {
   hostelId: number | null;
@@ -27,7 +28,7 @@ interface HostelRoomGroup {
 @Component({
   selector: 'app-room-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatDialogModule, MatIconModule, MatButtonModule],
+  imports: [CommonModule, FormsModule, MatDialogModule, MatIconModule, MatButtonModule, StudentAvatarComponent],
   template: `
     <div class="rooms-page">
       <!-- Page Header -->
@@ -382,6 +383,13 @@ interface HostelRoomGroup {
 
                 <div class="bed-card__right">
                   <ng-container *ngIf="b.occupant as occ; else vacantBedTpl">
+                    <app-student-avatar
+                      [studentId]="occ.studentId"
+                      [name]="occ.name"
+                      [hasPhoto]="occ.hasPhoto"
+                      [photoVersion]="occ.photoVersion"
+                      [size]="40"
+                    ></app-student-avatar>
                     <div class="occupant-info">
                       <div class="occupant-name">{{ occ.name }}</div>
                       <div class="occupant-meta">
@@ -1293,14 +1301,11 @@ export class RoomListComponent implements OnInit {
 
   openStudentModal(bed: BedDetailDto) {
     if (!bed.occupant) return;
-    this.dialog.open(StudentViewDialogComponent, {
-      width: '560px',
-      maxWidth: '95vw',
+    this.dialog.open(StudentDetailsDialogComponent, {
+      width: '860px',
+      maxWidth: '96vw',
       data: {
         studentId: bed.occupant.studentId,
-        name: bed.occupant.name,
-        rollNumber: bed.occupant.rollNumber,
-        department: bed.occupant.department,
       },
     });
   }

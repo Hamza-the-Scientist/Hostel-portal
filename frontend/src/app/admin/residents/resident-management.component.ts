@@ -10,17 +10,25 @@ import { MatDialog, MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angu
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { ResidentChallanDto, ResidentDetailDto, ResidentDto } from '../../core/models/admin.model';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
 
 /** Themed modal for full resident profile + challan history + manual payment verification */
 @Component({
   selector: 'app-resident-detail-dialog',
   standalone: true,
-  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule],
+  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent],
   template: `
     <div class="resident-dialog">
       <div class="dialog-header">
-        <div class="header-icon">
-          <mat-icon>person_pin</mat-icon>
+        <div style="display:flex; justify-content:center; margin-bottom:0.5rem;">
+          <app-student-avatar
+            [studentId]="data.studentId"
+            [name]="detail()?.studentName || data.studentName || 'Resident'"
+            [hasPhoto]="data.hasPhoto"
+            [photoVersion]="data.photoVersion"
+            [size]="58"
+          ></app-student-avatar>
         </div>
         <h2>{{ detail()?.studentName || data.studentName || 'Resident Profile' }}</h2>
         <p class="header-subtitle">
@@ -163,6 +171,15 @@ import { ResidentChallanDto, ResidentDetailDto, ResidentDto } from '../../core/m
       </div>
 
       <div class="dialog-footer">
+        <button
+          type="button"
+          class="btn-close"
+          style="margin-right:auto;"
+          *ngIf="detail()?.studentId || data.studentId"
+          (click)="openFullProfile()"
+        >
+          Full Student Details
+        </button>
         <button class="btn-close" (click)="close()">Close</button>
       </div>
     </div>
@@ -238,6 +255,7 @@ import { ResidentChallanDto, ResidentDetailDto, ResidentDto } from '../../core/m
 export class ResidentDetailDialogComponent implements OnInit {
   private admin = inject(AdminService);
   private snack = inject(MatSnackBar);
+  private dialog = inject(MatDialog);
   private dialogRef = inject(MatDialogRef<ResidentDetailDialogComponent>);
 
   detail = signal<ResidentDetailDto | null>(null);
@@ -341,12 +359,22 @@ export class ResidentDetailDialogComponent implements OnInit {
   close() {
     this.dialogRef.close(this.changed);
   }
+
+  openFullProfile() {
+    const sid = this.detail()?.studentId || this.data.studentId;
+    if (!sid) return;
+    this.dialog.open(StudentDetailsDialogComponent, {
+      width: '860px',
+      maxWidth: '96vw',
+      data: { studentId: sid },
+    });
+  }
 }
 
 @Component({
   selector: 'app-resident-management',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatTableModule, MatButtonModule, MatIconModule, MatDialogModule],
+  imports: [CommonModule, FormsModule, MatTableModule, MatButtonModule, MatIconModule, MatDialogModule, StudentAvatarComponent],
   template: `
     <div class="resident-page">
       <div class="page-header">
@@ -391,7 +419,13 @@ export class ResidentDetailDialogComponent implements OnInit {
             <th mat-header-cell *matHeaderCellDef>Resident</th>
             <td mat-cell *matCellDef="let r">
               <div class="student-cell">
-                <span class="avatar">{{ r.studentName?.charAt(0) || 'R' }}</span>
+                <app-student-avatar
+                  [studentId]="r.studentId"
+                  [name]="r.studentName || 'Resident'"
+                  [hasPhoto]="r.hasPhoto"
+                  [photoVersion]="r.photoVersion"
+                  [size]="36"
+                ></app-student-avatar>
                 <div>
                   <div class="student-name">{{ r.studentName || ('Resident #' + r.residentId) }}</div>
                   <div class="student-meta">{{ r.rollNumber || r.cnic || 'ID: ' + r.studentId }}</div>

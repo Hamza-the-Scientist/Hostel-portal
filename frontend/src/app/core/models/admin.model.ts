@@ -88,6 +88,8 @@ export interface BedOccupantDto {
   allocationId: number;
   residentId: number | null;
   checkInDate: string | null;
+  hasPhoto?: boolean;
+  photoVersion?: number | null;
 }
 
 export interface BedDetailDto {
@@ -107,19 +109,44 @@ export interface RoomDetailDto extends RoomOverviewDto {
 export interface StudentDetailDto {
   studentId: number;
   name: string;
+  fullName?: string;
   cnic: string;
   rollNumber: string;
   gender: string;
   dateOfBirth: string | null;
   email: string | null;
   phoneNumber: string | null;
+  registrationDate?: string | null;
+  accountStatus?: string;
   department: string | null;
+  academicProgram?: string | null;
   program: string | null;
   semester: number | null;
+  currentSemester?: number | null;
   academicYear: string | null;
+  admissionCategory?: 'Merit' | 'SelfFinance' | 'Evening';
   cgpa: number | null;
   district: string | null;
   province: string | null;
+  applicantType?: 'Fresh' | 'ReAllotment';
+  hasPhoto?: boolean;
+  photoVersion?: number | null;
+  formStatus?: string;
+  documentsUploaded?: number;
+  documentsRequired?: number;
+  hostelForm?: any;
+  documents?: Array<{
+    type: string;
+    label: string;
+    required: boolean;
+    uploaded: boolean;
+    originalName: string | null;
+    mimeType: string | null;
+    sizeBytes: number | null;
+    hasThumbnail: boolean;
+    uploadedAt: string | null;
+    version: number | null;
+  }>;
   guardianName: string | null;
   guardianPhone: string | null;
   guardianRelation: string | null;
@@ -142,6 +169,21 @@ export interface StudentDetailDto {
     allocatedAt: string | null;
   } | null;
   residencyStatus: string;
+  annualChallanStatus?: {
+    challanId: number;
+    challanNumber: string;
+    academicYear: string;
+    amount: number;
+    status: string;
+    dueDate: string;
+  } | null;
+  applications?: Array<{
+    applicationId: number;
+    status: string;
+    submittedAt: string | null;
+    createdAt: string;
+    preferences: string[];
+  }>;
 }
 
 /** GET /api/admin/payments */
@@ -210,6 +252,11 @@ export interface StudentDto {
   academicYear: string;
   district: string;
   gender: string;
+  hasPhoto?: boolean;
+  photoVersion?: number | null;
+  formStatus?: string;
+  documentsUploaded?: number;
+  documentsRequired?: number;
 }
 
 export interface ResidentDto {
@@ -234,6 +281,8 @@ export interface ResidentDto {
   challanRawStatus?: string | null;
   challanStatus?: string;
   challanAmount?: number | null;
+  hasPhoto?: boolean;
+  photoVersion?: number | null;
 }
 
 export interface ResidentChallanDto {

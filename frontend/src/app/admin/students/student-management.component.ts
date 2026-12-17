@@ -11,6 +11,8 @@ import { MatDialog, MatDialogModule, MAT_DIALOG_DATA } from '@angular/material/d
 import { finalize, timeout } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { StudentDetailDto, StudentDto } from '../../core/models/admin.model';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
 
 /** Dialog component for displaying complete student details (reused by Student Management & Rooms Level 3) */
 @Component({
@@ -264,7 +266,8 @@ export class StudentViewDialogComponent implements OnInit {
     MatInputModule,
     MatButtonModule,
     MatDialogModule,
-    MatIconModule
+    MatIconModule,
+    StudentAvatarComponent
   ],
   template: `
     <div class="student-page">
@@ -355,7 +358,13 @@ export class StudentViewDialogComponent implements OnInit {
             <th mat-header-cell *matHeaderCellDef>Name</th>
             <td mat-cell *matCellDef="let s">
               <div class="name-cell">
-                <span class="student-avatar">{{ s.name?.charAt(0) || 'S' }}</span>
+                <app-student-avatar
+                  [studentId]="s.studentId"
+                  [name]="s.name"
+                  [hasPhoto]="s.hasPhoto"
+                  [photoVersion]="s.photoVersion"
+                  [size]="34"
+                ></app-student-avatar>
                 <span class="student-name">{{s.name}}</span>
               </div>
             </td>
@@ -371,6 +380,31 @@ export class StudentViewDialogComponent implements OnInit {
           <ng-container matColumnDef="academicYear">
             <th mat-header-cell *matHeaderCellDef>Year</th>
             <td mat-cell *matCellDef="let s">{{s.academicYear}}</td>
+          </ng-container>
+
+          <ng-container matColumnDef="formStatus">
+            <th mat-header-cell *matHeaderCellDef>Form</th>
+            <td mat-cell *matCellDef="let s">
+              <span
+                class="form-badge"
+                [class.form-submitted]="s.formStatus === 'Submitted'"
+                [class.form-draft]="s.formStatus === 'Draft'"
+              >
+                {{ s.formStatus || 'Not Started' }}
+              </span>
+            </td>
+          </ng-container>
+
+          <ng-container matColumnDef="documents">
+            <th mat-header-cell *matHeaderCellDef>Documents</th>
+            <td mat-cell *matCellDef="let s">
+              <span
+                class="doc-count-badge"
+                [class.doc-complete]="(s.documentsUploaded ?? 0) >= (s.documentsRequired ?? 4)"
+              >
+                {{ s.documentsUploaded ?? 0 }}/{{ s.documentsRequired ?? 4 }}
+              </span>
+            </td>
           </ng-container>
 
           <ng-container matColumnDef="actions">
@@ -477,6 +511,11 @@ export class StudentViewDialogComponent implements OnInit {
     .student-name { font-weight: 500; }
     .cnic-text { font-family: 'Consolas', 'Monaco', monospace; font-size: 0.84rem; color: #4a5568; letter-spacing: 0.3px; }
     .dept-badge { display: inline-block; padding: 0.2rem 0.7rem; border-radius: 20px; font-size: 0.78rem; font-weight: 600; background: #e8f5ef; color: #22543d; }
+    .form-badge { display: inline-block; padding: 0.18rem 0.65rem; border-radius: 16px; font-size: 0.74rem; font-weight: 700; background: #edf2f7; color: #4a5568; }
+    .form-submitted { background: #dcfce7; color: #166534; }
+    .form-draft { background: #fef3c7; color: #92400e; }
+    .doc-count-badge { display: inline-block; padding: 0.18rem 0.6rem; border-radius: 12px; font-size: 0.76rem; font-weight: 700; background: #fef3c7; color: #92400e; }
+    .doc-complete { background: #dcfce7; color: #166534; }
     .action-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 8px; border: none; cursor: pointer; transition: all 0.2s ease; }
     .action-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
     .view-btn { background: #ebf8ff; color: #2b6cb0; }
@@ -496,7 +535,7 @@ export class StudentManagementComponent implements OnInit {
   });
 
   students = signal<StudentDto[]>([]);
-  displayed = ['cnic', 'name', 'department', 'academicYear', 'actions'];
+  displayed = ['cnic', 'name', 'department', 'academicYear', 'formStatus', 'documents', 'actions'];
   loading = signal(false);
   searching = signal(false);
   loaded = signal(false);
@@ -553,10 +592,11 @@ export class StudentManagementComponent implements OnInit {
   }
 
   view(student: StudentDto) {
-    this.dialog.open(StudentViewDialogComponent, {
-      width: '560px',
-      maxWidth: '95vw',
-      data: student
+    if (!student.studentId) return;
+    this.dialog.open(StudentDetailsDialogComponent, {
+      width: '860px',
+      maxWidth: '96vw',
+      data: { studentId: student.studentId }
     });
   }
 }

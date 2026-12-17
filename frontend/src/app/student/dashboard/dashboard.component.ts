@@ -8,11 +8,12 @@ import { ApplicationWorkflowService, ApplicationDto } from '../application-workf
 import { MeritService, MeritResultDto } from '../merit-result/merit.service';
 import { AuthService } from '../../core/auth.service';
 import { ResidentDashboardComponent } from './resident-dashboard/resident-dashboard.component';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterLink, ResidentDashboardComponent],
+  imports: [CommonModule, RouterLink, ResidentDashboardComponent, StudentAvatarComponent],
   templateUrl: './dashboard.component.html',
   styleUrl: './dashboard.component.css',
 })

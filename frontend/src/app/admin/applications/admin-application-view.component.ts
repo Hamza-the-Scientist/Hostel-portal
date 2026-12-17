@@ -10,9 +10,12 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { ApplicationDetailDto } from '../../core/models/admin.model';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
 
 interface ApplicationViewDto {
   id: number;
+  studentId?: number;
   cnic: string;
   name: string;
   rollNo: string;
@@ -21,17 +24,25 @@ interface ApplicationViewDto {
   district: string;
   batch: string;
   status: string;
+  hasPhoto?: boolean;
+  photoVersion?: number | null;
 }
 
 @Component({
   selector: 'app-admin-application-detail-dialog',
   standalone: true,
-  imports: [CommonModule, DatePipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule],
+  imports: [CommonModule, DatePipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent],
   template: `
     <div class="app-dialog">
       <div class="dialog-header">
-        <div class="header-icon">
-          <mat-icon>assignment_ind</mat-icon>
+        <div style="display:flex; justify-content:center; margin-bottom:0.45rem;">
+          <app-student-avatar
+            [studentId]="detail()?.student?.studentId || data.studentId"
+            [name]="detail()?.student?.name || data.name"
+            [hasPhoto]="data.hasPhoto"
+            [photoVersion]="data.photoVersion"
+            [size]="54"
+          ></app-student-avatar>
         </div>
         <h2>Application #{{ data.id }} Details</h2>
         <p class="header-subtitle">{{ detail()?.student?.name || data.name }} • {{ detail()?.student?.rollNumber || data.rollNo }}</p>
@@ -208,6 +219,15 @@ interface ApplicationViewDto {
       </div>
 
       <div class="dialog-footer">
+        <button
+          type="button"
+          class="btn-close"
+          style="margin-right:auto;"
+          *ngIf="detail()?.student?.studentId || data.studentId"
+          (click)="openFullProfile()"
+        >
+          Full Student Details
+        </button>
         <button class="btn-close" (click)="close()">Close</button>
       </div>
     </div>
@@ -303,6 +323,7 @@ interface ApplicationViewDto {
 export class AdminApplicationDetailDialogComponent implements OnInit {
   private admin = inject(AdminService);
   private snack = inject(MatSnackBar);
+  private dialog = inject(MatDialog);
   private dialogRef = inject(MatDialogRef<AdminApplicationDetailDialogComponent>);
 
   detail = signal<ApplicationDetailDto | null>(null);
@@ -415,6 +436,16 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
     this.dialogRef.close(this.changed);
   }
 
+  openFullProfile() {
+    const sid = this.detail()?.student?.studentId || this.data.studentId;
+    if (!sid) return;
+    this.dialog.open(StudentDetailsDialogComponent, {
+      width: '860px',
+      maxWidth: '96vw',
+      data: { studentId: sid },
+    });
+  }
+
   getBadgeClass(status: string): string {
     switch (status) {
       case 'Not Processed': return 'badge-neutral';
@@ -436,7 +467,7 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
 @Component({
   selector: 'app-admin-application-view',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, MatTableModule, MatIconModule, MatButtonModule, MatDialogModule],
+  imports: [CommonModule, ReactiveFormsModule, MatTableModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent],
   template: `
     <div class="hostel-page">
       <div class="page-header">
@@ -480,7 +511,13 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
             <th mat-header-cell *matHeaderCellDef>Name</th>
             <td mat-cell *matCellDef="let app">
               <div class="hostel-name-cell">
-                <span class="hostel-avatar">{{ app.name?.charAt(0) || 'U' }}</span>
+                <app-student-avatar
+                  [studentId]="app.studentId"
+                  [name]="app.name"
+                  [hasPhoto]="app.hasPhoto"
+                  [photoVersion]="app.photoVersion"
+                  [size]="32"
+                ></app-student-avatar>
                 <span>{{ app.name }}</span>
               </div>
             </td>
@@ -611,6 +648,7 @@ export class AdminApplicationViewComponent implements OnInit {
         if (data && data.length > 0) {
           const mapped: ApplicationViewDto[] = data.map((app: any) => ({
             id: app.id || app.applicationId,
+            studentId: app.studentId,
             cnic: app.cnic || 'N/A',
             name: app.name || 'Student',
             rollNo: app.rollNo || app.rollNumber || 'N/A',
@@ -619,6 +657,8 @@ export class AdminApplicationViewComponent implements OnInit {
             district: app.district || 'N/A',
             batch: app.batch || '2021',
             status: app.status || 'Submitted',
+            hasPhoto: app.hasPhoto,
+            photoVersion: app.photoVersion,
           }));
           this.allApplications.set(mapped);
         } else {

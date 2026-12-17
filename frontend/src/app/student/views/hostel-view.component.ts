@@ -3,11 +3,13 @@ import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ResidencyService, StudentResidencyDto } from '../residency.service';
+import { AuthService } from '../../core/auth.service';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 
 @Component({
   selector: 'app-hostel-view',
   standalone: true,
-  imports: [CommonModule, RouterLink],
+  imports: [CommonModule, RouterLink, StudentAvatarComponent],
   template: `
     <div class="view-container">
       <div class="view-header">
@@ -20,12 +22,7 @@ import { ResidencyService, StudentResidencyDto } from '../residency.service';
       } @else if (residency()?.isExistingResident) {
         <div class="hostel-card">
           <div class="hostel-hero">
-            <span class="hero-icon">
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect>
-                <line x1="12" y1="18" x2="12" y2="22"></line>
-              </svg>
-            </span>
+            <app-student-avatar [name]="studentName()" [size]="48"></app-student-avatar>
             <div>
               <h3>{{ residency()?.hostelName }}</h3>
               <p>{{ residency()?.blockName }} — Room {{ residency()?.roomNumber }}, Bed {{ residency()?.bedLabel }}</p>
@@ -146,6 +143,12 @@ import { ResidencyService, StudentResidencyDto } from '../residency.service';
 })
 export class HostelViewComponent implements OnInit {
   private residencyService = inject(ResidencyService);
+  private authService = inject(AuthService);
+
+  studentName(): string {
+    const u = this.authService.currentUser();
+    return u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() : 'Student';
+  }
   readonly loading = signal(true);
   readonly residency = signal<StudentResidencyDto | null>(null);
 

@@ -9,6 +9,7 @@ import { District } from '../entities/District';
 import { Department } from '../entities/Department';
 import { Program } from '../entities/Program';
 import { generateJwtToken } from './jwt.service';
+import { universityVerificationService } from './university-verification.service';
 
 export interface AuthResponseDto {
   token: string;
@@ -112,13 +113,8 @@ export class AuthService {
     const cleanRoll = data.registrationNumber.trim();
     const cleanEmail = data.email.trim().toLowerCase();
 
-    // 1. Check SimulatedUniversityRecords for matching CNIC + registrationNumber
-    const simRecord = await this.simRepo.findOne({
-      where: [
-        { cnic: cleanCnic, rollNumber: cleanRoll },
-        { cnic: cleanCnic },
-      ],
-    });
+    // 1. Verify against official university records via UniversityVerificationService
+    const simRecord = await universityVerificationService.findByCnicOrRoll(cleanCnic, cleanRoll);
 
     if (!simRecord) {
       throw { status: 404, message: 'Student not found in university records' };
@@ -153,27 +149,27 @@ export class AuthService {
     await this.userRepo.save(newUser);
 
     // Find or create district
-    let district = await this.districtRepo.findOne({ where: { name: simRecord.districtName } });
+    let district = await this.districtRepo.findOne({ where: { name: simRecord.district } });
     if (!district) {
-      district = this.districtRepo.create({ name: simRecord.districtName, province: simRecord.province || 'Sindh' });
+      district = this.districtRepo.create({ name: simRecord.district, province: simRecord.province || 'Sindh' });
       await this.districtRepo.save(district);
     }
 
     // Find or create department & program
-    let department = await this.deptRepo.findOne({ where: { name: simRecord.departmentName } });
+    let department = await this.deptRepo.findOne({ where: { name: simRecord.department } });
     if (!department) {
       department = this.deptRepo.create({
-        name: simRecord.departmentName,
-        code: simRecord.departmentName.substring(0, 5).toUpperCase(),
+        name: simRecord.department,
+        code: simRecord.department.substring(0, 5).toUpperCase(),
       });
       await this.deptRepo.save(department);
     }
 
-    let program = await this.progRepo.findOne({ where: { name: simRecord.programName } });
+    let program = await this.progRepo.findOne({ where: { name: simRecord.academicProgram } });
     if (!program) {
       program = this.progRepo.create({
-        name: simRecord.programName,
-        code: simRecord.programName.substring(0, 5).toUpperCase(),
+        name: simRecord.academicProgram,
+        code: simRecord.academicProgram.substring(0, 5).toUpperCase(),
         departmentId: department.departmentId,
         degreeType: simRecord.degreeType || 'BS',
       });
@@ -194,7 +190,7 @@ export class AuthService {
     const newProfile = profileRepo.create({
       studentId: newStudent.studentId,
       homeAddress: simRecord.address,
-      city: simRecord.districtName,
+      city: simRecord.district,
       photoUrl: simRecord.profilePictureUrl,
       guardianName: simRecord.fatherName,
     });
@@ -205,7 +201,7 @@ export class AuthService {
       studentId: newStudent.studentId,
       departmentId: department.departmentId,
       programId: program.programId,
-      semester: simRecord.semester,
+      semester: simRecord.currentSemester,
       cgpa: simRecord.cgpa,
       isVerified: true,
       verifiedAt: new Date(),

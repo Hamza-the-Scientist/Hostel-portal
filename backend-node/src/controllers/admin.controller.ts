@@ -308,6 +308,24 @@ export class AdminController {
     }
   }
 
+  static async getStudentDocumentFile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const studentId = parseInt(req.params.studentId, 10);
+      if (isNaN(studentId)) {
+        res.status(400).json({ message: 'Invalid student id' });
+        return;
+      }
+      await adminService.streamStudentDocument(
+        studentId,
+        req.params.type as any,
+        req.query.size as string | undefined,
+        res
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getPayments(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       res.json(await adminService.getPayments(req.query.status as string | undefined));

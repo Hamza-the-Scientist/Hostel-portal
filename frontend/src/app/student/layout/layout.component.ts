@@ -3,17 +3,20 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { RouterOutlet, RouterLink, RouterLinkActive, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { ResidencyService, StudentResidencyDto } from '../residency.service';
+import { StudentProfileService } from '../student-profile.service';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 
 @Component({
   selector: 'app-student-layout',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, StudentAvatarComponent],
   templateUrl: './layout.component.html',
   styleUrl: './layout.component.css',
 })
 export class LayoutComponent {
   private authService = inject(AuthService);
   private residencyService = inject(ResidencyService);
+  private profileService = inject(StudentProfileService);
   private router = inject(Router);
 
   sidebarCollapsed = signal(false);
@@ -66,6 +69,7 @@ export class LayoutComponent {
 
   constructor() {
     this.residencyService.getResidencyStatus().subscribe(r => this.residency.set(r));
+    this.profileService.getProfile().subscribe({ error: () => {} });
   }
 
   toggleSidebar(): void {

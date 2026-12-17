@@ -167,7 +167,7 @@
 
       <div class="portal-header__right">
         <div class="header-user-profile">
-          <div class="header-avatar">{{ userInitials() }}</div>
+          <app-student-avatar [name]="userName()" [size]="36"></app-student-avatar>
           <div class="header-user-info">
             <span class="header-username">{{ userName() }}</span>
             <span class="header-role">Student</span>

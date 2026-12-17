@@ -505,6 +505,7 @@ export const seedDatabase = async (): Promise<void> => {
       semester: 2,
       gender: 'Male',
       dateOfBirth: '2004-02-18',
+      admissionCategory: 'SelfFinance' as const,
     },
     {
       cnic: '4130412345677',
@@ -517,24 +518,44 @@ export const seedDatabase = async (): Promise<void> => {
       programName: 'BS English',
       cgpa: 3.55,
       cpn: 78.0,
-      semester: 2,
+      semester: 1,
       gender: 'Female',
       dateOfBirth: '2004-07-09',
+      admissionCategory: 'Merit' as const,
     },
   ];
 
   for (const rec of demoRecords) {
     const existing = await simRepo.findOne({ where: { cnic: rec.cnic } });
+    const category = (rec as any).admissionCategory || 'Merit';
     if (!existing) {
       const sim = simRepo.create({
         ...rec,
         province: 'Sindh',
         degreeType: 'BS',
         academicYear: '2025-2026',
+        admissionCategory: category,
         profilePictureUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${rec.fullName.replace(/\s+/g, '')}`,
         isActive: true,
       });
       await simRepo.save(sim);
+    } else {
+      // Idempotently ensure every demo record has real values for all required columns
+      existing.fullName = rec.fullName;
+      existing.rollNumber = rec.rollNumber;
+      existing.fatherName = rec.fatherName;
+      existing.address = rec.address;
+      existing.districtName = rec.districtName;
+      existing.departmentName = rec.departmentName;
+      existing.programName = rec.programName;
+      existing.semester = rec.semester;
+      existing.gender = rec.gender;
+      existing.dateOfBirth = rec.dateOfBirth;
+      existing.province = existing.province || 'Sindh';
+      existing.degreeType = existing.degreeType || 'BS';
+      existing.academicYear = existing.academicYear || '2025-2026';
+      existing.admissionCategory = existing.admissionCategory || category;
+      await simRepo.save(existing);
     }
   }
   console.log('✅ Simulated University Records Seeded (7 Demo Profiles)');

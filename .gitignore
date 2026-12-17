@@ -32,6 +32,10 @@ backend/**/TestResults/
 # Keep migration C# files but ignore auto-generated SQL exports if placed in /obj
 backend/**/obj/
 
+# ---------- Uploads (private student documents) ----------
+uploads/
+backend-node/uploads/
+
 # ---------- IDE ----------
 .vs/
 .vscode/

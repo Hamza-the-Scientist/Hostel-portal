@@ -1,185 +1,409 @@
-<div class="profile-page container">
-  
-  <div class="header">
-    <h2>Student Profile</h2>
-    <p>Manage your verified university details and personal contact information.</p>
+<div class="profile-page">
+  <div class="loading-box" *ngIf="loading()">
+    <div class="spinner"></div>
+    <p>Loading your university profile &amp; SUH-1 form...</p>
   </div>
 
-  <div *ngIf="message" class="alert alert-success">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#16A34A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 4px;">
-      <polyline points="20 6 9 17 4 12"></polyline>
-    </svg>
-    {{ message }}
+  <div class="error-box" *ngIf="!loading() && loadError()">
+    <h3>Unable to Load Profile</h3>
+    <p>{{ loadError() }}</p>
+    <button type="button" class="btn-primary" (click)="loadProfile()">Retry</button>
   </div>
 
-  <div *ngIf="errorMessage" class="alert alert-error">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 4px;">
-      <circle cx="12" cy="12" r="10"></circle>
-      <line x1="12" y1="8" x2="12" y2="12"></line>
-      <line x1="12" y1="16" x2="12.01" y2="16"></line>
-    </svg>
-    {{ errorMessage }}
-  </div>
-
-  <div class="grid" *ngIf="profile">
-    <!-- Verified Information Section (Locked) -->
-    <div class="card card-locked">
-      <div class="card-header">
-        <h3>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 6px;">
-            <path d="M3 21h18M3 10h18M5 6l7-3 7 3M4 10v11M20 10v11M8 14v3M12 14v3M16 14v3"></path>
-          </svg>
-          Verified University Information
-        </h3>
+  <ng-container *ngIf="!loading() && !loadError() && profile() as p">
+    <!-- SECTION A: VERIFIED UNIVERSITY INFORMATION -->
+    <section class="card section-card">
+      <div class="section-header">
+        <div class="avatar-title-wrap">
+          <app-student-avatar
+            [name]="p.verifiedInfo.fullName"
+            [hasPhoto]="p.photo?.hasPhoto"
+            [photoVersion]="p.photo?.photoVersion"
+            [size]="68"
+          ></app-student-avatar>
+          <div>
+            <h2 class="section-title">Verified University Information</h2>
+            <p class="section-sub">Official academic record from University of Sindh (read-only)</p>
+          </div>
+        </div>
         <span class="locked-badge">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 4px;">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-          </svg>
+          <span class="lock-glyph" aria-hidden="true">&#128274;</span>
           Verified &amp; Locked
         </span>
       </div>
 
-      <div class="verified-grid" *ngIf="profile.verifiedInfo">
-        <div class="info-group">
-          <label>Full Name</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.fullName }}</div>
+      <div class="verified-grid">
+        <div class="v-item">
+          <span class="v-label">Full Name</span>
+          <span class="v-value">{{ p.verifiedInfo.fullName }}</span>
         </div>
-
-        <div class="info-group">
-          <label>Roll Number / Registration</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.rollNumber }}</div>
+        <div class="v-item">
+          <span class="v-label">Roll Number / Registration</span>
+          <span class="v-value mono">{{ p.verifiedInfo.rollNumber }}</span>
         </div>
-
-        <div class="info-group">
-          <label>CNIC Number</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.cnic }}</div>
+        <div class="v-item">
+          <span class="v-label">CNIC Number</span>
+          <span class="v-value mono">{{ p.verifiedInfo.cnic }}</span>
         </div>
-
-        <div class="info-group">
-          <label>Department</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.department }}</div>
+        <div class="v-item">
+          <span class="v-label">Department</span>
+          <span class="v-value">{{ p.verifiedInfo.department }}</span>
         </div>
-
-        <div class="info-group">
-          <label>Academic Program</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.program }}</div>
+        <div class="v-item">
+          <span class="v-label">Academic Program</span>
+          <span class="v-value">{{ p.verifiedInfo.academicProgram || p.verifiedInfo.program }}</span>
         </div>
-
-        <div class="info-group">
-          <label>Academic Year</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.academicYear }}</div>
+        <div class="v-item">
+          <span class="v-label">Academic Year</span>
+          <span class="v-value">{{ p.verifiedInfo.academicYear }}</span>
         </div>
-
-        <div class="info-group">
-          <label>Current Semester</label>
-          <div class="read-only-field">Semester {{ profile.verifiedInfo.semester }}</div>
+        <div class="v-item">
+          <span class="v-label">Current Semester</span>
+          <span class="v-value">Semester {{ p.verifiedInfo.currentSemester || p.verifiedInfo.semester }}</span>
         </div>
-
-        <!-- <div class="info-group">
-          <label>Academic CGPA</label>
-          <div class="read-only-field font-bold">{{ profile.verifiedInfo.cgpa | number:'1.2-2' }}</div>
-        </div> -->
-
-        <div class="info-group">
-          <label>Home District</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.district }}</div>
+        <div class="v-item">
+          <span class="v-label">Home District</span>
+          <span class="v-value">{{ p.verifiedInfo.district }}</span>
         </div>
-
-        <div class="info-group">
-          <label>Gender</label>
-          <div class="read-only-field">{{ profile.verifiedInfo.gender }}</div>
+        <div class="v-item">
+          <span class="v-label">Gender</span>
+          <span class="v-value">{{ p.verifiedInfo.gender }}</span>
+        </div>
+        <div class="v-item">
+          <span class="v-label">Admission Category</span>
+          <span class="v-value">{{ admissionCategory() === 'SelfFinance' ? 'Self Finance' : admissionCategory() }}</span>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- Personal Information Section (Editable) -->
-    <div class="card">
-      <div class="card-header">
-        <h3>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 6px;">
-            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-          </svg>
-          Personal &amp; Emergency Information
-        </h3>
-        <span class="editable-badge">Editable Section</span>
+    <!-- SECTION B: HOSTEL APPLICATION FORM (SUH-1) -->
+    <section class="card suh-card">
+      <div class="suh-top-bar">
+        <div>
+          <h2 class="suh-title">FORM SUH-1</h2>
+          <p class="suh-subtitle">Hostel Application Form — University of Sindh, Jamshoro</p>
+        </div>
+        <div class="suh-badges">
+          <span class="applicant-badge" [class.badge-fresh]="applicantType() === 'Fresh'">
+            &#128274; {{ applicantType() === 'Fresh' ? 'Fresh Admission' : 'Re-Allotment' }}
+          </span>
+          <span
+            class="status-badge"
+            [class.status-submitted]="p.hostelForm?.status === 'Submitted'"
+            [class.status-draft]="p.hostelForm?.status !== 'Submitted'"
+          >
+            {{ p.hostelForm?.status || 'Draft' }}
+            <ng-container *ngIf="p.hostelForm?.status === 'Submitted' && p.hostelForm?.submittedAt">
+              • {{ p.hostelForm?.submittedAt | date:'mediumDate' }}
+            </ng-container>
+          </span>
+        </div>
       </div>
 
-      <form [formGroup]="profileForm" (ngSubmit)="onSave()">
-        
-        <div class="form-row">
-          <div class="form-group">
-            <label for="phoneNumber">Mobile Phone Number</label>
-            <input id="phoneNumber" type="text" formControlName="phoneNumber" />
-          </div>
+      <!-- Completion Indicator -->
+      <div class="completion-strip">
+        <span>
+          <strong>{{ completeness().completed }} of {{ completeness().total }}</strong> required items completed
+        </span>
+        <div class="completion-bar">
+          <div
+            class="completion-bar__fill"
+            [style.width.%]="completeness().total ? (completeness().completed / completeness().total) * 100 : 0"
+          ></div>
+        </div>
+      </div>
 
-          <div class="form-group">
-            <label for="emergencyContact">Emergency Contact</label>
-            <input id="emergencyContact" type="text" formControlName="emergencyContact" placeholder="03XXXXXXXXX" />
+      <!-- Paper Form Header Row: Admission Category Boxes + Attested Photograph Box -->
+      <div class="suh-header-row">
+        <div class="category-boxes-wrap">
+          <div class="cat-heading">Admission Category (Locked)</div>
+          <div class="category-boxes">
+            <div class="cat-box" [class.cat-box--active]="admissionCategory() === 'Merit'">Merit</div>
+            <div class="cat-box" [class.cat-box--active]="admissionCategory() === 'SelfFinance'">Self Finance</div>
+            <div class="cat-box" [class.cat-box--active]="admissionCategory() === 'Evening'">Evening</div>
           </div>
         </div>
 
-        <div class="form-row">
-          <div class="form-group">
-            <label for="guardianName">Guardian Name</label>
-            <input id="guardianName" type="text" formControlName="guardianName" />
-          </div>
+        <div class="photo-box">
+          <div class="photo-box__title">Affix Attested Photograph</div>
+          <app-student-avatar
+            [name]="p.verifiedInfo.fullName"
+            [hasPhoto]="p.photo?.hasPhoto"
+            [photoVersion]="p.photo?.photoVersion"
+            [size]="110"
+            [square]="true"
+          ></app-student-avatar>
+          <label class="photo-upload-btn" [class.disabled]="uploadingType() === 'Photo'">
+            <input
+              type="file"
+              accept="image/jpeg,image/png"
+              (change)="onDocumentSelected('Photo', $event)"
+              [disabled]="uploadingType() === 'Photo'"
+              hidden
+            />
+            {{ uploadingType() === 'Photo' ? 'Uploading...' : (p.photo?.hasPhoto ? 'Replace Photo' : 'Upload Photo') }}
+          </label>
+        </div>
+      </div>
 
-          <div class="form-group">
-            <label for="guardianPhone">Guardian Phone</label>
-            <input id="guardianPhone" type="text" formControlName="guardianPhone" />
+      <form [formGroup]="form" novalidate>
+        <!-- Applicant Particulars -->
+        <div class="form-section-title">Applicant Particulars</div>
+
+        <div class="form-grid-3">
+          <div class="field">
+            <label>&#128274; Academic Year</label>
+            <input type="text" [value]="p.verifiedInfo.academicYear" disabled class="locked-input" />
+          </div>
+          <div class="field">
+            <label>&#128274; Class</label>
+            <input type="text" [value]="p.verifiedInfo.academicProgram || p.verifiedInfo.program" disabled class="locked-input" />
+          </div>
+          <div class="field">
+            <label>&#128274; Semester</label>
+            <input type="text" [value]="'Semester ' + (p.verifiedInfo.currentSemester || p.verifiedInfo.semester)" disabled class="locked-input" />
           </div>
         </div>
 
-        <div class="form-row">
-          <div class="form-group">
-            <label for="guardianRelation">Guardian Relation</label>
-            <input id="guardianRelation" type="text" formControlName="guardianRelation" placeholder="e.g. Father, Uncle" />
+        <div class="form-grid-2">
+          <div class="field field--full">
+            <label>&#128274; Name (In Block Letters)</label>
+            <input type="text" [value]="p.verifiedInfo.fullName.toUpperCase()" disabled class="locked-input uppercase" />
           </div>
 
-          <div class="form-group">
-            <label for="bloodGroup">Blood Group</label>
-            <select id="bloodGroup" formControlName="bloodGroup">
-              <option value="">Select Blood Group</option>
-              <option value="A+">A+</option>
-              <option value="A-">A-</option>
-              <option value="B+">B+</option>
-              <option value="B-">B-</option>
-              <option value="O+">O+</option>
-              <option value="O-">O-</option>
-              <option value="AB+">AB+</option>
-              <option value="AB-">AB-</option>
-            </select>
+          <div class="field">
+            <label for="fatherName">Father's Name <span class="req">*</span></label>
+            <input id="fatherName" type="text" formControlName="fatherName" placeholder="Enter father's name" />
+            <span class="field-err" *ngIf="form.get('fatherName')?.touched && form.get('fatherName')?.invalid">Father's Name is required.</span>
+          </div>
+
+          <div class="field">
+            <label for="surname">Surname <span class="req">*</span></label>
+            <input id="surname" type="text" formControlName="surname" placeholder="Enter surname" />
+            <span class="field-err" *ngIf="form.get('surname')?.touched && form.get('surname')?.invalid">Surname is required.</span>
+          </div>
+
+          <div class="field">
+            <label>&#128274; CNIC No.</label>
+            <input type="text" [value]="p.verifiedInfo.cnic" disabled class="locked-input mono" />
+          </div>
+
+          <div class="field">
+            <label for="candidateContactNo">Candidate's Contact No. <span class="req">*</span></label>
+            <input id="candidateContactNo" type="text" formControlName="candidateContactNo" placeholder="03XXXXXXXXX" />
+            <span class="field-err" *ngIf="form.get('candidateContactNo')?.touched && form.get('candidateContactNo')?.hasError('required')">Candidate's Contact No. is required.</span>
+            <span class="field-err" *ngIf="form.get('candidateContactNo')?.touched && form.get('candidateContactNo')?.hasError('pakMobile')">Enter a valid Pakistani mobile (03XXXXXXXXX).</span>
+          </div>
+
+          <div class="field">
+            <label for="dateOfBirth">Date of Birth <span class="req">*</span></label>
+            <input id="dateOfBirth" type="date" formControlName="dateOfBirth" />
+            <span class="field-err" *ngIf="form.get('dateOfBirth')?.touched && form.get('dateOfBirth')?.hasError('required')">Date of Birth is required.</span>
+            <span class="field-err" *ngIf="form.get('dateOfBirth')?.touched && form.get('dateOfBirth')?.hasError('pastDate')">Enter a valid date in the past.</span>
+          </div>
+
+          <div class="field">
+            <label for="religion">Religion <span class="req">*</span></label>
+            <input id="religion" type="text" formControlName="religion" placeholder="e.g. Islam" />
+            <span class="field-err" *ngIf="form.get('religion')?.touched && form.get('religion')?.invalid">Religion is required.</span>
+          </div>
+
+          <div class="field">
+            <label for="nationality">Nationality <span class="req">*</span></label>
+            <input id="nationality" type="text" formControlName="nationality" placeholder="e.g. Pakistani" />
+            <span class="field-err" *ngIf="form.get('nationality')?.touched && form.get('nationality')?.invalid">Nationality is required.</span>
+          </div>
+
+          <div class="field">
+            <label for="passportNo">Passport No. (if foreigner) <span class="req" *ngIf="isForeigner()">*</span></label>
+            <input id="passportNo" type="text" formControlName="passportNo" placeholder="Required if non-Pakistani" />
+          </div>
+
+          <div class="field">
+            <label for="visaValidUpto">Visa Valid upto <span class="req" *ngIf="isForeigner()">*</span></label>
+            <input id="visaValidUpto" type="date" formControlName="visaValidUpto" />
+          </div>
+
+          <div class="field">
+            <label>&#128274; Department / Institute / Centre</label>
+            <input type="text" [value]="p.verifiedInfo.department" disabled class="locked-input" />
+          </div>
+
+          <div class="field">
+            <label>&#128274; Class Roll No.</label>
+            <input type="text" [value]="p.verifiedInfo.rollNumber" disabled class="locked-input mono" />
           </div>
         </div>
 
-        <div class="form-group full">
-          <label for="homeAddress">Permanent Address</label>
-          <textarea id="homeAddress" formControlName="homeAddress" rows="2"></textarea>
-        </div>
+        <!-- Father's / Guardian's Particulars -->
+        <div class="form-section-title">Father's / Guardian's Particulars</div>
 
-        <div class="form-row">
-          <div class="form-group">
-            <label for="city">City / Town</label>
-            <input id="city" type="text" formControlName="city" />
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="guardianName">Father's / Guardian's Name <span class="req">*</span></label>
+            <input id="guardianName" type="text" formControlName="guardianName" placeholder="Full name" />
+            <span class="field-err" *ngIf="form.get('guardianName')?.touched && form.get('guardianName')?.invalid">Guardian Name is required.</span>
           </div>
 
-          <div class="form-group">
-            <label for="disabilities">Special Accommodation / Disabilities</label>
-            <input id="disabilities" type="text" formControlName="disabilities" placeholder="Optional" />
+          <div class="field">
+            <label for="guardianProfession">Profession <span class="req">*</span></label>
+            <input id="guardianProfession" type="text" formControlName="guardianProfession" placeholder="e.g. Government Servant / Farmer / Business" />
+            <span class="field-err" *ngIf="form.get('guardianProfession')?.touched && form.get('guardianProfession')?.invalid">Profession is required.</span>
+          </div>
+
+          <div class="field">
+            <label for="guardianNicNo">NIC No. <span class="req">*</span></label>
+            <input id="guardianNicNo" type="text" formControlName="guardianNicNo" placeholder="12345-1234567-1" />
+            <span class="field-err" *ngIf="form.get('guardianNicNo')?.touched && form.get('guardianNicNo')?.hasError('required')">Guardian NIC No. is required.</span>
+            <span class="field-err" *ngIf="form.get('guardianNicNo')?.touched && form.get('guardianNicNo')?.hasError('cnicFormat')">Must be 13 digits (12345-1234567-1).</span>
+          </div>
+
+          <div class="field">
+            <label for="guardianMobileNo">Mobile No. (Father / Guardian's) <span class="req">*</span></label>
+            <input id="guardianMobileNo" type="text" formControlName="guardianMobileNo" placeholder="03XXXXXXXXX" />
+            <span class="field-err" *ngIf="form.get('guardianMobileNo')?.touched && form.get('guardianMobileNo')?.hasError('required')">Guardian Mobile No. is required.</span>
+            <span class="field-err" *ngIf="form.get('guardianMobileNo')?.touched && form.get('guardianMobileNo')?.hasError('pakMobile')">Enter a valid Pakistani mobile (03XXXXXXXXX).</span>
+          </div>
+
+          <div class="field">
+            <label for="homeTelephoneNo">Telephone Contact No. (Home)</label>
+            <input id="homeTelephoneNo" type="text" formControlName="homeTelephoneNo" placeholder="Optional landline e.g. 022-XXXXXXX" />
+          </div>
+
+          <div class="field field--full">
+            <label for="permanentAddress">Permanent Address <span class="req">*</span></label>
+            <textarea id="permanentAddress" rows="2" formControlName="permanentAddress" (input)="onPermanentAddressInput()" placeholder="Full permanent home address"></textarea>
+            <span class="field-err" *ngIf="form.get('permanentAddress')?.touched && form.get('permanentAddress')?.invalid">Permanent Address is required.</span>
+          </div>
+
+          <div class="field field--full">
+            <div class="postal-label-row">
+              <label for="postalAddress">Postal Address <span class="req">*</span></label>
+              <label class="same-check">
+                <input type="checkbox" [checked]="sameAsPermanent()" (change)="toggleSameAsPermanent($event)" />
+                Same as permanent address
+              </label>
+            </div>
+            <textarea id="postalAddress" rows="2" formControlName="postalAddress" placeholder="Full postal address"></textarea>
+            <span class="field-err" *ngIf="form.get('postalAddress')?.touched && form.get('postalAddress')?.invalid">Postal Address is required.</span>
           </div>
         </div>
 
+        <!-- Required Documents -->
+        <div class="form-section-title">Required Documents</div>
+        <div class="docs-grid">
+          <div class="doc-card" *ngFor="let doc of documents()" [class.doc-card--done]="doc.uploaded">
+            <div class="doc-card__head">
+              <span class="doc-card__title">{{ doc.label }}</span>
+              <span class="doc-tick" *ngIf="doc.uploaded">&#10004; Uploaded</span>
+              <span class="doc-missing" *ngIf="!doc.uploaded">Required</span>
+            </div>
+
+            <p class="doc-hint" *ngIf="doc.type === 'Photo'">
+              Plain white background, face clearly visible. (JPG/PNG, max 2 MB)
+            </p>
+            <p class="doc-hint" *ngIf="doc.type === 'AdmissionChallan'">
+              JPG, PNG or PDF (max 5 MB)
+            </p>
+            <p class="doc-hint" *ngIf="doc.type !== 'Photo' && doc.type !== 'AdmissionChallan'">
+              JPG or PNG (max 2 MB)
+            </p>
+
+            <div class="bg-warning" *ngIf="doc.type === 'Photo' && photoBgWarning()">
+              &#9888; {{ photoBgWarning() }}
+            </div>
+
+            <div class="doc-preview" *ngIf="doc.uploaded">
+              <img *ngIf="docPreviews()[doc.type]" [src]="docPreviews()[doc.type]" [alt]="doc.label" (click)="viewDocument(doc)" />
+              <div class="pdf-chip" *ngIf="doc.mimeType === 'application/pdf'" (click)="viewDocument(doc)">
+                PDF Document — Click to Preview
+              </div>
+              <div class="doc-meta">
+                <div class="doc-name">{{ doc.originalName }}</div>
+                <div class="doc-sub">{{ formatBytes(doc.sizeBytes) }} • {{ doc.uploadedAt | date:'mediumDate' }}</div>
+              </div>
+            </div>
+
+            <div class="doc-actions">
+              <label class="btn-doc-upload" [class.disabled]="uploadingType() === doc.type">
+                <input
+                  type="file"
+                  [accept]="doc.type === 'AdmissionChallan' ? 'image/jpeg,image/png,application/pdf' : 'image/jpeg,image/png'"
+                  (change)="onDocumentSelected(doc.type, $event)"
+                  [disabled]="uploadingType() === doc.type"
+                  hidden
+                />
+                {{ uploadingType() === doc.type ? 'Uploading...' : (doc.uploaded ? 'Replace' : 'Upload File') }}
+              </label>
+              <button type="button" class="btn-doc-view" *ngIf="doc.uploaded" (click)="viewDocument(doc)">
+                View
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Declaration by Applicant -->
+        <div class="form-section-title">Declaration by Applicant</div>
+        <div class="declaration-box">
+          <p class="declaration-text">
+            "I hereby declare that I shall abide by all the rules and regulations for the residents of Hostels as prescribed by the University of Sindh."
+          </p>
+          <div class="declaration-row">
+            <label class="decl-check">
+              <input type="checkbox" formControlName="declarationAccepted" />
+              <span>I agree to the above declaration <span class="req">*</span></span>
+            </label>
+            <div class="decl-date" *ngIf="p.hostelForm?.declarationAcceptedAt">
+              Accepted on: <strong>{{ p.hostelForm?.declarationAcceptedAt | date:'medium' }}</strong>
+            </div>
+          </div>
+          <span class="field-err" *ngIf="form.get('declarationAccepted')?.touched && form.get('declarationAccepted')?.invalid">
+            You must agree to the declaration before submitting.
+          </span>
+        </div>
+
+        <!-- Errors / Missing Items Summary -->
+        <div class="form-error-banner" *ngIf="formErrorBanner()">
+          <strong>{{ formErrorBanner() }}</strong>
+          <ul *ngIf="submitMissingList().length > 0">
+            <li *ngFor="let item of submitMissingList()">{{ item }}</li>
+          </ul>
+        </div>
+
+        <!-- Action Buttons -->
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary" [disabled]="profileForm.invalid || isSaving">
-            <span *ngIf="isSaving" class="spinner"></span>
-            <span>{{ isSaving ? 'Saving Changes...' : 'Save Profile Changes' }}</span>
+          <button
+            type="button"
+            class="btn-draft"
+            [disabled]="savingDraft() || submitting()"
+            (click)="saveDraft()"
+          >
+            {{ savingDraft() ? 'Saving Draft...' : 'Save Draft' }}
+          </button>
+          <button
+            type="button"
+            class="btn-submit"
+            [disabled]="savingDraft() || submitting()"
+            (click)="submitForm()"
+          >
+            {{ submitting() ? 'Submitting Form...' : 'Submit Form' }}
           </button>
         </div>
-
       </form>
+    </section>
+  </ng-container>
+
+  <!-- Document Preview Modal -->
+  <div class="preview-backdrop" *ngIf="previewModal() as pm" (click)="closePreviewModal()">
+    <div class="preview-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+      <div class="preview-modal__head">
+        <strong>{{ pm.label }}</strong>
+        <button type="button" class="btn-close-x" (click)="closePreviewModal()">&times;</button>
+      </div>
+      <div class="preview-modal__body">
+        <img *ngIf="!pm.isPdf" [src]="pm.url" [alt]="pm.label" />
+        <iframe *ngIf="pm.isPdf" [src]="pm.url" title="PDF Preview"></iframe>
+      </div>
     </div>
   </div>
-
 </div>

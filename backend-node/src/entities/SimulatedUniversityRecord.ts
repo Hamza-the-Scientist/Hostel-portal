@@ -50,6 +50,9 @@ export class SimulatedUniversityRecord {
   @Column({ name: 'AcademicYear', type: 'varchar', length: 20, default: '2025-2026' })
   academicYear!: string;
 
+  @Column({ name: 'AdmissionCategory', type: 'varchar', length: 20, default: 'Merit' })
+  admissionCategory!: 'Merit' | 'SelfFinance' | 'Evening';
+
   @Column({ name: 'Gender', type: 'varchar', length: 10 })
   gender!: string;
 

@@ -12,6 +12,7 @@ router.get('/allocation/status', AdminController.getAllocationStatus);
 router.put('/allocation/status', AdminController.setAllocationStatus);
 router.get('/students', AdminController.getStudents);
 router.get('/students/:studentId/details', AdminController.getStudentDetails);
+router.get('/students/:studentId/documents/:type/file', AdminController.getStudentDocumentFile);
 
 router.get('/residents', AdminController.getResidents);
 router.get('/residents/:id/details', AdminController.getResidentDetails);

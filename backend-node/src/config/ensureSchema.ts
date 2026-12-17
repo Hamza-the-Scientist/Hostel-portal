@@ -73,4 +73,61 @@ export async function ensureSchema(): Promise<void> {
     'UQ_Challans_Resident_AcademicYear',
     'ALTER TABLE `Challans` ADD UNIQUE INDEX `UQ_Challans_Resident_AcademicYear` (`ResidentId`, `AcademicYearId`)'
   );
+
+  // 6. SimulatedUniversityRecords AdmissionCategory
+  await addColumnIfMissing(
+    'SimulatedUniversityRecords',
+    'AdmissionCategory',
+    "VARCHAR(20) NOT NULL DEFAULT 'Merit'"
+  );
+
+  // 7. student_hostel_forms (one row per student)
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`student_hostel_forms\` (
+      \`FormId\` INT NOT NULL AUTO_INCREMENT,
+      \`StudentId\` INT NOT NULL,
+      \`ApplicantType\` VARCHAR(20) NOT NULL DEFAULT 'Fresh',
+      \`FatherName\` VARCHAR(150) NULL,
+      \`Surname\` VARCHAR(100) NULL,
+      \`PassportNo\` VARCHAR(50) NULL,
+      \`VisaValidUpto\` DATE NULL,
+      \`DateOfBirth\` DATE NULL,
+      \`Religion\` VARCHAR(60) NULL,
+      \`Nationality\` VARCHAR(60) NULL,
+      \`CandidateContactNo\` VARCHAR(20) NULL,
+      \`GuardianName\` VARCHAR(150) NULL,
+      \`GuardianProfession\` VARCHAR(150) NULL,
+      \`GuardianNicNo\` VARCHAR(20) NULL,
+      \`PermanentAddress\` TEXT NULL,
+      \`PostalAddress\` TEXT NULL,
+      \`HomeTelephoneNo\` VARCHAR(20) NULL,
+      \`GuardianMobileNo\` VARCHAR(20) NULL,
+      \`DeclarationAccepted\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`DeclarationAcceptedAt\` DATETIME NULL,
+      \`Status\` VARCHAR(20) NOT NULL DEFAULT 'Draft',
+      \`SubmittedAt\` DATETIME NULL,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`FormId\`),
+      UNIQUE INDEX \`UQ_student_hostel_forms_studentId\` (\`StudentId\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // 8. student_documents (unique per studentId + type)
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`student_documents\` (
+      \`DocumentId\` INT NOT NULL AUTO_INCREMENT,
+      \`StudentId\` INT NOT NULL,
+      \`Type\` VARCHAR(30) NOT NULL,
+      \`OriginalName\` VARCHAR(255) NOT NULL,
+      \`StoredName\` VARCHAR(255) NOT NULL,
+      \`MimeType\` VARCHAR(100) NOT NULL,
+      \`SizeBytes\` INT NOT NULL,
+      \`HasThumbnail\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`UploadedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`DocumentId\`),
+      UNIQUE INDEX \`UQ_student_documents_student_type\` (\`StudentId\`, \`Type\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
 }

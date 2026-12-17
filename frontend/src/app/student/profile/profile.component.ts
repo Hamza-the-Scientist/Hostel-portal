@@ -1,179 +1,376 @@
-import { Component, OnInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { ReactiveFormsModule, FormBuilder } from '@angular/forms';
-import { StudentProfileService, StudentProfileDto } from '../student-profile.service';
+import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
+import { CommonModule, DatePipe } from '@angular/common';
+import { FormBuilder, ReactiveFormsModule, Validators, AbstractControl, ValidationErrors } from '@angular/forms';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { finalize } from 'rxjs/operators';
+import {
+  HostelFormDto,
+  StudentDocumentDto,
+  StudentDocumentType,
+  StudentProfileDto,
+  StudentProfileService,
+} from '../student-profile.service';
+import { StudentPhotoService } from '../../core/student-photo.service';
+import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 
-const DEFAULT_PROFILE: StudentProfileDto = {
-  studentId: 1,
-  verifiedInfo: {
-    fullName: 'Ali Khan',
-    rollNumber: '2K22/BSCS/104',
-    cnic: '41304-1234567-1',
-    department: 'Computer Science',
-    program: 'BS Computer Science',
-    semester: 6,
-    cgpa: 3.75,
-    academicYear: '2025-2026',
-    district: 'Hyderabad',
-    gender: 'Male',
-    dateOfBirth: '2002-05-14'
-  },
-  personalInfo: {
-    email: 'ali.khan@student.usindh.edu.pk',
-    phoneNumber: '0300-1234567',
-    emergencyContact: '0301-7654321',
-    guardianName: 'Tariq Khan',
-    guardianPhone: '0301-7654321',
-    guardianRelation: 'Father',
-    homeAddress: 'House 42, Sector B, Qasimabad',
-    city: 'Hyderabad',
-    bloodGroup: 'B+',
-    disabilities: 'None'
-  }
-};
+function pakMobileValidator(ctrl: AbstractControl): ValidationErrors | null {
+  const raw = (ctrl.value || '').toString().trim();
+  if (!raw) return null;
+  let d = raw.replace(/[\s\-()]/g, '');
+  if (d.startsWith('+92')) d = '0' + d.slice(3);
+  else if (d.startsWith('0092')) d = '0' + d.slice(4);
+  else if (d.startsWith('92') && d.length === 12) d = '0' + d.slice(2);
+  return /^03\d{9}$/.test(d) ? null : { pakMobile: true };
+}
+
+function cnicValidator(ctrl: AbstractControl): ValidationErrors | null {
+  const raw = (ctrl.value || '').toString().trim();
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  return digits.length === 13 ? null : { cnicFormat: true };
+}
+
+function pastDateValidator(ctrl: AbstractControl): ValidationErrors | null {
+  const raw = (ctrl.value || '').toString().trim();
+  if (!raw) return null;
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return { pastDate: true };
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return d < today && d.getFullYear() >= 1940 ? null : { pastDate: true };
+}
 
 @Component({
   selector: 'app-student-profile',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, DatePipe, ReactiveFormsModule, StudentAvatarComponent],
   templateUrl: './profile.component.html',
-  styles: [`
-    .profile-page { padding: 2rem 1rem; color: var(--color-text-main); max-width: 1100px; margin: 0 auto; }
-    .header { margin-bottom: 2rem; }
-    .header h2 { font-size: 1.8rem; color: var(--color-primary-deep); font-weight: 800; margin-bottom: 0.25rem; }
-    .header p { color: var(--color-text-muted); font-size: 0.95rem; }
-    .grid { display: flex; flex-direction: column; gap: 2rem; }
-    .card { background: linear-gradient(180deg, #FFFFFF 0%, #F4FBF7 100%); border-radius: var(--radius-card); padding: 1.75rem; border: 1px solid var(--color-border); box-shadow: var(--shadow-sm); color: var(--color-text-main); }
-    .card-locked { background: linear-gradient(180deg, #FFFFFF 0%, #F4FBF7 100%); border-color: var(--color-border); }
-    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid var(--color-border); padding-bottom: 1rem; }
-    .card-header h3 { font-size: 1.2rem; color: var(--color-primary-deep); margin: 0; font-weight: 700; }
-    .locked-badge { background: rgba(1, 92, 58, 0.1); color: var(--color-primary); padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.8rem; font-weight: 700; border: 1px solid rgba(1, 92, 58, 0.25); }
-    .editable-badge { background: rgba(212, 175, 55, 0.15); color: var(--color-secondary-dark); padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.8rem; font-weight: 700; border: 1px solid var(--color-secondary); }
-    .verified-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1.25rem; }
-    .info-group label { display: block; font-size: 0.8rem; color: var(--color-text-muted); font-weight: 600; margin-bottom: 0.3rem; text-transform: uppercase; letter-spacing: 0.5px; }
-    .read-only-field { background: #FFFFFF; padding: 0.65rem 0.85rem; border-radius: var(--radius-btn); font-size: 0.95rem; color: var(--color-text-main); font-weight: 500; border: 1px solid var(--color-border); }
-    .form-row { display: flex; gap: 1.25rem; margin-bottom: 1.25rem; }
-    .form-group { flex: 1; }
-    .form-group.full { margin-bottom: 1.25rem; }
-    label { display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.88rem; color: var(--color-text-main); }
-    input, select, textarea { width: 100%; padding: 0.7rem; background: #FFFFFF; border: 1px solid var(--color-border); border-radius: var(--radius-btn); box-sizing: border-box; font-size: 0.95rem; font-family: inherit; color: var(--color-text-main); }
-    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(1, 92, 58, 0.12); }
-    .btn { padding: 0.7rem 1.4rem; border-radius: var(--radius-btn); font-weight: 700; cursor: pointer; border: none; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; }
-    .btn-primary { background: var(--color-primary); color: #FFFFFF; box-shadow: var(--shadow-sm); }
-    .btn-primary:hover:not(:disabled) { background: var(--color-primary-dark); }
-    .btn-primary:disabled { opacity: 0.7; cursor: not-allowed; }
-    .spinner { border: 2px solid rgba(255, 255, 255, 0.3); border-top: 2px solid #FFFFFF; border-radius: 50%; width: 14px; height: 14px; animation: spin 0.8s linear infinite; display: inline-block; }
-    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-    .alert { padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem; font-weight: 500; display: flex; align-items: center; gap: 0.5rem; }
-    .alert-success { background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; box-shadow: 0 4px 12px rgba(22, 163, 74, 0.1); }
-    .alert-error { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
-    .font-bold { font-weight: 700; color: var(--color-primary); }
-  `]
+  styleUrls: ['./profile.component.css'],
 })
 export class ProfileComponent implements OnInit {
   private profileService = inject(StudentProfileService);
+  private photoService = inject(StudentPhotoService);
   private fb = inject(FormBuilder);
+  private snack = inject(MatSnackBar);
 
-  profile: StudentProfileDto = DEFAULT_PROFILE;
-  message = '';
-  errorMessage = '';
-  isSaving = false;
+  profile = signal<StudentProfileDto | null>(null);
+  loading = signal<boolean>(true);
+  loadError = signal<string | null>(null);
 
-  profileForm = this.fb.group({
-    phoneNumber: [DEFAULT_PROFILE.personalInfo.phoneNumber],
-    emergencyContact: [DEFAULT_PROFILE.personalInfo.emergencyContact],
-    guardianName: [DEFAULT_PROFILE.personalInfo.guardianName],
-    guardianPhone: [DEFAULT_PROFILE.personalInfo.guardianPhone],
-    guardianRelation: [DEFAULT_PROFILE.personalInfo.guardianRelation],
-    bloodGroup: [DEFAULT_PROFILE.personalInfo.bloodGroup],
-    homeAddress: [DEFAULT_PROFILE.personalInfo.homeAddress],
-    city: [DEFAULT_PROFILE.personalInfo.city],
-    disabilities: [DEFAULT_PROFILE.personalInfo.disabilities]
+  savingDraft = signal<boolean>(false);
+  submitting = signal<boolean>(false);
+  uploadingType = signal<StudentDocumentType | null>(null);
+
+  sameAsPermanent = signal<boolean>(false);
+  photoBgWarning = signal<string | null>(null);
+  submitMissingList = signal<string[]>([]);
+  formErrorBanner = signal<string | null>(null);
+
+  /** Local blob previews for uploaded documents (keyed by document type + version) */
+  docPreviews = signal<Record<string, string>>({});
+  previewModal = signal<{ label: string; url: string; isPdf: boolean } | null>(null);
+
+  form = this.fb.group({
+    fatherName: ['', Validators.required],
+    surname: ['', Validators.required],
+    passportNo: [''],
+    visaValidUpto: [''],
+    dateOfBirth: ['', [Validators.required, pastDateValidator]],
+    religion: ['', Validators.required],
+    nationality: ['Pakistani', Validators.required],
+    candidateContactNo: ['', [Validators.required, pakMobileValidator]],
+    guardianName: ['', Validators.required],
+    guardianProfession: ['', Validators.required],
+    guardianNicNo: ['', [Validators.required, cnicValidator]],
+    permanentAddress: ['', Validators.required],
+    postalAddress: ['', Validators.required],
+    homeTelephoneNo: [''],
+    guardianMobileNo: ['', [Validators.required, pakMobileValidator]],
+    declarationAccepted: [false, Validators.requiredTrue],
   });
 
-  ngOnInit() {
+  isForeigner = computed(() => {
+    const p = this.profile();
+    const nat = (this.form.get('nationality')?.value || p?.hostelForm?.nationality || '').trim().toLowerCase();
+    return !!nat && nat !== 'pakistani';
+  });
+
+  admissionCategory = computed(() => this.profile()?.verifiedInfo?.admissionCategory || 'Merit');
+  applicantType = computed(() => this.profile()?.applicantType || 'Fresh');
+  documents = computed<StudentDocumentDto[]>(() => this.profile()?.documents || []);
+  completeness = computed(() => this.profile()?.completeness || { completed: 0, total: 17, missing: [] });
+
+  @HostListener('window:beforeunload', ['$event'])
+  onBeforeUnload(event: BeforeUnloadEvent) {
+    if (this.form.dirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }
+
+  ngOnInit(): void {
     this.loadProfile();
   }
 
   loadProfile() {
-    this.profileService.getProfile().subscribe({
-      next: (data) => {
-        if (data) {
-          this.profile = data;
-          if (data.personalInfo) {
-            this.profileForm.patchValue({
-              phoneNumber: data.personalInfo.phoneNumber,
-              emergencyContact: data.personalInfo.emergencyContact,
-              guardianName: data.personalInfo.guardianName,
-              guardianPhone: data.personalInfo.guardianPhone,
-              guardianRelation: data.personalInfo.guardianRelation,
-              bloodGroup: data.personalInfo.bloodGroup,
-              homeAddress: data.personalInfo.homeAddress,
-              city: data.personalInfo.city,
-              disabilities: data.personalInfo.disabilities
-            });
+    this.loading.set(true);
+    this.loadError.set(null);
+    this.profileService
+      .getProfile()
+      .pipe(finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: (data) => this.applyProfile(data),
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to load profile from server.';
+          this.loadError.set(msg);
+          this.snack.open(msg, 'Close', { duration: 4000 });
+        },
+      });
+  }
+
+  private applyProfile(data: StudentProfileDto) {
+    this.profile.set(data);
+    if (data.hostelForm) {
+      this.form.patchValue({
+        fatherName: data.hostelForm.fatherName || '',
+        surname: data.hostelForm.surname || '',
+        passportNo: data.hostelForm.passportNo || '',
+        visaValidUpto: data.hostelForm.visaValidUpto || '',
+        dateOfBirth: data.hostelForm.dateOfBirth || '',
+        religion: data.hostelForm.religion || '',
+        nationality: data.hostelForm.nationality || 'Pakistani',
+        candidateContactNo: data.hostelForm.candidateContactNo || '',
+        guardianName: data.hostelForm.guardianName || '',
+        guardianProfession: data.hostelForm.guardianProfession || '',
+        guardianNicNo: data.hostelForm.guardianNicNo || '',
+        permanentAddress: data.hostelForm.permanentAddress || '',
+        postalAddress: data.hostelForm.postalAddress || '',
+        homeTelephoneNo: data.hostelForm.homeTelephoneNo || '',
+        guardianMobileNo: data.hostelForm.guardianMobileNo || '',
+        declarationAccepted: !!data.hostelForm.declarationAccepted,
+      });
+      this.form.markAsPristine();
+    }
+    this.loadDocumentPreviews(data.documents || []);
+  }
+
+  private loadDocumentPreviews(docs: StudentDocumentDto[]) {
+    for (const d of docs) {
+      if (!d.uploaded || d.mimeType === 'application/pdf') continue;
+      const size = d.type === 'Photo' ? 'thumb' : undefined;
+      this.photoService.fetchOwnDocumentBlob(d.type, d.version, size).subscribe({
+        next: (blob) => {
+          const url = URL.createObjectURL(blob);
+          this.docPreviews.update((cur) => ({ ...cur, [d.type]: url }));
+        },
+        error: () => {},
+      });
+    }
+  }
+
+  toggleSameAsPermanent(event: Event) {
+    const checked = (event.target as HTMLInputElement).checked;
+    this.sameAsPermanent.set(checked);
+    if (checked) {
+      const perm = this.form.get('permanentAddress')?.value || '';
+      this.form.patchValue({ postalAddress: perm });
+      this.form.get('postalAddress')?.markAsDirty();
+    }
+  }
+
+  onPermanentAddressInput() {
+    if (this.sameAsPermanent()) {
+      const perm = this.form.get('permanentAddress')?.value || '';
+      this.form.patchValue({ postalAddress: perm });
+    }
+  }
+
+  onDocumentSelected(type: StudentDocumentType, event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    const maxBytes = type === 'AdmissionChallan' ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      const msg = type === 'AdmissionChallan'
+        ? 'Admission Challan must be 5 MB or smaller.'
+        : `${type} must be 2 MB or smaller.`;
+      this.snack.open(msg, 'Close', { duration: 4000 });
+      return;
+    }
+
+    if (type === 'Photo') {
+      this.checkWhiteBackground(file);
+    }
+
+    this.uploadingType.set(type);
+    this.formErrorBanner.set(null);
+    this.profileService
+      .uploadDocument(type, file)
+      .pipe(finalize(() => this.uploadingType.set(null)))
+      .subscribe({
+        next: (res) => {
+          this.applyProfile(res.profile);
+          this.snack.open('Document uploaded successfully', '✓', { duration: 3000 });
+        },
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to upload document.';
+          this.formErrorBanner.set(msg);
+          this.snack.open(msg, 'Close', { duration: 4500 });
+        },
+      });
+  }
+
+  /** Non-blocking client-side check of edge pixels for white background hint */
+  private checkWhiteBackground(file: File) {
+    this.photoBgWarning.set(null);
+    if (!file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          const w = 40;
+          const h = 40;
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, w, h);
+          const data = ctx.getImageData(0, 0, w, h).data;
+          let nearWhite = 0;
+          let totalEdge = 0;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              if (x < 3 || x >= w - 3 || y < 3 || y >= h - 3) {
+                const idx = (y * w + x) * 4;
+                const r = data[idx];
+                const g = data[idx + 1];
+                const b = data[idx + 2];
+                totalEdge++;
+                if (r >= 210 && g >= 210 && b >= 210) nearWhite++;
+              }
+            }
           }
+          if (totalEdge > 0 && nearWhite / totalEdge < 0.65) {
+            this.photoBgWarning.set(
+              'Background does not appear plain white. A plain white background is recommended for your attested photograph.'
+            );
+          }
+        } catch {
+          // ignore canvas errors
         }
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  viewDocument(doc: StudentDocumentDto) {
+    if (!doc.uploaded) return;
+    this.photoService.fetchOwnDocumentBlob(doc.type, doc.version).subscribe({
+      next: (blob) => {
+        const url = URL.createObjectURL(blob);
+        this.previewModal.set({
+          label: doc.label,
+          url,
+          isPdf: doc.mimeType === 'application/pdf',
+        });
       },
-      error: () => {
-        this.profile = DEFAULT_PROFILE;
-      }
+      error: () => this.snack.open('Unable to open document preview.', 'Close', { duration: 3000 }),
     });
   }
 
-  onSave() {
-    if (this.profileForm.invalid) return;
+  closePreviewModal() {
+    const cur = this.previewModal();
+    if (cur?.url) URL.revokeObjectURL(cur.url);
+    this.previewModal.set(null);
+  }
 
-    this.message = '';
-    this.errorMessage = '';
-    this.isSaving = true;
+  saveDraft() {
+    this.formErrorBanner.set(null);
+    this.submitMissingList.set([]);
+    this.savingDraft.set(true);
 
-    const formVals = this.profileForm.value;
+    this.profileService
+      .saveHostelFormDraft(this.form.value as Partial<HostelFormDto>)
+      .pipe(finalize(() => this.savingDraft.set(false)))
+      .subscribe({
+        next: (updated) => {
+          this.applyProfile(updated);
+          this.snack.open('Draft saved successfully', '✓', { duration: 3000 });
+        },
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to save draft.';
+          this.formErrorBanner.set(msg);
+          this.snack.open(msg, 'Close', { duration: 4500 });
+        },
+      });
+  }
 
-    // Immediately reflect updated values in state
-    this.profile = {
-      ...this.profile,
-      personalInfo: {
-        ...this.profile.personalInfo,
-        phoneNumber: formVals.phoneNumber || this.profile.personalInfo.phoneNumber,
-        emergencyContact: formVals.emergencyContact || this.profile.personalInfo.emergencyContact,
-        guardianName: formVals.guardianName || this.profile.personalInfo.guardianName,
-        guardianPhone: formVals.guardianPhone || this.profile.personalInfo.guardianPhone,
-        guardianRelation: formVals.guardianRelation || this.profile.personalInfo.guardianRelation,
-        bloodGroup: formVals.bloodGroup || this.profile.personalInfo.bloodGroup,
-        homeAddress: formVals.homeAddress || this.profile.personalInfo.homeAddress,
-        city: formVals.city || this.profile.personalInfo.city,
-        disabilities: formVals.disabilities || this.profile.personalInfo.disabilities,
-      }
-    };
+  submitForm() {
+    this.form.markAllAsTouched();
+    this.formErrorBanner.set(null);
+    this.submitMissingList.set([]);
 
-    this.profileService.updateProfile(this.profileForm.value as any).subscribe({
-      next: (updated) => {
-        this.isSaving = false;
-        if (updated) {
-          this.profile = updated;
-          if (updated.personalInfo) {
-            this.profileForm.patchValue({
-              phoneNumber: updated.personalInfo.phoneNumber,
-              emergencyContact: updated.personalInfo.emergencyContact,
-              guardianName: updated.personalInfo.guardianName,
-              guardianPhone: updated.personalInfo.guardianPhone,
-              guardianRelation: updated.personalInfo.guardianRelation,
-              bloodGroup: updated.personalInfo.bloodGroup,
-              homeAddress: updated.personalInfo.homeAddress,
-              city: updated.personalInfo.city,
-              disabilities: updated.personalInfo.disabilities
-            });
-          }
-        }
-        this.message = 'Profile updated successfully!';
-        setTimeout(() => { this.message = ''; }, 4000);
-      },
-      error: (err) => {
-        this.isSaving = false;
-        this.errorMessage = err.error?.message || 'Failed to update profile. Please try again.';
-        setTimeout(() => { this.errorMessage = ''; }, 4000);
-      }
-    });
+    // Check foreigner conditional requirements on client
+    const nat = (this.form.get('nationality')?.value || '').trim().toLowerCase();
+    const clientMissing: string[] = [];
+    if (this.form.get('fatherName')?.invalid) clientMissing.push("Father's Name");
+    if (this.form.get('surname')?.invalid) clientMissing.push('Surname');
+    if (this.form.get('dateOfBirth')?.invalid) clientMissing.push('Date of Birth');
+    if (this.form.get('religion')?.invalid) clientMissing.push('Religion');
+    if (this.form.get('nationality')?.invalid) clientMissing.push('Nationality');
+    if (nat && nat !== 'pakistani') {
+      if (!(this.form.get('passportNo')?.value || '').trim()) clientMissing.push('Passport No.');
+      if (!(this.form.get('visaValidUpto')?.value || '').trim()) clientMissing.push('Visa Valid upto');
+    }
+    if (this.form.get('candidateContactNo')?.invalid) clientMissing.push("Candidate's Contact No. (03XXXXXXXXX)");
+    if (this.form.get('guardianName')?.invalid) clientMissing.push("Father's / Guardian's Name");
+    if (this.form.get('guardianProfession')?.invalid) clientMissing.push("Father's / Guardian's Profession");
+    if (this.form.get('guardianNicNo')?.invalid) clientMissing.push("Father's / Guardian's NIC No. (13 digits)");
+    if (this.form.get('permanentAddress')?.invalid) clientMissing.push('Permanent Address');
+    if (this.form.get('postalAddress')?.invalid) clientMissing.push('Postal Address');
+    if (this.form.get('guardianMobileNo')?.invalid) clientMissing.push("Guardian's Mobile No. (03XXXXXXXXX)");
+    if (!this.form.get('declarationAccepted')?.value) clientMissing.push('Declaration acceptance');
+
+    for (const d of this.documents()) {
+      if (d.required && !d.uploaded) clientMissing.push(d.label);
+    }
+
+    if (clientMissing.length > 0) {
+      this.submitMissingList.set(clientMissing);
+      this.formErrorBanner.set('Please complete all missing required items before submitting.');
+      this.snack.open('Form is incomplete. Please review missing items.', 'Close', { duration: 4000 });
+      return;
+    }
+
+    this.submitting.set(true);
+    this.profileService
+      .submitHostelForm(this.form.value as Partial<HostelFormDto>)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: (updated) => {
+          this.applyProfile(updated);
+          this.submitMissingList.set([]);
+          this.snack.open('Hostel Application Form (SUH-1) submitted successfully!', '✓', { duration: 4000 });
+        },
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to submit form.';
+          const missing = err?.error?.missing;
+          if (Array.isArray(missing)) this.submitMissingList.set(missing);
+          this.formErrorBanner.set(msg);
+          this.snack.open(msg, 'Close', { duration: 5000 });
+        },
+      });
+  }
+
+  formatBytes(bytes: number | null): string {
+    if (!bytes) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 }
