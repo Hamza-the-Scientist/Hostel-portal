@@ -15,7 +15,10 @@ export class Application {
   @Column({ name: 'AcademicYearId', type: 'int' })
   academicYearId!: number;
 
-  @Column({ name: 'Status', type: 'varchar', length: 40, default: 'Submitted' })
+  @Column({ name: 'AcademicYear', type: 'varchar', length: 20, default: '2025-2026' })
+  academicYear!: string;
+
+  @Column({ name: 'Status', type: 'varchar', length: 40, default: 'PendingConfirmation' })
   status!: string;
 
   @Column({ name: 'AdminRemarks', type: 'text', nullable: true })
@@ -23,6 +26,12 @@ export class Application {
 
   @Column({ name: 'SubmittedAt', type: 'datetime', nullable: true })
   submittedAt!: Date | null;
+
+  @Column({ name: 'ConfirmedAt', type: 'datetime', nullable: true })
+  confirmedAt!: Date | null;
+
+  @Column({ name: 'ConfirmedSnapshot', type: 'json', nullable: true })
+  confirmedSnapshot!: any;
 
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
@@ -36,7 +45,7 @@ export class Application {
 
   @ManyToOne(() => AcademicYear)
   @JoinColumn({ name: 'AcademicYearId' })
-  academicYear!: AcademicYear;
+  academicYearRef!: AcademicYear;
 
   @OneToMany(() => ApplicationHostelPreference, (p) => p.application)
   preferences!: ApplicationHostelPreference[];

@@ -1,23 +1,44 @@
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
 import { Response } from 'express';
+import { EntityManager } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { Student } from '../entities/Student';
 import { StudentProfile } from '../entities/StudentProfile';
 import { Challan } from '../entities/Challan';
+import { PaymentSubmission } from '../entities/PaymentSubmission';
 import { Resident } from '../entities/Resident';
 import { AcademicYear } from '../entities/AcademicYear';
 import { ProcessingFee } from '../entities/ProcessingFee';
 import { Application } from '../entities/Application';
+import { ApplicationHostelPreference } from '../entities/ApplicationHostelPreference';
+import { ApplicationStatusHistory } from '../entities/ApplicationStatusHistory';
+import { AdminSettings } from '../entities/AdminSettings';
+import { Notification } from '../entities/Notification';
 import { StudentHostelForm, ApplicantType } from '../entities/StudentHostelForm';
 import { StudentDocument, StudentDocumentType } from '../entities/StudentDocument';
 import { universityVerificationService } from './university-verification.service';
+import { EligibilityService } from './eligibility.service';
+import { ApplicationStatus, getStatusMeta } from '../domain/application-status';
+import { transition } from './application-transition.service';
+import { AllocationEngineService } from './allocation-engine.service';
+import { Allocation } from '../entities/Allocation';
+import { generateChallanPdfBuffer, generateReceiptPdfBuffer } from './challan-pdf.service';
+import { generateResidentCardPdfBuffer } from './resident-card-pdf.service';
+import { Hostel } from '../entities/Hostel';
+import { UPLOAD_ROOT } from './student-documents.service';
 import {
   StudentDocumentsService,
   deriveApplicantType,
+  detectMagicMime,
   formatCnic,
   getRequiredDocumentTypes,
   isValidPastDate,
   normalizePakMobile,
 } from './student-documents.service';
+
+const SLIP_UPLOAD_ROOT = path.resolve(__dirname, '..', '..', 'uploads', 'payment-slips');
 
 const DOC_LABELS: Record<StudentDocumentType, string> = {
   Photo: 'Applicant Photograph (white background)',
@@ -86,6 +107,7 @@ export class StudentService {
       currentSemester: semester,
       semester,
       cgpa: verifiedRec?.cgpa ?? Number(record?.cgpa ?? 0),
+      cpn: verifiedRec?.cpn ?? (record?.cpn !== null && record?.cpn !== undefined ? Number(record.cpn) : null),
       district: verifiedRec?.district || student.district?.name || '',
       gender: verifiedRec?.gender || student.gender || '',
       dateOfBirth: verifiedRec?.dateOfBirth || student.dateOfBirth || '',
@@ -355,10 +377,112 @@ export class StudentService {
     };
   }
 
+  /**
+   * Single source of truth for profile completeness.
+   * Complete means SUH-1 form is Submitted and every required field & document is present.
+   */
+  async isProfileComplete(studentId: number): Promise<{ complete: boolean; missing: string[] }> {
+    const student = await this.studentRepo.findOne({
+      where: { studentId },
+      relations: ['universityRecord'],
+    });
+    if (!student) {
+      return { complete: false, missing: ['Student profile not found'] };
+    }
+
+    const [formRow, docs, activeResident] = await Promise.all([
+      this.formRepo.findOne({ where: { studentId } }),
+      this.docRepo.find({ where: { studentId } }),
+      AppDataSource.getRepository(Resident)
+        .createQueryBuilder('r')
+        .leftJoin('r.allocation', 'alloc')
+        .where('alloc.studentId = :sid AND r.isCurrentResident = :cur', { sid: studentId, cur: true })
+        .getOne(),
+    ]);
+
+    const semester = student.universityRecord?.semester ?? 1;
+    const applicantType = deriveApplicantType(semester, '2025-2026', !!activeResident);
+    const uploadedSet = new Set<StudentDocumentType>(docs.map((d) => d.type));
+    const comp = this.computeCompleteness(formRow, applicantType, uploadedSet);
+    const missing = [...comp.missing];
+    if (!formRow || formRow.status !== 'Submitted') {
+      if (!missing.includes('Submit Form SUH-1')) {
+        missing.push('Submit Form SUH-1');
+      }
+    }
+    return { complete: missing.length === 0, missing };
+  }
+
+  private async getCurrentCycleLabel(): Promise<{ academicYear: string; settings: AdminSettings; academicYearEntity: AcademicYear }> {
+    const settingsRepo = AppDataSource.getRepository(AdminSettings);
+    const ayRepo = AppDataSource.getRepository(AcademicYear);
+    let [settings, ay] = await Promise.all([
+      settingsRepo.findOne({ where: {} }),
+      ayRepo.findOne({ where: { isActive: true }, order: { academicYearId: 'DESC' } }),
+    ]);
+    if (!ay) {
+      ay = ayRepo.create({ label: '2025-2026', startDate: '2025-01-01', endDate: '2025-12-31', isActive: true });
+      await ayRepo.save(ay);
+    }
+    if (!settings) {
+      settings = settingsRepo.create({
+        allocationOpen: true,
+        allocationEnabled: true,
+        effectiveFrom: new Date(),
+      });
+      await settingsRepo.save(settings);
+    }
+    return { academicYear: ay.label || '2025-2026', settings, academicYearEntity: ay };
+  }
+
+  private async getLockedCycleApplication(studentId: number): Promise<Application | null> {
+    const { academicYear } = await this.getCurrentCycleLabel();
+    const appRepo = AppDataSource.getRepository(Application);
+    const app = await appRepo.findOne({
+      where: { studentId, academicYear },
+      relations: ['preferences', 'preferences.hostel'],
+    });
+    if (!app) return null;
+    if (app.status !== ApplicationStatus.PendingConfirmation) {
+      return app;
+    }
+    return null;
+  }
+
   /** PUT /api/students/hostel-form — save draft (or keep submitted form complete). */
   async saveHostelFormDraft(userId: number, body: any) {
     const { student, applicantType } = await this.loadStudentContext(userId);
     const existing = await this.formRepo.findOne({ where: { studentId: student.studentId } });
+    const lockedApp = await this.getLockedCycleApplication(student.studentId);
+
+    if (lockedApp && existing) {
+      // After confirmation, only candidateContactNo and guardianMobileNo may be edited
+      const normStr = (v: any) => (v ?? '').toString().trim();
+      const lockedFieldChecks: Array<[string, any]> = [
+        [existing.fatherName || '', body?.fatherName],
+        [existing.surname || '', body?.surname],
+        [existing.passportNo || '', body?.passportNo],
+        [existing.visaValidUpto || '', body?.visaValidUpto],
+        [existing.dateOfBirth || '', body?.dateOfBirth],
+        [existing.religion || '', body?.religion],
+        [existing.nationality || '', body?.nationality],
+        [existing.guardianName || '', body?.guardianName],
+        [existing.guardianProfession || '', body?.guardianProfession],
+        [existing.guardianNicNo || '', body?.guardianNicNo],
+        [existing.permanentAddress || '', body?.permanentAddress],
+        [existing.postalAddress || '', body?.postalAddress],
+        [existing.homeTelephoneNo || '', body?.homeTelephoneNo],
+      ];
+      for (const [oldVal, incomingVal] of lockedFieldChecks) {
+        if (incomingVal !== undefined && normStr(incomingVal) !== normStr(oldVal)) {
+          throw { status: 409, message: 'Your details are locked for this admission cycle.' };
+        }
+      }
+      if (body?.declarationAccepted !== undefined && Boolean(body.declarationAccepted) !== existing.declarationAccepted) {
+        throw { status: 409, message: 'Your details are locked for this admission cycle.' };
+      }
+    }
+
     const mustRemainComplete = existing?.status === 'Submitted';
 
     const cleaned = this.sanitizeAndValidateFields(body || {}, mustRemainComplete);
@@ -399,6 +523,11 @@ export class StudentService {
   /** POST /api/students/hostel-form/submit — full validation + required documents. */
   async submitHostelForm(userId: number, body: any) {
     const { student, applicantType } = await this.loadStudentContext(userId);
+    const lockedApp = await this.getLockedCycleApplication(student.studentId);
+    if (lockedApp) {
+      // If details are confirmed, allow updating only candidateContactNo & guardianMobileNo via saveHostelFormDraft
+      return this.saveHostelFormDraft(userId, body);
+    }
     const cleaned = this.sanitizeAndValidateFields(body || {}, true);
 
     const docs = await this.docRepo.find({ where: { studentId: student.studentId } });
@@ -462,7 +591,44 @@ export class StudentService {
 
   async uploadDocument(userId: number, docType: StudentDocumentType, file: Express.Multer.File) {
     const { student, applicantType } = await this.loadStudentContext(userId);
+    const lockedApp = await this.getLockedCycleApplication(student.studentId);
+    if (lockedApp) {
+      const existingDoc = await this.docRepo.findOne({ where: { studentId: student.studentId, type: docType } });
+      if (!existingDoc || existingDoc.reviewStatus !== 'Rejected') {
+        throw { status: 409, message: 'Your details are locked for this admission cycle.' };
+      }
+    }
     const uploaded = await this.docsService.uploadDocument(student.studentId, docType, applicantType, file);
+
+    // Reset reviewStatus to Pending and auto-return DocumentRejected -> UnderProcess if all rejected docs are replaced
+    const docRow = await this.docRepo.findOne({ where: { studentId: student.studentId, type: docType } });
+    if (docRow) {
+      docRow.reviewStatus = 'Pending';
+      docRow.reviewNote = null;
+      docRow.reviewedBy = null;
+      docRow.reviewedAt = null;
+      await this.docRepo.save(docRow);
+    }
+
+    const rejectedApp = await AppDataSource.getRepository(Application).findOne({
+      where: { studentId: student.studentId, status: ApplicationStatus.DocumentRejected },
+      order: { applicationId: 'DESC' },
+    });
+    if (rejectedApp) {
+      const remainingRejected = await this.docRepo.count({
+        where: { studentId: student.studentId, reviewStatus: 'Rejected' },
+      });
+      if (remainingRejected === 0) {
+        const { verifiedInfo } = await this.loadStudentContext(userId);
+        await transition(
+          rejectedApp.applicationId,
+          ApplicationStatus.UnderProcess,
+          { userId, role: 'Student', name: verifiedInfo.fullName },
+          'All rejected documents replaced by student; returned to Under Process.'
+        );
+      }
+    }
+
     const profile = await this.getProfile(userId);
     return { document: uploaded, profile };
   }
@@ -550,6 +716,514 @@ export class StudentService {
     return resident;
   }
 
+  /** GET /api/students/journey */
+  async getJourney(userId: number) {
+    const { student } = await this.loadStudentContext(userId);
+    const [{ academicYear }, profileCheck, activeResident] = await Promise.all([
+      this.getCurrentCycleLabel(),
+      this.isProfileComplete(student.studentId),
+      AppDataSource.getRepository(Resident)
+        .createQueryBuilder('r')
+        .leftJoin('r.allocation', 'alloc')
+        .where('alloc.studentId = :sid AND r.isCurrentResident = :cur', { sid: student.studentId, cur: true })
+        .getOne(),
+    ]);
+
+    const appRepo = AppDataSource.getRepository(Application);
+    const app = await appRepo.findOne({
+      where: { studentId: student.studentId, academicYear },
+      relations: ['preferences', 'preferences.hostel'],
+      order: { createdAt: 'DESC' },
+    });
+
+    const effectiveKey = app
+      ? (app.status as ApplicationStatus)
+      : profileCheck.complete
+        ? ApplicationStatus.ReadyToApply
+        : ApplicationStatus.ProfileIncomplete;
+    const meta = getStatusMeta(effectiveKey);
+
+    const statusOrder: ApplicationStatus[] = [
+      ApplicationStatus.PendingConfirmation,
+      ApplicationStatus.DetailsConfirmed,
+      ApplicationStatus.ProcessingFeePending,
+      ApplicationStatus.PaymentVerificationPending,
+      ApplicationStatus.UnderProcess,
+      ApplicationStatus.Waitlisted,
+      ApplicationStatus.DocumentRejected,
+      ApplicationStatus.RoomAllocatedFeePending,
+      ApplicationStatus.FinalFeeVerificationPending,
+      ApplicationStatus.ResidentActive,
+    ];
+    const idx = app ? statusOrder.indexOf(app.status as ApplicationStatus) : -1;
+
+    const steps = [
+      {
+        no: 1,
+        title: 'Profile',
+        state: profileCheck.complete ? 'done' : 'current',
+        detail: profileCheck.complete ? 'SUH-1 Profile Complete' : `${profileCheck.missing.length} item(s) missing`,
+      },
+      {
+        no: 2,
+        title: 'Application',
+        state: app ? 'done' : profileCheck.complete ? 'current' : 'locked',
+        detail: app ? `Applied (${(app.preferences || []).length} hostel(s))` : 'Select eligible hostels',
+      },
+      {
+        no: 3,
+        title: 'Confirm Details',
+        state:
+          !app
+            ? 'locked'
+            : app.status === ApplicationStatus.PendingConfirmation
+              ? 'current'
+              : 'done',
+        detail:
+          app && app.status !== ApplicationStatus.PendingConfirmation
+            ? 'Details locked & confirmed'
+            : 'Review & confirm snapshot',
+      },
+      {
+        no: 4,
+        title: 'Processing Fee',
+        state:
+          idx >= statusOrder.indexOf(ApplicationStatus.UnderProcess)
+            ? 'done'
+            : idx >= statusOrder.indexOf(ApplicationStatus.DetailsConfirmed)
+              ? 'current'
+              : 'locked',
+        detail: 'Processing fee payment & verification',
+      },
+      {
+        no: 5,
+        title: 'Merit & Allocation',
+        state:
+          idx >= statusOrder.indexOf(ApplicationStatus.RoomAllocatedFeePending)
+            ? 'done'
+            : idx >= statusOrder.indexOf(ApplicationStatus.UnderProcess)
+              ? 'current'
+              : 'locked',
+        detail: 'Merit list & room assignment',
+      },
+      {
+        no: 6,
+        title: 'Allocation Fee',
+        state:
+          app?.status === ApplicationStatus.ResidentActive
+            ? 'done'
+            : idx >= statusOrder.indexOf(ApplicationStatus.RoomAllocatedFeePending)
+              ? 'current'
+              : 'locked',
+        detail: 'Annual hostel fee challan',
+      },
+      {
+        no: 7,
+        title: 'Resident Card',
+        state: app?.status === ApplicationStatus.ResidentActive || activeResident ? 'done' : 'locked',
+        detail: 'Resident allotment confirmation',
+      },
+      {
+        no: 8,
+        title: 'My Hostel',
+        state: app?.status === ApplicationStatus.ResidentActive || activeResident ? 'done' : 'locked',
+        detail: 'Active hostel residency',
+      },
+    ];
+
+    let nextAction: { label: string; route: string } | null = null;
+    if (!profileCheck.complete && !app) {
+      nextAction = { label: 'Complete My Profile', route: '/student/profile' };
+    } else if (profileCheck.complete && !app) {
+      nextAction = { label: 'Apply for Hostel', route: '/student/apply' };
+    } else if (app?.status === ApplicationStatus.PendingConfirmation) {
+      nextAction = { label: 'Confirm Details', route: '/student/apply' };
+    } else if (
+      app?.status === ApplicationStatus.DetailsConfirmed ||
+      app?.status === ApplicationStatus.ProcessingFeePending
+    ) {
+      nextAction = { label: 'Pay Processing Fee', route: '/student/challans' };
+    } else if (app?.status === ApplicationStatus.RoomAllocatedFeePending) {
+      nextAction = { label: 'Pay Allocation Fee', route: '/student/challans' };
+    } else if (app?.status === ApplicationStatus.ResidentActive || activeResident) {
+      nextAction = { label: 'View My Hostel', route: '/student/hostel' };
+    }
+
+    const sortedPrefs = (app?.preferences || [])
+      .slice()
+      .sort((a, b) => a.preferenceOrder - b.preferenceOrder)
+      .map((p) => ({
+        prefId: p.prefId,
+        hostelId: p.hostelId,
+        hostelName: p.hostel?.name || `Hostel #${p.hostelId}`,
+        preferenceOrder: p.preferenceOrder,
+      }));
+
+    let activeAllocation: any = null;
+    if (app) {
+      const allocRow = await AppDataSource.getRepository(Allocation).findOne({
+        where: { applicationId: app.applicationId, isDeleted: false },
+        relations: ['bed', 'bed.room', 'bed.room.floor', 'bed.room.floor.block', 'bed.room.floor.block.hostel', 'resident'],
+        order: { allocationId: 'DESC' },
+      });
+      if (allocRow && allocRow.bed) {
+        activeAllocation = {
+          allocationId: allocRow.allocationId,
+          status: allocRow.status,
+          hostelName: allocRow.bed.room?.floor?.block?.hostel?.name || null,
+          blockName: allocRow.bed.room?.floor?.block?.blockName || null,
+          roomNumber: allocRow.bed.room?.roomNumber || null,
+          bedLabel: allocRow.bed.bedLabel || null,
+          deadlineAt: allocRow.deadlineAt ? allocRow.deadlineAt.toISOString() : null,
+          cardToken: allocRow.resident?.cardToken || null,
+        };
+      }
+    }
+
+    return {
+      statusKey: meta.key,
+      statusLabel: meta.label,
+      badgeColor: meta.badgeColor,
+      profile: profileCheck,
+      application: app
+        ? {
+            applicationId: app.applicationId,
+            academicYear: app.academicYear,
+            status: app.status,
+            statusLabel: getStatusMeta(app.status).label,
+            submittedAt: app.submittedAt,
+            confirmedAt: app.confirmedAt,
+            allocation: activeAllocation,
+            preferences: sortedPrefs,
+          }
+        : null,
+      steps,
+      nextAction,
+      sidebarLocks: {
+        hostelApplication: {
+          locked: !profileCheck.complete && !app,
+          reason:
+            !profileCheck.complete && !app
+              ? `Complete your SUH-1 profile first (${profileCheck.missing.length} item(s) missing).`
+              : null,
+        },
+        myHostel: {
+          locked: !activeResident && app?.status !== ApplicationStatus.ResidentActive,
+          reason:
+            !activeResident && app?.status !== ApplicationStatus.ResidentActive
+              ? 'Available once your hostel room allocation is active.'
+              : null,
+        },
+      },
+      serverNow: new Date().toISOString(),
+    };
+  }
+
+  /** GET /api/students/eligible-hostels */
+  async getEligibleHostels(userId: number) {
+    const { student } = await this.loadStudentContext(userId);
+    return EligibilityService.getEligibleHostelsForStudent(student.studentId);
+  }
+
+  /** POST /api/students/application — Step 2 submit preferences as PendingConfirmation */
+  async submitApplication(userId: number, body: { hostelIds?: number[] }) {
+    const { student } = await this.loadStudentContext(userId);
+    const profileCheck = await this.isProfileComplete(student.studentId);
+    if (!profileCheck.complete) {
+      throw {
+        status: 400,
+        message: 'Please complete your profile before applying for a hostel.',
+        missing: profileCheck.missing,
+      };
+    }
+
+    const { academicYear, settings, academicYearEntity } = await this.getCurrentCycleLabel();
+    const now = new Date();
+    if (!settings.allocationOpen || (settings.allocationDeadline && now > new Date(settings.allocationDeadline))) {
+      throw { status: 400, message: 'Hostel allocation is currently closed.' };
+    }
+
+    const activeResident = await AppDataSource.getRepository(Resident)
+      .createQueryBuilder('r')
+      .leftJoin('r.allocation', 'alloc')
+      .where('alloc.studentId = :sid AND r.isCurrentResident = :cur', { sid: student.studentId, cur: true })
+      .getOne();
+    if (activeResident) {
+      throw { status: 409, message: 'You are already an active resident.' };
+    }
+
+    const appRepo = AppDataSource.getRepository(Application);
+    const existing = await appRepo.findOne({ where: { studentId: student.studentId, academicYear } });
+    if (existing) {
+      throw { status: 409, message: 'You already have an application for this admission cycle.' };
+    }
+
+    const rawIds = Array.isArray(body?.hostelIds) ? body.hostelIds : [];
+    const hostelIds = Array.from(new Set(rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)));
+    if (hostelIds.length === 0) {
+      throw { status: 400, message: 'Please select at least one eligible hostel.' };
+    }
+
+    for (const hId of hostelIds) {
+      const ok = await EligibilityService.checkEligibility(student.studentId, hId);
+      if (!ok) {
+        throw { status: 400, message: `Hostel #${hId} is not eligible for your profile.` };
+      }
+    }
+
+    await AppDataSource.transaction(async (manager) => {
+      const aRepo = manager.getRepository(Application);
+      const pRepo = manager.getRepository(ApplicationHostelPreference);
+      const hRepo = manager.getRepository(ApplicationStatusHistory);
+      const nRepo = manager.getRepository(Notification);
+
+      const app = aRepo.create({
+        studentId: student.studentId,
+        academicYearId: academicYearEntity.academicYearId,
+        academicYear,
+        status: ApplicationStatus.PendingConfirmation,
+        submittedAt: now,
+      });
+      await aRepo.save(app);
+
+      const prefs = hostelIds.map((hId, idx) =>
+        pRepo.create({
+          applicationId: app.applicationId,
+          hostelId: hId,
+          preferenceOrder: idx + 1,
+        })
+      );
+      await pRepo.save(prefs);
+
+      const label = getStatusMeta(ApplicationStatus.PendingConfirmation).label;
+      await hRepo.save(
+        hRepo.create({
+          applicationId: app.applicationId,
+          adminUserId: userId,
+          adminName: `${student.user?.firstName || ''} ${student.user?.lastName || ''}`.trim() || 'Student',
+          oldStatus: null,
+          newStatus: ApplicationStatus.PendingConfirmation,
+          reason: 'Hostel preferences submitted; awaiting details confirmation.',
+        })
+      );
+
+      await nRepo.save(
+        nRepo.create({
+          userId,
+          title: `Application Status: ${label}`,
+          message: `Your hostel application (#${app.applicationId}) has been created for ${academicYear}. Please review and confirm your details.`,
+          isRead: false,
+          link: '/student/apply',
+          sentAt: now,
+        })
+      );
+    });
+
+    return this.getJourney(userId);
+  }
+
+  /** PUT /api/students/application/preferences — editable ONLY while PendingConfirmation */
+  async updateApplicationPreferences(userId: number, body: { hostelIds?: number[] }) {
+    const { student } = await this.loadStudentContext(userId);
+    const { academicYear } = await this.getCurrentCycleLabel();
+    const appRepo = AppDataSource.getRepository(Application);
+    const app = await appRepo.findOne({ where: { studentId: student.studentId, academicYear } });
+
+    if (!app) {
+      throw { status: 404, message: 'No application found for this admission cycle.' };
+    }
+    if (app.status !== ApplicationStatus.PendingConfirmation) {
+      throw { status: 409, message: 'Your details are locked for this admission cycle.' };
+    }
+
+    const rawIds = Array.isArray(body?.hostelIds) ? body.hostelIds : [];
+    const hostelIds = Array.from(new Set(rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)));
+    if (hostelIds.length === 0) {
+      throw { status: 400, message: 'Please select at least one eligible hostel.' };
+    }
+
+    for (const hId of hostelIds) {
+      const ok = await EligibilityService.checkEligibility(student.studentId, hId);
+      if (!ok) {
+        throw { status: 400, message: `Hostel #${hId} is not eligible for your profile.` };
+      }
+    }
+
+    await AppDataSource.transaction(async (manager) => {
+      const pRepo = manager.getRepository(ApplicationHostelPreference);
+      await pRepo.delete({ applicationId: app.applicationId });
+      const prefs = hostelIds.map((hId, idx) =>
+        pRepo.create({
+          applicationId: app.applicationId,
+          hostelId: hId,
+          preferenceOrder: idx + 1,
+        })
+      );
+      await pRepo.save(prefs);
+    });
+
+    return this.getJourney(userId);
+  }
+
+  /** Hook called after details confirmation inside the confirmation transaction: issues ProcessingFee challan and transitions to ProcessingFeePending. */
+  private async onDetailsConfirmed(
+    application: Application,
+    actor: { userId: number; name: string },
+    manager: EntityManager
+  ): Promise<void> {
+    const challanRepo = manager.getRepository(Challan);
+    const feeRepo = manager.getRepository(ProcessingFee);
+    const settingsRepo = manager.getRepository(AdminSettings);
+
+    const settings = await settingsRepo.findOne({ where: {} });
+    const amount = Number(settings?.processingFee ?? 100);
+    const now = new Date();
+    const dueAt = settings?.allocationDeadline
+      ? new Date(settings.allocationDeadline)
+      : new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const dueDate = dueAt.toISOString().split('T')[0];
+
+    let challan = await challanRepo.findOne({
+      where: { applicationId: application.applicationId, type: 'ProcessingFee' },
+    });
+
+    if (!challan) {
+      const yearPart = (application.academicYear || String(now.getFullYear())).slice(0, 4);
+      const challanNumber = `PF-${yearPart}-${String(application.applicationId).padStart(6, '0')}`;
+      challan = challanRepo.create({
+        studentId: application.studentId,
+        applicationId: application.applicationId,
+        type: 'ProcessingFee',
+        academicYear: application.academicYear,
+        challanNumber,
+        amount,
+        status: 'Issued',
+        issuedAt: now,
+        dueDate,
+        dueAt,
+      });
+      await challanRepo.save(challan);
+    }
+
+    let fee = await feeRepo.findOne({ where: { applicationId: application.applicationId } });
+    if (!fee) {
+      fee = feeRepo.create({
+        applicationId: application.applicationId,
+        amount,
+        status: 'Pending',
+        dueDate,
+      });
+      await feeRepo.save(fee);
+    }
+
+    await transition(
+      application.applicationId,
+      ApplicationStatus.ProcessingFeePending,
+      {
+        userId: actor.userId,
+        role: 'Student',
+        name: actor.name,
+      },
+      `Processing fee challan ${challan.challanNumber} issued (PKR ${amount}).`,
+      manager
+    );
+  }
+
+  /** POST /api/students/application/confirm — Step 3: snapshot + lock + PendingConfirmation -> DetailsConfirmed -> ProcessingFeePending */
+  async confirmApplication(userId: number, body: { confirmed?: boolean }) {
+    if (body?.confirmed !== true) {
+      throw { status: 400, message: 'You must confirm that your details are correct.' };
+    }
+
+    const { student, verifiedInfo, applicantType } = await this.loadStudentContext(userId);
+    const { academicYear } = await this.getCurrentCycleLabel();
+
+    const appRepo = AppDataSource.getRepository(Application);
+    const app = await appRepo.findOne({
+      where: { studentId: student.studentId, academicYear },
+      relations: ['preferences', 'preferences.hostel'],
+    });
+    if (!app) {
+      throw { status: 404, message: 'No application found for this admission cycle.' };
+    }
+
+    if (
+      app.status === ApplicationStatus.DetailsConfirmed ||
+      app.status === ApplicationStatus.ProcessingFeePending
+    ) {
+      return this.getJourney(userId); // Idempotent
+    }
+
+    const [formRow, docs] = await Promise.all([
+      this.formRepo.findOne({ where: { studentId: student.studentId } }),
+      this.docRepo.find({ where: { studentId: student.studentId } }),
+    ]);
+
+    const snapshot = {
+      confirmedAt: new Date().toISOString(),
+      applicantType,
+      verifiedInfo,
+      hostelForm: formRow,
+      documents: docs.map((d) => ({ type: d.type, originalName: d.originalName, reviewStatus: d.reviewStatus })),
+      preferences: (app.preferences || [])
+        .slice()
+        .sort((a, b) => a.preferenceOrder - b.preferenceOrder)
+        .map((p) => ({
+          preferenceOrder: p.preferenceOrder,
+          hostelId: p.hostelId,
+          hostelName: p.hostel?.name || `Hostel #${p.hostelId}`,
+        })),
+    };
+
+    await AppDataSource.transaction(async (manager) => {
+      const aRepo = manager.getRepository(Application);
+      app.confirmedAt = new Date();
+      app.confirmedSnapshot = snapshot;
+      await aRepo.save(app);
+
+      const updatedApp = await transition(
+        app.applicationId,
+        ApplicationStatus.DetailsConfirmed,
+        {
+          userId,
+          role: 'Student',
+          name: verifiedInfo.fullName,
+        },
+        'Student confirmed application details.',
+        manager
+      );
+
+      await this.onDetailsConfirmed(updatedApp, { userId, name: verifiedInfo.fullName }, manager);
+    });
+
+    return this.getJourney(userId);
+  }
+
+  /** GET /api/students/notifications */
+  async getNotifications(userId: number) {
+    const notifRepo = AppDataSource.getRepository(Notification);
+    return notifRepo.find({
+      where: { userId },
+      order: { sentAt: 'DESC' },
+      take: 50,
+    });
+  }
+
+  /** PUT /api/students/notifications/:id/read */
+  async markNotificationRead(userId: number, notificationId: number) {
+    const notifRepo = AppDataSource.getRepository(Notification);
+    const notif = await notifRepo.findOne({ where: { notificationId, userId } });
+    if (!notif) {
+      throw { status: 404, message: 'Notification not found.' };
+    }
+    if (!notif.isRead) {
+      notif.isRead = true;
+      notif.readAt = new Date();
+      await notifRepo.save(notif);
+    }
+    return notif;
+  }
+
   // New method: fetch latest application for a student
   async getApplication(userId: number) {
     const student = await this.studentRepo.findOne({ where: { userId } });
@@ -584,7 +1258,38 @@ export class StudentService {
     };
   }
 
-  /** GET /api/students/challans — returns the student's resident annual challans & processing fee challans */
+  /** Helper: verify challan belongs to student */
+  private async getOwnedChallanOrThrow(userId: number, challanId: number) {
+    const ctx = await this.loadStudentContext(userId);
+    const challanRepo = AppDataSource.getRepository(Challan);
+    const residentRepo = AppDataSource.getRepository(Resident);
+
+    const challan = await challanRepo.findOne({ where: { challanId } });
+    if (!challan) {
+      throw { status: 404, message: 'Challan not found.' };
+    }
+
+    let isOwner = challan.studentId === ctx.student.studentId;
+    if (!isOwner && challan.residentId) {
+      const resRow = await residentRepo
+        .createQueryBuilder('r')
+        .leftJoin('r.allocation', 'alloc')
+        .where('r.residentId = :rid AND alloc.studentId = :sid', {
+          rid: challan.residentId,
+          sid: ctx.student.studentId,
+        })
+        .getOne();
+      isOwner = !!resRow;
+    }
+
+    if (!isOwner) {
+      throw { status: 403, message: 'Forbidden: you do not own this challan.' };
+    }
+
+    return { challan, ...ctx };
+  }
+
+  /** GET /api/students/challans — returns all student challans (processing, final allocation, annual) + latest submission + bank details */
   async getChallans(userId: number) {
     const student = await this.studentRepo.findOne({ where: { userId } });
     if (!student) {
@@ -593,61 +1298,510 @@ export class StudentService {
 
     const residentRepo = AppDataSource.getRepository(Resident);
     const challanRepo = AppDataSource.getRepository(Challan);
-    const feeRepo = AppDataSource.getRepository(ProcessingFee);
-    const appRepo = AppDataSource.getRepository(Application);
+    const subRepo = AppDataSource.getRepository(PaymentSubmission);
+    const settingsRepo = AppDataSource.getRepository(AdminSettings);
 
     const residents = await residentRepo
       .createQueryBuilder('r')
       .leftJoin('r.allocation', 'alloc')
       .where('alloc.studentId = :studentId', { studentId: student.studentId })
       .getMany();
-
     const residentIds = residents.map((r) => r.residentId);
-    let annualChallans: any[] = [];
-    if (residentIds.length > 0) {
-      const rows = await challanRepo
-        .createQueryBuilder('c')
-        .leftJoinAndMapOne('c.academicYear', AcademicYear, 'ay', 'ay.academicYearId = c.academicYearId')
-        .where('c.residentId IN (:...residentIds)', { residentIds })
-        .orderBy('c.createdAt', 'DESC')
-        .getMany();
 
-      annualChallans = rows.map((c: any) => ({
-        challanId: c.challanId,
-        challanNumber: c.challanNumber,
-        academicYear: c.academicYear?.label || '',
-        amount: c.amount !== null && c.amount !== undefined ? Number(c.amount) : 0,
-        status: c.status,
-        dueDate: c.dueDate,
-        paymentMethod: c.paymentMethod,
-        transactionReference: c.transactionReference,
-        verifiedAt: c.verifiedAt,
-        createdAt: c.createdAt,
-      }));
+    const qb = challanRepo
+      .createQueryBuilder('c')
+      .leftJoinAndMapOne('c.academicYearRef', AcademicYear, 'ay', 'ay.academicYearId = c.academicYearId')
+      .where('c.studentId = :studentId', { studentId: student.studentId });
+
+    if (residentIds.length > 0) {
+      qb.orWhere('c.residentId IN (:...residentIds)', { residentIds });
     }
 
-    const latestApp = await appRepo.findOne({
-      where: { studentId: student.studentId },
-      order: { createdAt: 'DESC' },
-    });
+    const rows = await qb.orderBy('c.challanId', 'DESC').getMany();
+    const challanIds = rows.map((r) => r.challanId);
 
-    let processingFee: any = null;
-    if (latestApp) {
-      const fee = await feeRepo.findOne({ where: { applicationId: latestApp.applicationId } });
-      if (fee) {
-        processingFee = {
-          feeId: fee.feeId,
-          amount: Number(fee.amount),
-          status: fee.status,
-          dueDate: fee.dueDate,
-        };
+    const latestByChallan = new Map<number, PaymentSubmission>();
+    if (challanIds.length > 0) {
+      const subs = await subRepo
+        .createQueryBuilder('ps')
+        .where('ps.challanId IN (:...challanIds)', { challanIds })
+        .orderBy('ps.submissionId', 'DESC')
+        .getMany();
+      for (const s of subs) {
+        if (!latestByChallan.has(s.challanId)) {
+          latestByChallan.set(s.challanId, s);
+        }
       }
     }
 
+    const mapped = rows.map((c: any) => {
+      const sub = latestByChallan.get(c.challanId) || null;
+      return {
+        challanId: c.challanId,
+        challanNumber: c.challanNumber,
+        type: c.type || 'AnnualResidentFee',
+        academicYear: c.academicYear || c.academicYearRef?.label || '',
+        amount: c.amount !== null && c.amount !== undefined ? Number(c.amount) : 0,
+        status: c.status,
+        issuedAt: c.issuedAt || c.createdAt,
+        dueAt: c.dueAt || c.dueDate,
+        dueDate: c.dueDate,
+        rejectionReason: c.rejectionReason || sub?.rejectionReason || null,
+        paymentMethod: c.paymentMethod,
+        transactionReference: c.transactionReference || sub?.transactionRef || null,
+        verifiedAt: c.verifiedAt,
+        createdAt: c.createdAt,
+        latestSubmission: sub
+          ? {
+              submissionId: sub.submissionId,
+              transactionRef: sub.transactionRef,
+              depositDate: sub.depositDate,
+              originalName: sub.originalName,
+              mimeType: sub.mimeType,
+              status: sub.status,
+              rejectionReason: sub.rejectionReason,
+              submittedAt: sub.submittedAt,
+              verifiedAt: sub.verifiedAt,
+            }
+          : null,
+      };
+    });
+
+    const settings = await settingsRepo.findOne({ where: {} });
+    const annualChallans = mapped.filter((c) => c.type === 'AnnualResidentFee');
+    const processingFeeChallan = mapped.find((c) => c.type === 'ProcessingFee') || null;
+    const finalHostelChallan =
+      mapped.find((c) => c.type === 'FinalAllocationFee') || annualChallans[0] || null;
+
     return {
+      challans: mapped,
+      bankDetails: {
+        bankName: settings?.bankName || 'HBL - University of Sindh Branch, Jamshoro',
+        accountTitle: settings?.accountTitle || 'University of Sindh Hostel Account',
+        accountNumberOrIban: settings?.accountNumberOrIban || 'PK00HABB0000000000000000',
+        branchName: settings?.branchName || 'Jamshoro Campus Branch',
+        paymentInstructions: settings?.paymentInstructions || '',
+      },
+      allocationOpen: settings?.allocationOpen ?? true,
+      applicationDeadline: settings?.allocationDeadline ? settings.allocationDeadline.toISOString() : null,
       annualChallans,
-      finalHostelChallan: annualChallans[0] || null,
-      processingFeeChallan: processingFee,
+      finalHostelChallan,
+      processingFeeChallan,
+    };
+  }
+
+  /** GET /api/students/challans/:id/pdf */
+  async streamChallanPdf(userId: number, challanId: number, res: Response) {
+    const { challan, verifiedInfo } = await this.getOwnedChallanOrThrow(userId, challanId);
+    const settings =
+      (await AppDataSource.getRepository(AdminSettings).findOne({ where: {} })) ||
+      new AdminSettings();
+
+    const buffer = await generateChallanPdfBuffer(
+      challan,
+      {
+        fullName: verifiedInfo.fullName,
+        rollNumber: verifiedInfo.rollNumber,
+        cnic: verifiedInfo.cnic,
+        department: verifiedInfo.department,
+      },
+      settings
+    );
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${challan.challanNumber}.pdf"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(buffer);
+  }
+
+  /** GET /api/students/challans/:id/receipt */
+  async streamChallanReceiptPdf(userId: number, challanId: number, res: Response) {
+    const { challan, verifiedInfo } = await this.getOwnedChallanOrThrow(userId, challanId);
+    if (challan.status !== 'Verified') {
+      throw { status: 400, message: 'Official receipt is only available once payment is verified.' };
+    }
+
+    const sub = await AppDataSource.getRepository(PaymentSubmission).findOne({
+      where: { challanId: challan.challanId, status: 'Verified' },
+      order: { submissionId: 'DESC' },
+    });
+    const settings =
+      (await AppDataSource.getRepository(AdminSettings).findOne({ where: {} })) ||
+      new AdminSettings();
+
+    const buffer = await generateReceiptPdfBuffer(
+      challan,
+      sub,
+      {
+        fullName: verifiedInfo.fullName,
+        rollNumber: verifiedInfo.rollNumber,
+        cnic: verifiedInfo.cnic,
+        department: verifiedInfo.department,
+      },
+      settings
+    );
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="Receipt-${challan.challanNumber}.pdf"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(buffer);
+  }
+
+  /** POST /api/students/challans/:id/slip */
+  async submitChallanSlip(
+    userId: number,
+    challanId: number,
+    body: { transactionRef?: string; depositDate?: string },
+    file: Express.Multer.File
+  ) {
+    await AllocationEngineService.expireOverdueAllocations();
+    const { challan, student, verifiedInfo } = await this.getOwnedChallanOrThrow(userId, challanId);
+
+    if (challan.status === 'SlipSubmitted' || challan.status === 'Verified') {
+      throw { status: 409, message: 'A deposit slip has already been submitted or verified for this challan.' };
+    }
+    if (challan.status === 'Expired') {
+      throw { status: 400, message: 'This challan has expired because the payment deadline passed.' };
+    }
+    if (challan.status !== 'Issued') {
+      throw { status: 400, message: `Cannot submit a slip when challan status is "${challan.status}".` };
+    }
+
+    const settings = await AppDataSource.getRepository(AdminSettings).findOne({ where: {} });
+    const nowCheck = new Date();
+    if (challan.type === 'ProcessingFee') {
+      if (
+        !settings?.allocationOpen ||
+        (settings.allocationDeadline && nowCheck > new Date(settings.allocationDeadline))
+      ) {
+        throw { status: 400, message: 'Hostel allocation is currently closed.' };
+      }
+    } else if (challan.type === 'FinalAllocationFee') {
+      if (challan.dueAt && nowCheck > new Date(challan.dueAt)) {
+        throw { status: 400, message: 'Your allocation payment deadline has expired.' };
+      }
+    }
+
+    const txRef = (body.transactionRef || '').trim();
+    if (!/^[A-Za-z0-9]{6,30}$/.test(txRef)) {
+      throw {
+        status: 400,
+        message: 'Transaction / Challan ID must be 6 to 30 alphanumeric characters.',
+      };
+    }
+
+    const depositDateStr = (body.depositDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(depositDateStr)) {
+      throw { status: 400, message: 'Deposit date must be a valid YYYY-MM-DD date.' };
+    }
+    const todayStr = new Date().toISOString().split('T')[0];
+    const issuedDateStr = (challan.issuedAt || challan.createdAt).toISOString().split('T')[0];
+    if (depositDateStr > todayStr) {
+      throw { status: 400, message: 'Deposit date cannot be in the future.' };
+    }
+    if (depositDateStr < issuedDateStr) {
+      throw { status: 400, message: 'Deposit date cannot be before the challan issue date.' };
+    }
+
+    if (!file || !file.buffer) {
+      throw { status: 400, message: 'Deposit slip file is required.' };
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      throw { status: 400, message: 'Deposit slip file must not exceed 5 MB.' };
+    }
+
+    const mime = detectMagicMime(file.buffer);
+    if (!mime) {
+      throw { status: 400, message: 'Invalid file type. Only JPG, PNG, or PDF files are allowed.' };
+    }
+
+    const subRepo = AppDataSource.getRepository(PaymentSubmission);
+    const dup = await subRepo
+      .createQueryBuilder('ps')
+      .where('LOWER(TRIM(ps.transactionRef)) = LOWER(:txRef)', { txRef })
+      .andWhere('ps.status IN (:...usedStatuses)', { usedStatuses: ['Submitted', 'Verified'] })
+      .getOne();
+    if (dup) {
+      throw { status: 400, message: 'This transaction ID has already been used.' };
+    }
+
+    const ext = mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg';
+    const storedName = `${crypto.randomUUID()}${ext}`;
+    const dir = path.join(SLIP_UPLOAD_ROOT, String(student.studentId));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, storedName), file.buffer);
+
+    const now = new Date();
+    await AppDataSource.transaction(async (manager) => {
+      const sRepo = manager.getRepository(PaymentSubmission);
+      const cRepo = manager.getRepository(Challan);
+      const appRepo = manager.getRepository(Application);
+
+      await sRepo.save(
+        sRepo.create({
+          challanId: challan.challanId,
+          transactionRef: txRef,
+          depositDate: depositDateStr,
+          originalName: file.originalname || `slip${ext}`,
+          storedName,
+          mimeType: mime,
+          sizeBytes: file.size,
+          status: 'Submitted',
+          submittedAt: now,
+          paymentMethod: 'Manual',
+        })
+      );
+
+      challan.status = 'SlipSubmitted';
+      challan.rejectionReason = null;
+      challan.transactionReference = txRef;
+      challan.paymentDate = new Date(depositDateStr);
+      await cRepo.save(challan);
+
+      if (challan.type === 'ProcessingFee' && challan.applicationId) {
+        const app = await appRepo.findOne({ where: { applicationId: challan.applicationId } });
+        if (app && app.status === ApplicationStatus.ProcessingFeePending) {
+          await transition(
+            app.applicationId,
+            ApplicationStatus.PaymentVerificationPending,
+            {
+              userId,
+              role: 'Student',
+              name: verifiedInfo.fullName,
+            },
+            `Deposit slip uploaded for challan ${challan.challanNumber} (Ref: ${txRef}).`,
+            manager
+          );
+        }
+      } else if (challan.type === 'FinalAllocationFee' && challan.applicationId) {
+        const app = await appRepo.findOne({ where: { applicationId: challan.applicationId } });
+        if (app && app.status === ApplicationStatus.RoomAllocatedFeePending) {
+          await transition(
+            app.applicationId,
+            ApplicationStatus.FinalFeeVerificationPending,
+            {
+              userId,
+              role: 'Student',
+              name: verifiedInfo.fullName,
+            },
+            `Final allocation deposit slip uploaded for challan ${challan.challanNumber} (Ref: ${txRef}).`,
+            manager
+          );
+        }
+      }
+    });
+
+    return {
+      message: 'Deposit slip submitted successfully for admin verification.',
+      challan: (await this.getChallans(userId)).challans.find((c) => c.challanId === challanId),
+    };
+  }
+
+  /** GET /api/students/challans/:id/slip/file */
+  async streamOwnChallanSlipFile(userId: number, challanId: number, res: Response) {
+    const { challan, student } = await this.getOwnedChallanOrThrow(userId, challanId);
+    const sub = await AppDataSource.getRepository(PaymentSubmission).findOne({
+      where: { challanId: challan.challanId },
+      order: { submissionId: 'DESC' },
+    });
+    if (!sub) {
+      throw { status: 404, message: 'No deposit slip found for this challan.' };
+    }
+    const filePath = path.join(SLIP_UPLOAD_ROOT, String(challan.studentId || student.studentId), sub.storedName);
+    if (!fs.existsSync(filePath)) {
+      throw { status: 404, message: 'Slip file missing on server.' };
+    }
+    res.setHeader('Content-Type', sub.mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${sub.originalName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    fs.createReadStream(filePath).pipe(res);
+  }
+
+  /** GET /api/students/resident-card/pdf — CR80 landscape PDF (403 unless ResidentActive) */
+  async streamResidentCardPdf(userId: number, res: Response) {
+    const { student, verifiedInfo } = await this.loadStudentContext(userId);
+    const { academicYear } = await this.getCurrentCycleLabel();
+
+    const app = await AppDataSource.getRepository(Application).findOne({
+      where: { studentId: student.studentId },
+      order: { applicationId: 'DESC' },
+    });
+
+    const resRepo = AppDataSource.getRepository(Resident);
+    const resident = await resRepo
+      .createQueryBuilder('r')
+      .innerJoinAndSelect('r.allocation', 'alloc')
+      .innerJoinAndSelect('alloc.bed', 'bed')
+      .innerJoinAndSelect('bed.room', 'room')
+      .innerJoinAndSelect('room.floor', 'floor')
+      .innerJoinAndSelect('floor.block', 'block')
+      .innerJoinAndSelect('block.hostel', 'hostel')
+      .where('alloc.studentId = :sid', { sid: student.studentId })
+      .andWhere('r.isCurrentResident = 1')
+      .andWhere('alloc.isActive = 1 AND alloc.isDeleted = 0')
+      .orderBy('r.residentId', 'DESC')
+      .getOne();
+
+    if (!resident || app?.status !== ApplicationStatus.ResidentActive) {
+      throw {
+        status: 403,
+        message: 'Resident Card is only available once your residency is active.',
+      };
+    }
+
+    if (!resident.cardToken) {
+      resident.cardToken = crypto.randomBytes(32).toString('hex');
+      await resRepo.save(resident);
+    }
+
+    const formRow = await this.formRepo.findOne({ where: { studentId: student.studentId } });
+    const photoDoc = await this.docRepo.findOne({ where: { studentId: student.studentId, type: 'Photo' } });
+    let photoPath: string | null = null;
+    if (photoDoc && (photoDoc.mimeType === 'image/jpeg' || photoDoc.mimeType === 'image/png')) {
+      const p = path.join(UPLOAD_ROOT, String(student.studentId), photoDoc.storedName);
+      if (fs.existsSync(p)) photoPath = p;
+    }
+
+    const session = app?.academicYear || academicYear;
+    const cardNumber = `SUH-${session.slice(0, 4)}-${String(resident.residentId).padStart(5, '0')}`;
+
+    const pdfBuf = await generateResidentCardPdfBuffer({
+      cardNumber,
+      cardToken: resident.cardToken,
+      fullName: verifiedInfo.fullName,
+      fatherName: formRow?.fatherName || '—',
+      rollNumber: verifiedInfo.rollNumber,
+      department: verifiedInfo.department,
+      hostelName: resident.allocation.bed?.room?.floor?.block?.hostel?.name || 'Hostel',
+      roomNumber: resident.allocation.bed?.room?.roomNumber || '—',
+      bedLabel: resident.allocation.bed?.bedLabel || '—',
+      session,
+      photoPath,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${cardNumber}.pdf"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(pdfBuf);
+  }
+
+  /** GET /api/students/my-hostel — Full residency portal (locked until ResidentActive) */
+  async getMyHostel(userId: number) {
+    const journey = await this.getJourney(userId);
+    const { student } = await this.loadStudentContext(userId);
+
+    const resRepo = AppDataSource.getRepository(Resident);
+    const resident = await resRepo
+      .createQueryBuilder('r')
+      .innerJoinAndSelect('r.allocation', 'alloc')
+      .innerJoinAndSelect('alloc.bed', 'bed')
+      .innerJoinAndSelect('bed.room', 'room')
+      .innerJoinAndSelect('room.floor', 'floor')
+      .innerJoinAndSelect('floor.block', 'block')
+      .innerJoinAndSelect('block.hostel', 'hostel')
+      .leftJoinAndSelect('hostel.amenities', 'amenities')
+      .where('alloc.studentId = :sid', { sid: student.studentId })
+      .andWhere('r.isCurrentResident = 1')
+      .andWhere('alloc.isActive = 1 AND alloc.isDeleted = 0')
+      .orderBy('r.residentId', 'DESC')
+      .getOne();
+
+    if (!resident || journey.statusKey !== ApplicationStatus.ResidentActive) {
+      return {
+        locked: true,
+        statusKey: journey.statusKey,
+        statusLabel: journey.statusLabel,
+        badgeColor: journey.badgeColor,
+        nextAction: journey.nextAction,
+        residency: null,
+      };
+    }
+
+    if (!resident.cardToken) {
+      resident.cardToken = crypto.randomBytes(32).toString('hex');
+      await resRepo.save(resident);
+    }
+
+    const bed = resident.allocation.bed;
+    const room = bed.room;
+    const floor = room.floor;
+    const block = floor.block;
+    const hostel = block.hostel as Hostel;
+
+    // Roommates in the same room (NO phone or CNIC)
+    const roommateRows = await resRepo
+      .createQueryBuilder('r')
+      .innerJoinAndSelect('r.allocation', 'alloc')
+      .innerJoinAndSelect('alloc.student', 'st')
+      .innerJoinAndSelect('st.user', 'u')
+      .leftJoinAndSelect('st.universityRecord', 'ur')
+      .leftJoinAndSelect('ur.department', 'dept')
+      .innerJoin('alloc.bed', 'b')
+      .where('b.roomId = :roomId', { roomId: room.roomId })
+      .andWhere('r.isCurrentResident = 1')
+      .andWhere('alloc.isActive = 1 AND alloc.isDeleted = 0')
+      .andWhere('st.studentId != :mySid', { mySid: student.studentId })
+      .getMany();
+
+    const rmStudentIds = roommateRows.map((rm) => rm.allocation.student.studentId);
+    const photoDocs = rmStudentIds.length
+      ? await this.docRepo
+          .createQueryBuilder('d')
+          .where('d.studentId IN (:...ids)', { ids: rmStudentIds })
+          .andWhere("d.type = 'Photo'")
+          .getMany()
+      : [];
+    const photoMap = new Map<number, number>(
+      photoDocs.map((d) => [d.studentId, d.updatedAt ? d.updatedAt.getTime() : Date.now()])
+    );
+
+    const roommates = roommateRows.map((rm) => {
+      const st = rm.allocation.student;
+      return {
+        studentId: st.studentId,
+        name: `${st.user?.firstName || ''} ${st.user?.lastName || ''}`.trim() || 'Student',
+        department: st.universityRecord?.department?.name || '—',
+        semester: st.universityRecord?.semester ?? 1,
+        hasPhoto: photoMap.has(st.studentId),
+        photoVersion: photoMap.get(st.studentId) ?? null,
+      };
+    });
+
+    const challansRes = await this.getChallans(userId);
+    const session = journey.application?.academicYear || '2025-2026';
+    const cardNumber = `SUH-${session.slice(0, 4)}-${String(resident.residentId).padStart(5, '0')}`;
+
+    return {
+      locked: false,
+      statusKey: journey.statusKey,
+      statusLabel: journey.statusLabel,
+      badgeColor: journey.badgeColor,
+      nextAction: null,
+      residency: {
+        residentId: resident.residentId,
+        cardNumber,
+        cardToken: resident.cardToken,
+        session,
+        checkInDate: resident.checkInDate,
+        hostelName: hostel.name,
+        location: hostel.address || 'Main Campus, Jamshoro',
+        amenities: (hostel.amenities || []).map((a) => a.amenityName),
+        blockName: block.blockName,
+        floorNumber: floor.floorNumber,
+        roomNumber: room.roomNumber,
+        bedLabel: bed.bedLabel,
+        warden: {
+          name: hostel.warden || 'Not available',
+          phone: hostel.wardenPhone || null,
+          email: hostel.wardenEmail || null,
+        },
+        roommates,
+        challans: challansRes.challans,
+      },
     };
   }
 }

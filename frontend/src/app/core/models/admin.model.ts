@@ -21,6 +21,9 @@ export interface HostelDto {
   gender: 'Male' | 'Female';
   address: string;
   description?: string;
+  wardenName?: string;
+  wardenPhone?: string;
+  wardenEmail?: string;
   totalRooms?: number;
   allotedRooms?: number;
   availableRooms?: number;
@@ -126,6 +129,7 @@ export interface StudentDetailDto {
   academicYear: string | null;
   admissionCategory?: 'Merit' | 'SelfFinance' | 'Evening';
   cgpa: number | null;
+  cpn?: number | null;
   district: string | null;
   province: string | null;
   applicantType?: 'Fresh' | 'ReAllotment';
@@ -188,19 +192,32 @@ export interface StudentDetailDto {
 
 /** GET /api/admin/payments */
 export interface PaymentRecordDto {
-  feeId: number;
-  applicationId: number;
+  submissionId?: number | null;
+  challanId?: number;
+  feeId: number | null;
+  applicationId: number | null;
+  type?: string;
   studentId: number | null;
   studentName: string;
   rollNumber: string;
   cnic: string;
   department: string;
+  hasPhoto?: boolean;
+  photoVersion?: number | null;
   amount: number;
   status: string;
+  submissionStatus?: string | null;
   dueDate: string;
   challanNumber: string | null;
   paidAt: string | null;
+  depositDate?: string | null;
   transactionRef: string | null;
+  slipOriginalName?: string | null;
+  slipMimeType?: string | null;
+  rejectionReason?: string | null;
+  submittedAt?: string | null;
+  verifiedAt?: string | null;
+  paymentMethod?: string | null;
   createdAt: string;
 }
 
@@ -358,8 +375,11 @@ export interface ApplicationStatusHistoryDto {
 export interface ApplicationDetailDto {
   applicationId: number;
   status: string;
+  statusLabel?: string;
+  badgeColor?: string;
   adminRemarks: string | null;
   submittedAt: string | null;
+  confirmedAt?: string | null;
   createdAt: string;
   student: {
     studentId: number | null;
@@ -373,6 +393,7 @@ export interface ApplicationDetailDto {
     program: string;
     semester: number | null;
     cgpa: number | null;
+    cpn?: number | null;
     district: string;
     province: string;
   };
@@ -386,6 +407,15 @@ export interface ApplicationDetailDto {
     verifiedAt: string | null;
   };
   eligibilityResult: string;
+  documents?: Array<{
+    documentId: number;
+    type: string;
+    originalName: string;
+    mimeType: string;
+    reviewStatus: 'Pending' | 'Accepted' | 'Rejected';
+    reviewNote: string | null;
+    reviewedAt: string | null;
+  }>;
   history: ApplicationStatusHistoryDto[];
 }
 
@@ -406,8 +436,15 @@ export interface MeritResultDto {
 
 export interface AdminSettingsDto {
   processingFee: number;
+  finalAllocationFee?: number;
   hostelFee: number;
   annualResidentFee?: number;
+  allocationPaymentDeadlineDays?: number;
+  bankName?: string;
+  accountTitle?: string;
+  accountNumberOrIban?: string;
+  branchName?: string;
+  paymentInstructions?: string;
   applicationDeadline: string | null;
   allocationOpen: boolean;
   academicYear: string;

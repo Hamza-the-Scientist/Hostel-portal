@@ -130,4 +130,243 @@ export async function ensureSchema(): Promise<void> {
       UNIQUE INDEX \`UQ_student_documents_student_type\` (\`StudentId\`, \`Type\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+
+  // 9. Step A & B: Applications (AcademicYear, ConfirmedAt, ConfirmedSnapshot, unique cycle, status migration)
+  await addColumnIfMissing('Applications', 'AcademicYear', "VARCHAR(20) NOT NULL DEFAULT '2025-2026'");
+  await addColumnIfMissing('Applications', 'ConfirmedAt', 'DATETIME NULL');
+  await addColumnIfMissing('Applications', 'ConfirmedSnapshot', 'LONGTEXT NULL');
+  await addIndexIfMissing(
+    'Applications',
+    'UQ_Applications_Student_AcademicYear',
+    'ALTER TABLE `Applications` ADD UNIQUE INDEX `UQ_Applications_Student_AcademicYear` (`StudentId`, `AcademicYear`)'
+  );
+
+  // Migrate old application status values to the new ApplicationStatus enum
+  await AppDataSource.query(`UPDATE \`Applications\` SET \`Status\` = 'ProcessingFeePending' WHERE \`Status\` IN ('NotProcessed', 'Not Processed')`);
+  await AppDataSource.query(`UPDATE \`Applications\` SET \`Status\` = 'UnderProcess' WHERE \`Status\` IN ('InProcessing', 'In Processing', 'Submitted', 'UnderReview', 'Eligible')`);
+  await AppDataSource.query(`UPDATE \`Applications\` SET \`Status\` = 'RoomAllocatedFeePending' WHERE \`Status\` IN ('RoomAllocated', 'Room Allocated')`);
+  await AppDataSource.query(`UPDATE \`Applications\` SET \`Status\` = 'ResidentActive' WHERE \`Status\` IN ('AllocationComplete', 'Allocation Complete')`);
+  await AppDataSource.query(`UPDATE \`Applications\` SET \`Status\` = 'Waitlisted' WHERE \`Status\` IN ('RoomNotAssigned', 'Room Not Assigned', 'Ineligible', 'Rejected')`);
+
+  // 10. UniversityStudentRecords.Cpn & SimulatedUniversityRecords.Cpn
+  await addColumnIfMissing('UniversityStudentRecords', 'Cpn', 'DECIMAL(5,2) NULL');
+  await addColumnIfMissing('SimulatedUniversityRecords', 'Cpn', 'DECIMAL(5,2) NULL');
+  await AppDataSource.query(`
+    UPDATE \`UniversityStudentRecords\` usr
+    INNER JOIN \`Students\` s ON s.\`StudentId\` = usr.\`StudentId\`
+    INNER JOIN \`SimulatedUniversityRecords\` sim ON sim.\`Cnic\` = s.\`Cnic\`
+    SET usr.\`Cpn\` = sim.\`Cpn\`
+    WHERE usr.\`Cpn\` IS NULL AND sim.\`Cpn\` IS NOT NULL
+  `);
+
+  // 11. student_documents review columns
+  await addColumnIfMissing('student_documents', 'ReviewStatus', "VARCHAR(20) NOT NULL DEFAULT 'Pending'");
+  await addColumnIfMissing('student_documents', 'ReviewNote', 'VARCHAR(1000) NULL');
+  await addColumnIfMissing('student_documents', 'ReviewedBy', 'INT NULL');
+  await addColumnIfMissing('student_documents', 'ReviewedAt', 'DATETIME NULL');
+
+  // 12. Beds.Status (Available | Reserved | Occupied | Maintenance) + migrate from IsActive + Allocations
+  const bedStatusCol: any[] = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Beds' AND COLUMN_NAME = 'Status'`
+  );
+  if (bedStatusCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`Beds\` ADD COLUMN \`Status\` VARCHAR(20) NOT NULL DEFAULT 'Available'`);
+    await AppDataSource.query(`
+      UPDATE \`Beds\` b
+      LEFT JOIN \`Allocations\` a ON a.\`BedId\` = b.\`BedId\` AND a.\`IsActive\` = 1 AND a.\`IsDeleted\` = 0
+      LEFT JOIN \`Residents\` r ON r.\`AllocationId\` = a.\`AllocationId\` AND r.\`IsCurrentResident\` = 1
+      SET b.\`Status\` = CASE
+        WHEN b.\`IsActive\` = 0 THEN 'Maintenance'
+        WHEN r.\`ResidentId\` IS NOT NULL THEN 'Occupied'
+        WHEN a.\`AllocationId\` IS NOT NULL THEN 'Reserved'
+        ELSE 'Available'
+      END
+    `);
+  }
+
+  // ── AdminSettings payment & bank columns (Step A) ──
+  const settingsCols: Array<{ col: string; def: string }> = [
+    { col: 'FinalAllocationFee', def: 'DECIMAL(10,2) NOT NULL DEFAULT 12000.00' },
+    { col: 'AllocationPaymentDeadlineDays', def: 'INT NOT NULL DEFAULT 7' },
+    { col: 'BankName', def: "VARCHAR(150) NOT NULL DEFAULT 'HBL - University of Sindh Branch, Jamshoro'" },
+    { col: 'AccountTitle', def: "VARCHAR(150) NOT NULL DEFAULT 'University of Sindh Hostel Account'" },
+    { col: 'AccountNumberOrIban', def: "VARCHAR(100) NOT NULL DEFAULT 'PK00HABB0000000000000000'" },
+    { col: 'BranchName', def: "VARCHAR(150) NOT NULL DEFAULT 'Jamshoro Campus Branch'" },
+    { col: 'PaymentInstructions', def: 'TEXT NULL' },
+  ];
+  for (const s of settingsCols) {
+    const exists: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'AdminSettings' AND COLUMN_NAME = ?`,
+      [s.col]
+    );
+    if (exists.length === 0) {
+      await AppDataSource.query(`ALTER TABLE \`AdminSettings\` ADD COLUMN \`${s.col}\` ${s.def}`);
+    }
+  }
+  await AppDataSource.query(
+    `UPDATE \`AdminSettings\` SET \`PaymentInstructions\` = 'Deposit the challan amount at any designated bank branch and upload the stamped deposit slip with transaction ID.' WHERE \`PaymentInstructions\` IS NULL`
+  );
+
+  // ── Challans extensions (Step B) ──
+  const challanCols: Array<{ col: string; def: string }> = [
+    { col: 'StudentId', def: 'INT NULL' },
+    { col: 'ApplicationId', def: 'INT NULL' },
+    { col: 'Type', def: "VARCHAR(30) NOT NULL DEFAULT 'AnnualResidentFee'" },
+    { col: 'AcademicYear', def: 'VARCHAR(20) NULL' },
+    { col: 'IssuedAt', def: 'DATETIME NULL' },
+    { col: 'DueAt', def: 'DATETIME NULL' },
+  ];
+  for (const c of challanCols) {
+    const exists: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Challans' AND COLUMN_NAME = ?`,
+      [c.col]
+    );
+    if (exists.length === 0) {
+      await AppDataSource.query(`ALTER TABLE \`Challans\` ADD COLUMN \`${c.col}\` ${c.def}`);
+    }
+  }
+
+  // Backfill StudentId, AcademicYear, IssuedAt, DueAt on existing Challans rows
+  await AppDataSource.query(`
+    UPDATE \`Challans\` c
+    LEFT JOIN \`Residents\` r ON r.\`ResidentId\` = c.\`ResidentId\`
+    LEFT JOIN \`Allocations\` a ON a.\`AllocationId\` = r.\`AllocationId\`
+    LEFT JOIN \`AcademicYears\` ay ON ay.\`AcademicYearId\` = c.\`AcademicYearId\`
+    SET
+      c.\`StudentId\` = COALESCE(c.\`StudentId\`, a.\`StudentId\`),
+      c.\`AcademicYear\` = COALESCE(c.\`AcademicYear\`, ay.\`Label\`),
+      c.\`IssuedAt\` = COALESCE(c.\`IssuedAt\`, c.\`CreatedAt\`),
+      c.\`DueAt\` = COALESCE(c.\`DueAt\`, CONCAT(c.\`DueDate\`, ' 23:59:59'))
+  `);
+  await AppDataSource.query(`UPDATE \`Challans\` SET \`Status\` = 'Issued' WHERE \`Status\` IN ('Pending', 'Rejected')`);
+  await AppDataSource.query(`UPDATE \`Challans\` SET \`Status\` = 'SlipSubmitted' WHERE \`Status\` = 'Paid'`);
+
+  const uqChallanAppType: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Challans' AND INDEX_NAME = 'UQ_Challans_Application_Type'`
+  );
+  if (uqChallanAppType.length === 0) {
+    await AppDataSource.query(
+      `ALTER TABLE \`Challans\` ADD UNIQUE INDEX \`UQ_Challans_Application_Type\` (\`ApplicationId\`, \`Type\`)`
+    );
+  }
+
+  // ── payment_submissions table (Step B) ──
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`payment_submissions\` (
+      \`SubmissionId\` INT NOT NULL AUTO_INCREMENT,
+      \`ChallanId\` INT NOT NULL,
+      \`TransactionRef\` VARCHAR(60) NOT NULL,
+      \`DepositDate\` DATE NOT NULL,
+      \`OriginalName\` VARCHAR(255) NOT NULL,
+      \`StoredName\` VARCHAR(255) NOT NULL,
+      \`MimeType\` VARCHAR(100) NOT NULL,
+      \`SizeBytes\` INT NOT NULL,
+      \`Status\` VARCHAR(20) NOT NULL DEFAULT 'Submitted',
+      \`RejectionReason\` VARCHAR(1000) NULL,
+      \`SubmittedAt\` DATETIME NOT NULL,
+      \`VerifiedBy\` INT NULL,
+      \`VerifiedAt\` DATETIME NULL,
+      \`PaymentMethod\` VARCHAR(20) NOT NULL DEFAULT 'Manual',
+      \`GatewayPayload\` LONGTEXT NULL,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`SubmissionId\`),
+      KEY \`IDX_payment_submissions_challan\` (\`ChallanId\`),
+      KEY \`IDX_payment_submissions_txref\` (\`TransactionRef\`),
+      CONSTRAINT \`FK_payment_submissions_challan\` FOREIGN KEY (\`ChallanId\`) REFERENCES \`Challans\` (\`ChallanId\`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // ── hostel_district_quotas table (Step B) ──
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`hostel_district_quotas\` (
+      \`QuotaId\` INT NOT NULL AUTO_INCREMENT,
+      \`HostelId\` INT NOT NULL,
+      \`District\` VARCHAR(100) NOT NULL,
+      \`Seats\` INT NOT NULL DEFAULT 0,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`QuotaId\`),
+      UNIQUE KEY \`UQ_hostel_district_quota\` (\`HostelId\`, \`District\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // ── merit_results table (Step C) ──
+  const mrCols: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'merit_results' AND COLUMN_NAME = 'MeritResultId'`
+  );
+  if (mrCols.length === 0) {
+    await AppDataSource.query(`DROP TABLE IF EXISTS \`merit_results\``);
+  }
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`merit_results\` (
+      \`MeritResultId\` INT NOT NULL AUTO_INCREMENT,
+      \`ApplicationId\` INT NOT NULL,
+      \`AcademicYear\` VARCHAR(20) NOT NULL,
+      \`MeritScore\` DECIMAL(5,2) NULL,
+      \`Rank\` INT NULL,
+      \`WaitlistRank\` INT NULL,
+      \`Eligible\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`IneligibleReason\` VARCHAR(500) NULL,
+      \`AllocatedHostelId\` INT NULL,
+      \`GeneratedAt\` DATETIME NOT NULL,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`MeritResultId\`),
+      UNIQUE KEY \`UQ_merit_results_app_year\` (\`ApplicationId\`, \`AcademicYear\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // ── Allocations extensions (Step D & F) ──
+  const allocCols: Array<{ col: string; def: string }> = [
+    { col: 'Status', def: "VARCHAR(20) NOT NULL DEFAULT 'Confirmed'" },
+    { col: 'DeadlineAt', def: 'DATETIME NULL' },
+    { col: 'ActiveStudentId', def: 'INT NULL' },
+    { col: 'ActiveBedId', def: 'INT NULL' },
+  ];
+  for (const ac of allocCols) {
+    const exists: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Allocations' AND COLUMN_NAME = ?`,
+      [ac.col]
+    );
+    if (exists.length === 0) {
+      await AppDataSource.query(`ALTER TABLE \`Allocations\` ADD COLUMN \`${ac.col}\` ${ac.def}`);
+    }
+  }
+  await AppDataSource.query(`
+    UPDATE \`Allocations\`
+    SET
+      \`ActiveStudentId\` = CASE WHEN \`IsActive\` = 1 AND \`IsDeleted\` = 0 THEN \`StudentId\` ELSE NULL END,
+      \`ActiveBedId\` = CASE WHEN \`IsActive\` = 1 AND \`IsDeleted\` = 0 THEN \`BedId\` ELSE NULL END
+    WHERE \`IsActive\` = 1 AND \`IsDeleted\` = 0 AND (\`ActiveStudentId\` IS NULL OR \`ActiveBedId\` IS NULL)
+  `);
+  const uqActiveStu: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Allocations' AND INDEX_NAME = 'UQ_Allocations_ActiveStudent'`
+  );
+  if (uqActiveStu.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`Allocations\` ADD UNIQUE INDEX \`UQ_Allocations_ActiveStudent\` (\`ActiveStudentId\`)`);
+  }
+  const uqActiveBed: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Allocations' AND INDEX_NAME = 'UQ_Allocations_ActiveBed'`
+  );
+  if (uqActiveBed.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`Allocations\` ADD UNIQUE INDEX \`UQ_Allocations_ActiveBed\` (\`ActiveBedId\`)`);
+  }
+
+  // ── Residents.CardToken (Step F) ──
+  const resTokenCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Residents' AND COLUMN_NAME = 'CardToken'`
+  );
+  if (resTokenCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`Residents\` ADD COLUMN \`CardToken\` VARCHAR(64) NULL`);
+    await AppDataSource.query(`ALTER TABLE \`Residents\` ADD UNIQUE INDEX \`UQ_Residents_CardToken\` (\`CardToken\`)`);
+  }
+
+  // ── Hostels.WardenEmail (Step A) ──
+  const wardenEmailCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Hostels' AND COLUMN_NAME = 'WardenEmail'`
+  );
+  if (wardenEmailCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`Hostels\` ADD COLUMN \`WardenEmail\` VARCHAR(150) NULL`);
+  }
 }

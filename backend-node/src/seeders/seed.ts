@@ -549,6 +549,7 @@ export const seedDatabase = async (): Promise<void> => {
       existing.departmentName = rec.departmentName;
       existing.programName = rec.programName;
       existing.semester = rec.semester;
+      existing.cpn = rec.cpn;
       existing.gender = rec.gender;
       existing.dateOfBirth = rec.dateOfBirth;
       existing.province = existing.province || 'Sindh';
@@ -693,6 +694,7 @@ export const seedDatabase = async (): Promise<void> => {
         programId: prog?.programId || null,
         semester: acc.semester,
         cgpa: acc.cgpa,
+        cpn: (demoRecords.find((d) => d.cnic === acc.cnic)?.cpn) ?? null,
         isVerified: true,
         verifiedAt: new Date(),
         verifiedBy: 'SYSTEM_INITIALIZER',
@@ -705,7 +707,8 @@ export const seedDatabase = async (): Promise<void> => {
         app = applicationRepo.create({
           studentId: student.studentId,
           academicYearId: academicYear.academicYearId,
-          status: acc.status,
+          academicYear: academicYear.label,
+          status: acc.status === 'Allocated' ? 'ResidentActive' : 'UnderProcess',
           submittedAt: new Date(),
         });
         await applicationRepo.save(app);

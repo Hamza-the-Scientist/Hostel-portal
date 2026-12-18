@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { AdminActor, AdminService } from '../services/admin.service';
+import { AllocationEngineService } from '../services/allocation-engine.service';
 
 const adminService = new AdminService();
 
@@ -328,7 +329,48 @@ export class AdminController {
 
   static async getPayments(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      res.json(await adminService.getPayments(req.query.status as string | undefined));
+      res.json(
+        await adminService.getPayments(
+          req.query.status as string | undefined,
+          req.query.type as string | undefined
+        )
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getPaymentSubmissionSlip(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const submissionId = parseInt(req.params.submissionId, 10);
+      if (isNaN(submissionId)) { res.status(400).json({ message: 'Invalid submission id' }); return; }
+      await adminService.streamPaymentSubmissionSlip(submissionId, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async verifyPaymentSubmission(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const submissionId = parseInt(req.params.submissionId, 10);
+      if (isNaN(submissionId)) { res.status(400).json({ message: 'Invalid submission id' }); return; }
+      res.json(await adminService.verifyPaymentSubmission(submissionId, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async rejectPaymentSubmission(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const submissionId = parseInt(req.params.submissionId, 10);
+      if (isNaN(submissionId)) { res.status(400).json({ message: 'Invalid submission id' }); return; }
+      res.json(
+        await adminService.rejectPaymentSubmission(
+          submissionId,
+          req.body?.reason || '',
+          actorFromReq(req)
+        )
+      );
     } catch (error) {
       next(error);
     }
@@ -392,6 +434,174 @@ export class AdminController {
     try {
       const updated = await adminService.updateSettings(req.body);
       res.json(updated);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async reviewApplicationDocument(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid application id' }); return; }
+      res.json(
+        await adminService.reviewApplicationDocument(id, req.params.type as any, req.body || {}, actorFromReq(req))
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getHostelQuotas(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const hostelId = parseInt(req.params.hostelId, 10);
+      if (isNaN(hostelId)) { res.status(400).json({ message: 'Invalid hostel id' }); return; }
+      res.json(await AllocationEngineService.getDistrictQuotas(hostelId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async saveHostelQuotas(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const hostelId = parseInt(req.params.hostelId, 10);
+      if (isNaN(hostelId)) { res.status(400).json({ message: 'Invalid hostel id' }); return; }
+      const actor = actorFromReq(req);
+      res.json(
+        await AllocationEngineService.saveDistrictQuotas(hostelId, req.body?.quotas || [], {
+          userId: actor.userId,
+          name: actor.email || 'Admin',
+          ipAddress: actor.ipAddress,
+        })
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async runEligibilityCheck(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = actorFromReq(req);
+      res.json(
+        await AllocationEngineService.runEligibilityCheck({
+          userId: actor.userId,
+          name: actor.email || 'Admin',
+          ipAddress: actor.ipAddress,
+        })
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async generateMeritList(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = actorFromReq(req);
+      res.json(
+        await AllocationEngineService.generateMeritList({
+          userId: actor.userId,
+          name: actor.email || 'Admin',
+          ipAddress: actor.ipAddress,
+        })
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async allocateRooms(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = actorFromReq(req);
+      const dryRun = req.query.dryRun === 'true' || req.body?.dryRun === true;
+      res.json(
+        await AllocationEngineService.allocateRooms(
+          { round: 'first', dryRun },
+          { userId: actor.userId, name: actor.email || 'Admin', ipAddress: actor.ipAddress }
+        )
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async startSecondRound(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = actorFromReq(req);
+      const dryRun = req.query.dryRun === 'true' || req.body?.dryRun === true;
+      res.json(
+        await AllocationEngineService.allocateRooms(
+          { round: 'second', dryRun },
+          { userId: actor.userId, name: actor.email || 'Admin', ipAddress: actor.ipAddress }
+        )
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getMeritResults(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(
+        await AllocationEngineService.getMeritOverview({
+          gender: req.query.gender as string | undefined,
+          department: req.query.department as string | undefined,
+          district: req.query.district as string | undefined,
+          hostelId: req.query.hostelId ? parseInt(req.query.hostelId as string, 10) : undefined,
+          status: req.query.status as string | undefined,
+        })
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async expireOverdueAllocations(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await AllocationEngineService.expireOverdueAllocations());
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async extendAllocationDeadline(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid application id' }); return; }
+      const actor = actorFromReq(req);
+      res.json(
+        await AllocationEngineService.extendAllocationDeadline(
+          id,
+          Number(req.body?.days),
+          req.body?.reason || '',
+          { userId: actor.userId, name: actor.email || 'Admin', ipAddress: actor.ipAddress }
+        )
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async requeueExpiredToWaitlist(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid application id' }); return; }
+      const actor = actorFromReq(req);
+      res.json(
+        await AllocationEngineService.requeueExpiredToWaitlist(
+          id,
+          req.body?.reason || '',
+          { userId: actor.userId, name: actor.email || 'Admin', ipAddress: actor.ipAddress }
+        )
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async regenerateResidentCard(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid resident id' }); return; }
+      res.json(await adminService.regenerateResidentCard(id, actorFromReq(req)));
     } catch (error) {
       next(error);
     }

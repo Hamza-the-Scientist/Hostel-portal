@@ -75,6 +75,7 @@ import { StudentAvatarComponent } from '../../../shared/student-avatar/student-a
             <div class="kv"><span class="k">Academic Year</span><span class="v">{{ d.academicYear || '—' }}</span></div>
             <div class="kv"><span class="k">Current Semester</span><span class="v">Semester {{ d.currentSemester || d.semester || '—' }}</span></div>
             <div class="kv"><span class="k">Home District</span><span class="v">{{ d.district || '—' }}</span></div>
+            <div class="kv"><span class="k">CPN</span><span class="v">{{ d.cpn !== null && d.cpn !== undefined ? (d.cpn | number:'1.2-2') : '—' }}</span></div>
             <div class="kv"><span class="k">Gender</span><span class="v">{{ d.gender || '—' }}</span></div>
             <div class="kv"><span class="k">Admission Category</span><span class="v">{{ d.admissionCategory === 'SelfFinance' ? 'Self Finance' : (d.admissionCategory || 'Merit') }}</span></div>
             <div class="kv"><span class="k">Email</span><span class="v">{{ d.email || '—' }}</span></div>

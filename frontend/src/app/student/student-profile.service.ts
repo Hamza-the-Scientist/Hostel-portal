@@ -24,6 +24,7 @@ export interface VerifiedUniversityInfo {
   semester: number;
   currentSemester?: number;
   cgpa: number;
+  cpn?: number | null;
   academicYear: string;
   district: string;
   gender: string;

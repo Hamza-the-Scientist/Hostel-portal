@@ -171,4 +171,145 @@ export class StudentController {
       next(error);
     }
   }
+
+  static async getJourney(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getJourney(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getEligibleHostels(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getEligibleHostels(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async submitApplication(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.status(201).json(await studentService.submitApplication(userId, req.body || {}));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateApplicationPreferences(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.updateApplicationPreferences(userId, req.body || {}));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async confirmApplication(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.confirmApplication(userId, req.body || {}));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getNotifications(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getNotifications(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async markNotificationRead(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      const notifId = parseInt(req.params.id, 10);
+      if (isNaN(notifId)) { res.status(400).json({ message: 'Invalid notification id' }); return; }
+      res.json(await studentService.markNotificationRead(userId, notifId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getChallanPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      const challanId = parseInt(req.params.id, 10);
+      if (isNaN(challanId)) { res.status(400).json({ message: 'Invalid challan id' }); return; }
+      await studentService.streamChallanPdf(userId, challanId, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getChallanReceiptPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      const challanId = parseInt(req.params.id, 10);
+      if (isNaN(challanId)) { res.status(400).json({ message: 'Invalid challan id' }); return; }
+      await studentService.streamChallanReceiptPdf(userId, challanId, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async submitChallanSlip(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      const challanId = parseInt(req.params.id, 10);
+      if (isNaN(challanId)) { res.status(400).json({ message: 'Invalid challan id' }); return; }
+      if (!req.file) { res.status(400).json({ message: 'Deposit slip file is required.' }); return; }
+      res.status(201).json(await studentService.submitChallanSlip(userId, challanId, req.body || {}, req.file));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getChallanSlipFile(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      const challanId = parseInt(req.params.id, 10);
+      if (isNaN(challanId)) { res.status(400).json({ message: 'Invalid challan id' }); return; }
+      await studentService.streamOwnChallanSlipFile(userId, challanId, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getResidentCardPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      await studentService.streamResidentCardPdf(userId, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getMyHostel(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getMyHostel(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
 }

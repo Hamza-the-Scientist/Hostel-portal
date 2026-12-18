@@ -490,6 +490,17 @@ export class ResidentDetailDialogComponent implements OnInit {
                 <span class="challan-status-badge" [ngClass]="getChallanBadgeClass(r.challanStatus)">
                   {{ r.challanStatus || 'Not Assigned' }}
                 </span>
+
+                <button
+                  class="btn-challan"
+                  style="background:#fff; color:#015C3A; border:1px solid #015C3A;"
+                  [disabled]="regeneratingId() === r.residentId"
+                  (click)="askRegenerateCard(r)"
+                  title="Regenerate Resident Card QR (invalidates old QR)"
+                >
+                  <mat-icon>qr_code_2</mat-icon>
+                  <span>{{ regeneratingId() === r.residentId ? 'Regenerating...' : 'Regenerate Card' }}</span>
+                </button>
               </div>
             </td>
           </ng-container>
@@ -502,6 +513,26 @@ export class ResidentDetailDialogComponent implements OnInit {
       <div class="loading-box" *ngIf="loading()">
         <div class="spinner"></div>
         <p>Loading residents directory...</p>
+      </div>
+
+      <!-- Themed Regenerate Card Confirmation Modal -->
+      <div class="confirm-backdrop" *ngIf="regenTarget() as rt" (click)="regenTarget.set(null)">
+        <div class="confirm-modal" (click)="$event.stopPropagation()">
+          <div class="confirm-modal__header">
+            <mat-icon>qr_code_2</mat-icon>
+            <h3>Regenerate Resident Card QR</h3>
+          </div>
+          <div class="confirm-modal__body">
+            <p>Generate a new QR card token for <strong>{{ rt.studentName }}</strong> ({{ rt.rollNumber }})?</p>
+            <p class="fee-note">The previous QR code will be immediately invalidated and this action will be audited.</p>
+          </div>
+          <div class="confirm-modal__footer">
+            <button type="button" class="btn-cancel-dlg" (click)="regenTarget.set(null)" [disabled]="regeneratingId() !== null">Cancel</button>
+            <button type="button" class="btn-confirm-green" (click)="confirmRegenerateCard()" [disabled]="regeneratingId() !== null">
+              {{ regeneratingId() !== null ? 'Regenerating...' : 'Confirm Regenerate' }}
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Themed Assign Challan Confirmation Modal -->
@@ -622,6 +653,8 @@ export class ResidentManagementComponent implements OnInit {
   searchTerm = signal('');
   assignTarget = signal<ResidentDto | null>(null);
   assigningId = signal<number | null>(null);
+  regenTarget = signal<ResidentDto | null>(null);
+  regeneratingId = signal<number | null>(null);
   displayed = ['studentName', 'hostelName', 'block', 'room', 'bed', 'status', 'actions'];
 
   filteredResidents = computed(() => {
@@ -688,6 +721,29 @@ export class ResidentManagementComponent implements OnInit {
           this.assignTarget.set(null);
           this.snack.open(err?.error?.message || 'Error assigning challan', 'Close', { duration: 4500 });
         }
+      });
+  }
+
+  askRegenerateCard(resident: ResidentDto) {
+    this.regenTarget.set(resident);
+  }
+
+  confirmRegenerateCard() {
+    const target = this.regenTarget();
+    if (!target?.residentId) return;
+    this.regeneratingId.set(target.residentId);
+    this.admin
+      .regenerateResidentCard(target.residentId)
+      .pipe(finalize(() => this.regeneratingId.set(null)))
+      .subscribe({
+        next: (res) => {
+          this.regenTarget.set(null);
+          this.snack.open(res?.message || 'Resident card QR regenerated!', '✓', { duration: 3500 });
+        },
+        error: (err) => {
+          this.regenTarget.set(null);
+          this.snack.open(err?.error?.message || 'Failed to regenerate card QR', 'Close', { duration: 4000 });
+        },
       });
   }
 

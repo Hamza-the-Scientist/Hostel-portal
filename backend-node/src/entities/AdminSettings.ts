@@ -26,6 +26,27 @@ export class AdminSettings {
   @Column({ name: 'ProcessingFee', type: 'decimal', precision: 10, scale: 2, default: 100 })
   processingFee!: number;
 
+  @Column({ name: 'FinalAllocationFee', type: 'decimal', precision: 10, scale: 2, default: 12000 })
+  finalAllocationFee!: number;
+
+  @Column({ name: 'AllocationPaymentDeadlineDays', type: 'int', default: 7 })
+  allocationPaymentDeadlineDays!: number;
+
+  @Column({ name: 'BankName', type: 'varchar', length: 150, default: 'HBL - University of Sindh Branch, Jamshoro' })
+  bankName!: string;
+
+  @Column({ name: 'AccountTitle', type: 'varchar', length: 150, default: 'University of Sindh Hostel Account' })
+  accountTitle!: string;
+
+  @Column({ name: 'AccountNumberOrIban', type: 'varchar', length: 100, default: 'PK00HABB0000000000000000' })
+  accountNumberOrIban!: string;
+
+  @Column({ name: 'BranchName', type: 'varchar', length: 150, default: 'Jamshoro Campus Branch' })
+  branchName!: string;
+
+  @Column({ name: 'PaymentInstructions', type: 'text', nullable: true })
+  paymentInstructions!: string | null;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

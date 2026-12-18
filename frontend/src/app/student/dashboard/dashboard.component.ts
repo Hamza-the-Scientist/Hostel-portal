@@ -9,11 +9,13 @@ import { MeritService, MeritResultDto } from '../merit-result/merit.service';
 import { AuthService } from '../../core/auth.service';
 import { ResidentDashboardComponent } from './resident-dashboard/resident-dashboard.component';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { JourneyStepperComponent } from '../../shared/journey-stepper/journey-stepper.component';
+import { StudentJourneyService } from '../student-journey.service';
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterLink, ResidentDashboardComponent, StudentAvatarComponent],
+  imports: [CommonModule, RouterLink, ResidentDashboardComponent, StudentAvatarComponent, JourneyStepperComponent],
   templateUrl: './dashboard.component.html',
   styleUrl: './dashboard.component.css',
 })
@@ -22,6 +24,7 @@ export class DashboardComponent implements OnInit {
   private applicationService = inject(ApplicationWorkflowService);
   private meritService = inject(MeritService);
   private authService = inject(AuthService);
+  readonly journeyService = inject(StudentJourneyService);
 
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);

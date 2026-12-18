@@ -13,6 +13,9 @@ export class Bed {
   @Column({ name: 'BedLabel', type: 'varchar', length: 10 })
   bedLabel!: string;
 
+  @Column({ name: 'Status', type: 'varchar', length: 20, default: 'Available' })
+  status!: 'Available' | 'Reserved' | 'Occupied' | 'Maintenance';
+
   @Column({ name: 'IsActive', type: 'boolean', default: true })
   isActive!: boolean;
 

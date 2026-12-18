@@ -21,6 +21,18 @@ export class Allocation {
   @Column({ name: 'AllocatedAt', type: 'datetime' })
   allocatedAt!: Date;
 
+  @Column({ name: 'Status', type: 'varchar', length: 20, default: 'Confirmed' })
+  status!: 'Provisional' | 'Confirmed' | 'Expired' | 'Cancelled';
+
+  @Column({ name: 'DeadlineAt', type: 'datetime', nullable: true })
+  deadlineAt!: Date | null;
+
+  @Column({ name: 'ActiveStudentId', type: 'int', nullable: true, unique: true })
+  activeStudentId!: number | null;
+
+  @Column({ name: 'ActiveBedId', type: 'int', nullable: true, unique: true })
+  activeBedId!: number | null;
+
   @Column({ name: 'IsActive', type: 'boolean', default: true })
   isActive!: boolean;
 

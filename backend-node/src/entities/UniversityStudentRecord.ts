@@ -23,6 +23,9 @@ export class UniversityStudentRecord {
   @Column({ name: 'Cgpa', type: 'decimal', precision: 4, scale: 2, default: 0.0 })
   cgpa!: number;
 
+  @Column({ name: 'Cpn', type: 'decimal', precision: 5, scale: 2, nullable: true })
+  cpn!: number | null;
+
   @Column({ name: 'IsVerified', type: 'boolean', default: true })
   isVerified!: boolean;
 

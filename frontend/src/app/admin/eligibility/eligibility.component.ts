@@ -8,8 +8,10 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatInputModule } from '@angular/material/input';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
+import { finalize } from 'rxjs/operators';
 import { EligibilityService, EligibilityRule } from '../../core/admin/eligibility.service';
+import { AdminService } from '../../core/admin/admin.service';
 import { Inject } from '@angular/core';
 
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -225,7 +227,7 @@ export class EligibilityRuleDialogComponent implements OnInit {
 @Component({
   selector: 'app-eligibility',
   standalone: true,
-  imports: [CommonModule, MatTableModule, MatButtonModule, MatIconModule, MatSelectModule, MatDialogModule, ReactiveFormsModule, MatFormFieldModule],
+  imports: [CommonModule, FormsModule, MatTableModule, MatButtonModule, MatIconModule, MatSelectModule, MatDialogModule, ReactiveFormsModule, MatFormFieldModule],
   template: `
     <div class="hostel-page">
       <div class="page-header">
@@ -334,6 +336,40 @@ export class EligibilityRuleDialogComponent implements OnInit {
           <tr mat-row *matRowDef="let row; columns: displayed;" class="data-row"></tr>
         </table>
       </div>
+
+      <!-- District Quotas Section -->
+      <div class="quota-card" *ngIf="selectedHostel() as hid">
+        <div class="quota-header">
+          <div>
+            <h3>District Quotas</h3>
+            <p class="quota-sub" *ngIf="quotaInfo() as qi">
+              Usable Beds: <strong>{{ qi.totalBeds }}</strong> &bull;
+              Quota Seats: <strong>{{ allocatedQuotaTotal() }}</strong> &bull;
+              Open Merit Pool: <strong>{{ qi.totalBeds - allocatedQuotaTotal() }}</strong>
+            </p>
+          </div>
+          <div class="quota-btns">
+            <button type="button" class="btn-outline" (click)="addQuotaRow()">+ Add District</button>
+            <button type="button" class="btn-add" [disabled]="savingQuotas()" (click)="saveQuotas()">
+              {{ savingQuotas() ? 'Saving...' : 'Save Quotas' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="quota-empty" *ngIf="quotaRows.length === 0">
+          No district quotas configured. All {{ quotaInfo()?.totalBeds ?? 0 }} seats are in the open-merit pool.
+        </div>
+
+        <div class="quota-list" *ngIf="quotaRows.length > 0">
+          <div class="quota-row" *ngFor="let q of quotaRows; let idx = index">
+            <input type="text" [(ngModel)]="q.district" placeholder="District name (e.g. Jamshoro)" />
+            <input type="number" min="0" [(ngModel)]="q.seats" placeholder="Seats" style="max-width:120px;" />
+            <button type="button" class="action-btn delete-btn" (click)="removeQuotaRow(idx)" title="Remove">
+              <mat-icon>delete</mat-icon>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
   styles: [`
@@ -383,10 +419,21 @@ export class EligibilityRuleDialogComponent implements OnInit {
     .edit-btn { color: #3182ce; } .edit-btn:hover { background: #ebf8ff; }
     .delete-btn { color: #e53e3e; } .delete-btn:hover { background: #fff5f5; }
     .toggle-btn { color: #805ad5; } .toggle-btn:hover { background: #faf5ff; }
+    .quota-card { margin-top: 1.5rem; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; }
+    .quota-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .quota-header h3 { margin: 0; color: #013828; font-size: 1.15rem; font-weight: 700; }
+    .quota-sub { margin: 0.25rem 0 0; font-size: 0.85rem; color: #475569; }
+    .quota-btns { display: flex; gap: 0.5rem; }
+    .btn-outline { background: #fff; color: #015C3A; border: 1.5px solid #015C3A; border-radius: 8px; padding: 0.45rem 0.9rem; font-weight: 700; cursor: pointer; }
+    .quota-empty { padding: 1rem; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; color: #64748b; font-size: 0.86rem; }
+    .quota-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .quota-row { display: flex; gap: 0.65rem; align-items: center; }
+    .quota-row input { flex: 1; padding: 0.5rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; }
   `]
 })
 export class EligibilityComponent implements OnInit {
   private eligibility = inject(EligibilityService);
+  private admin = inject(AdminService);
   private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
 
@@ -394,6 +441,9 @@ export class EligibilityComponent implements OnInit {
   selectedHostel = signal<number | null>(null);
   rules = signal<EligibilityRule[]>([]);
   loading = signal(false);
+  quotaInfo = signal<any>(null);
+  savingQuotas = signal(false);
+  quotaRows: Array<{ district: string; seats: number }> = [];
   displayed = ['ruleId', 'ruleType', 'mode', 'values', 'isActive', 'actions'];
 
   ngOnInit() {
@@ -413,6 +463,51 @@ export class EligibilityComponent implements OnInit {
   onHostelChange(hostelId: number) {
     this.selectedHostel.set(hostelId);
     this.loadRules(hostelId);
+    this.loadQuotas(hostelId);
+  }
+
+  loadQuotas(hostelId: number) {
+    this.admin.getHostelQuotas(hostelId).subscribe({
+      next: (res) => {
+        this.quotaInfo.set(res);
+        this.quotaRows = (res.quotas || []).map((q: any) => ({ district: q.district, seats: q.seats }));
+      },
+      error: () => {
+        this.quotaInfo.set(null);
+        this.quotaRows = [];
+      },
+    });
+  }
+
+  allocatedQuotaTotal(): number {
+    return this.quotaRows.reduce((s, q) => s + Math.max(0, Number(q.seats || 0)), 0);
+  }
+
+  addQuotaRow() {
+    this.quotaRows.push({ district: '', seats: 1 });
+  }
+
+  removeQuotaRow(idx: number) {
+    this.quotaRows.splice(idx, 1);
+  }
+
+  saveQuotas() {
+    const hostelId = this.selectedHostel();
+    if (!hostelId) return;
+    this.savingQuotas.set(true);
+    this.admin
+      .saveHostelQuotas(hostelId, this.quotaRows)
+      .pipe(finalize(() => this.savingQuotas.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.quotaInfo.set(res);
+          this.quotaRows = (res.quotas || []).map((q: any) => ({ district: q.district, seats: q.seats }));
+          this.snack.open('District quotas saved.', '✓', { duration: 2500 });
+        },
+        error: (err) => {
+          this.snack.open(err?.error?.message || 'Failed to save district quotas.', 'Close', { duration: 4000 });
+        },
+      });
   }
 
   loadRules(hostelId: number) {

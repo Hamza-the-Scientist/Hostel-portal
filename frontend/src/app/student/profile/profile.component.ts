@@ -11,6 +11,7 @@ import {
   StudentProfileService,
 } from '../student-profile.service';
 import { StudentPhotoService } from '../../core/student-photo.service';
+import { StudentJourneyService } from '../student-journey.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 
 function pakMobileValidator(ctrl: AbstractControl): ValidationErrors | null {
@@ -50,6 +51,7 @@ function pastDateValidator(ctrl: AbstractControl): ValidationErrors | null {
 export class ProfileComponent implements OnInit {
   private profileService = inject(StudentProfileService);
   private photoService = inject(StudentPhotoService);
+  private journeyService = inject(StudentJourneyService);
   private fb = inject(FormBuilder);
   private snack = inject(MatSnackBar);
 
@@ -99,6 +101,43 @@ export class ProfileComponent implements OnInit {
   applicantType = computed(() => this.profile()?.applicantType || 'Fresh');
   documents = computed<StudentDocumentDto[]>(() => this.profile()?.documents || []);
   completeness = computed(() => this.profile()?.completeness || { completed: 0, total: 17, missing: [] });
+  isProfileComplete = computed(() => {
+    const p = this.profile();
+    return !!p && p.hostelForm?.status === 'Submitted' && (p.completeness?.missing?.length ?? 1) === 0;
+  });
+
+  scrollToMissingItem(label: string) {
+    const idMap: Record<string, string> = {
+      "Father's Name": 'fatherName',
+      'Surname': 'surname',
+      'Date of Birth': 'dateOfBirth',
+      'Religion': 'religion',
+      'Nationality': 'nationality',
+      "Candidate's Contact No.": 'candidateContactNo',
+      "Father's / Guardian's Name": 'guardianName',
+      "Father's / Guardian's Profession": 'guardianProfession',
+      "Father's / Guardian's NIC No.": 'guardianNicNo',
+      'Permanent Address': 'permanentAddress',
+      'Postal Address': 'postalAddress',
+      "Guardian's Mobile No.": 'guardianMobileNo',
+      'Passport No. (foreigner)': 'passportNo',
+      'Visa Valid upto (foreigner)': 'visaValidUpto',
+      'Declaration Accepted': 'declarationBox',
+      'Applicant Photograph (white background)': 'docsSection',
+      'Applicant CNIC - Front': 'docsSection',
+      'Applicant CNIC - Back': 'docsSection',
+      'Admission Challan': 'docsSection',
+      'Student Identity Card': 'docsSection',
+    };
+    const targetId = idMap[label] || 'suhFormSection';
+    const el = document.getElementById(targetId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        el.focus();
+      }
+    }
+  }
 
   @HostListener('window:beforeunload', ['$event'])
   onBeforeUnload(event: BeforeUnloadEvent) {
@@ -212,6 +251,7 @@ export class ProfileComponent implements OnInit {
       .subscribe({
         next: (res) => {
           this.applyProfile(res.profile);
+          this.journeyService.loadJourney().subscribe({ error: () => {} });
           this.snack.open('Document uploaded successfully', '✓', { duration: 3000 });
         },
         error: (err) => {
@@ -300,6 +340,7 @@ export class ProfileComponent implements OnInit {
       .subscribe({
         next: (updated) => {
           this.applyProfile(updated);
+          this.journeyService.loadJourney().subscribe({ error: () => {} });
           this.snack.open('Draft saved successfully', '✓', { duration: 3000 });
         },
         error: (err) => {
@@ -355,6 +396,7 @@ export class ProfileComponent implements OnInit {
         next: (updated) => {
           this.applyProfile(updated);
           this.submitMissingList.set([]);
+          this.journeyService.loadJourney().subscribe({ error: () => {} });
           this.snack.open('Hostel Application Form (SUH-1) submitted successfully!', '✓', { duration: 4000 });
         },
         error: (err) => {

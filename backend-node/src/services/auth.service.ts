@@ -203,6 +203,7 @@ export class AuthService {
       programId: program.programId,
       semester: simRecord.currentSemester,
       cgpa: simRecord.cgpa,
+      cpn: simRecord.cpn,
       isVerified: true,
       verifiedAt: new Date(),
       verifiedBy: 'SYSTEM_VERIFICATION_GATE',

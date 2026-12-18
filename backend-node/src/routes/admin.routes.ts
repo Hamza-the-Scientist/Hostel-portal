@@ -17,6 +17,7 @@ router.get('/students/:studentId/documents/:type/file', AdminController.getStude
 router.get('/residents', AdminController.getResidents);
 router.get('/residents/:id/details', AdminController.getResidentDetails);
 router.post('/residents/:id/challan', AdminController.assignResidentChallan);
+router.post('/residents/:id/regenerate-card', AdminController.regenerateResidentCard);
 
 router.post('/challans/:id/verify', AdminController.verifyChallan);
 router.post('/challans/:id/reject', AdminController.rejectChallan);
@@ -26,8 +27,13 @@ router.get('/applications/:id/details', AdminController.getApplicationDetails);
 router.post('/applications/:id/verify-fee', AdminController.verifyApplicationFee);
 router.put('/applications/:id/status', AdminController.updateApplicationStatus);
 router.post('/applications/:id/remarks', AdminController.addApplicationRemark);
+router.post('/applications/:id/documents/:type/review', AdminController.reviewApplicationDocument);
+router.post('/applications/:id/extend-deadline', AdminController.extendAllocationDeadline);
+router.post('/applications/:id/requeue-waitlist', AdminController.requeueExpiredToWaitlist);
 
 router.get('/hostels', AdminController.getHostels);
+router.get('/hostels/:hostelId/quotas', AdminController.getHostelQuotas);
+router.put('/hostels/:hostelId/quotas', AdminController.saveHostelQuotas);
 router.post('/hostels', AdminController.createHostel);
 router.put('/hostels/:id', AdminController.updateHostel);
 router.delete('/hostels/:id', AdminController.deleteHostel);
@@ -43,6 +49,9 @@ router.put('/hostels/:id/rooms/:roomId', AdminController.updateRoom);
 router.delete('/hostels/:id/rooms/:roomId', AdminController.deleteRoom);
 
 router.get('/payments', AdminController.getPayments);
+router.get('/payments/:submissionId/slip', AdminController.getPaymentSubmissionSlip);
+router.post('/payments/:submissionId/verify', AdminController.verifyPaymentSubmission);
+router.post('/payments/:submissionId/reject', AdminController.rejectPaymentSubmission);
 router.get('/room-changes', AdminController.getRoomChangeRequests);
 router.get('/complaints', AdminController.getComplaints);
 
@@ -52,5 +61,12 @@ router.delete('/announcements/:id', AdminController.deleteAnnouncement);
 
 router.get('/settings', AdminController.getSettings);
 router.put('/settings', AdminController.updateSettings);
+
+router.post('/merit/run-eligibility', AdminController.runEligibilityCheck);
+router.post('/merit/generate', AdminController.generateMeritList);
+router.post('/merit/allocate', AdminController.allocateRooms);
+router.post('/merit/second-round', AdminController.startSecondRound);
+router.get('/merit/results', AdminController.getMeritResults);
+router.post('/merit/expire-overdue', AdminController.expireOverdueAllocations);
 
 export default router;

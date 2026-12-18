@@ -74,6 +74,21 @@
 .status-badge { padding: 0.32rem 0.85rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
 .status-draft { background: #edf2f7; color: #4a5568; }
 .status-submitted { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+.complete-badge {
+  padding: 0.32rem 0.85rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+  background: #015C3A; color: #D4AF37; border: 1px solid #013828;
+}
+.missing-checklist {
+  background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px;
+  padding: 0.85rem 1rem; margin-bottom: 1.25rem;
+}
+.missing-checklist__title { font-size: 0.82rem; font-weight: 700; color: #92400e; margin-bottom: 0.5rem; }
+.missing-chips { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.missing-chip {
+  padding: 0.25rem 0.65rem; border-radius: 999px; border: 1px solid #f59e0b;
+  background: #ffffff; color: #92400e; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+}
+.missing-chip:hover { background: #fef3c7; }
 
 .completion-strip {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;

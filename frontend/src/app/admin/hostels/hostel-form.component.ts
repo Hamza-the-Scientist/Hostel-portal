@@ -75,6 +75,22 @@ interface FacilityTile {
             <textarea id="hostelDescription" formControlName="description" rows="3" placeholder="Brief overview of hostel facilities, history, environment..."></textarea>
           </div>
 
+          <div class="form-row grid-3">
+            <div class="form-group">
+              <label for="wardenName">Warden Name</label>
+              <input id="wardenName" type="text" formControlName="wardenName" placeholder="e.g. Dr. Tariq Ali">
+            </div>
+            <div class="form-group">
+              <label for="wardenPhone">Warden Phone</label>
+              <input id="wardenPhone" type="text" formControlName="wardenPhone" placeholder="e.g. 03001234567">
+            </div>
+            <div class="form-group">
+              <label for="wardenEmail">Warden Email</label>
+              <input id="wardenEmail" type="email" formControlName="wardenEmail" placeholder="e.g. warden@usindh.edu.pk">
+              <span class="error-hint" *ngIf="form.get('wardenEmail')?.touched && form.get('wardenEmail')?.invalid">Enter a valid email address</span>
+            </div>
+          </div>
+
           <div class="form-group status-toggle-row">
             <label class="toggle-label">
               <input type="checkbox" formControlName="isActive">
@@ -788,6 +804,9 @@ export class HostelFormComponent implements OnInit {
     totalRooms: [50, [Validators.required, Validators.min(1), Validators.pattern(/^\d+$/)]],
     description: [''],
     eligibilityRequirement: [''],
+    wardenName: [''],
+    wardenPhone: [''],
+    wardenEmail: ['', [Validators.email]],
     isActive: [true]
   });
 
@@ -804,6 +823,9 @@ export class HostelFormComponent implements OnInit {
         totalRooms: this.data.totalRooms && this.data.totalRooms > 0 ? this.data.totalRooms : 1,
         description: this.data.description || '',
         eligibilityRequirement: this.data.eligibilityRequirement || '',
+        wardenName: this.data.wardenName || '',
+        wardenPhone: this.data.wardenPhone || '',
+        wardenEmail: this.data.wardenEmail || '',
         isActive: this.data.isActive !== false
       });
 

@@ -20,6 +20,15 @@ export const routes: Routes = [
       import('./auth/auth.routes').then((m) => m.AUTH_ROUTES),
   },
 
+  // ---- Public QR Verification ----
+  {
+    path: 'verify/:token',
+    loadComponent: () =>
+      import('./public/verify-resident/verify-resident.component').then(
+        (m) => m.VerifyResidentComponent
+      ),
+  },
+
   // ---- Student Portal (requires authentication + student role) ----
   {
     path: 'student',

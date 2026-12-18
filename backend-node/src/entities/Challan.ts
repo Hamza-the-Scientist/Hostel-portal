@@ -17,8 +17,20 @@ export class Challan {
   @Column({ name: 'ResidentId', type: 'int', nullable: true })
   residentId!: number | null;
 
+  @Column({ name: 'StudentId', type: 'int', nullable: true })
+  studentId!: number | null;
+
+  @Column({ name: 'ApplicationId', type: 'int', nullable: true })
+  applicationId!: number | null;
+
+  @Column({ name: 'Type', type: 'varchar', length: 30, default: 'AnnualResidentFee' })
+  type!: 'ProcessingFee' | 'FinalAllocationFee' | 'AnnualResidentFee';
+
   @Column({ name: 'AcademicYearId', type: 'int', nullable: true })
   academicYearId!: number | null;
+
+  @Column({ name: 'AcademicYear', type: 'varchar', length: 20, nullable: true })
+  academicYear!: string | null;
 
   @Column({ name: 'ChallanNumber', type: 'varchar', length: 50, unique: true })
   challanNumber!: string;
@@ -26,11 +38,17 @@ export class Challan {
   @Column({ name: 'Amount', type: 'decimal', precision: 10, scale: 2, nullable: true })
   amount!: number | null;
 
-  @Column({ name: 'Status', type: 'varchar', length: 30, default: 'Pending' })
-  status!: string; // Pending | Paid | Verified | Rejected | Expired
+  @Column({ name: 'Status', type: 'varchar', length: 30, default: 'Issued' })
+  status!: string; // Issued | SlipSubmitted | Verified | Expired | Cancelled
+
+  @Column({ name: 'IssuedAt', type: 'datetime', nullable: true })
+  issuedAt!: Date | null;
 
   @Column({ name: 'DueDate', type: 'date' })
   dueDate!: string;
+
+  @Column({ name: 'DueAt', type: 'datetime', nullable: true })
+  dueAt!: Date | null;
 
   @Column({ name: 'PaymentMethod', type: 'varchar', length: 20, nullable: true })
   paymentMethod!: 'Manual' | 'Gateway' | null;

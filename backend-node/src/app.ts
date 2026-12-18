@@ -2,10 +2,12 @@ import 'reflect-metadata';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import cron from 'node-cron';
 import { AppDataSource } from './config/database';
 import { ensureSchema } from './config/ensureSchema';
 import { seedDatabase } from './seeders/seed';
 import { errorHandler } from './middleware/errorHandler';
+import { AllocationEngineService } from './services/allocation-engine.service';
 
 import authRoutes from './routes/auth.routes';
 import studentRoutes from './routes/student.routes';
@@ -13,6 +15,7 @@ import adminRoutes from './routes/admin.routes';
 import hostelRoutes from './routes/hostel.routes';
 import announcementRoutes from './routes/announcement.routes';
 import eligibilityRoutes from './routes/eligibility.routes';
+import publicRoutes from './routes/public.routes';
 
 dotenv.config();
 
@@ -65,6 +68,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/hostels', hostelRoutes);
 app.use('/api/announcements', announcementRoutes);
 app.use('/api/eligibility', eligibilityRoutes);
+app.use('/api/public', publicRoutes);
 
 // ── Global Error Handler ──────────────────────────────────────────────────────
 app.use(errorHandler);
@@ -89,6 +93,18 @@ AppDataSource.initialize()
       console.log(`🚀 Sindh Dormitory Node Backend running on port ${PORT}`);
       console.log(`🔗 API Base: http://localhost:${PORT}/api`);
       console.log(`=======================================================`);
+    });
+
+    // Step G: Automatic expiry job every 5 minutes
+    cron.schedule('*/5 * * * *', async () => {
+      try {
+        const res = await AllocationEngineService.expireOverdueAllocations();
+        if (res.expiredCount > 0) {
+          console.log(`⏰ Expired ${res.expiredCount} overdue provisional allocation(s).`);
+        }
+      } catch (err) {
+        console.error('⏰ Expiry cron error:', err);
+      }
     });
   })
   .catch((error) => {

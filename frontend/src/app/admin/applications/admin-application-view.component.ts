@@ -10,6 +10,11 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { ApplicationDetailDto } from '../../core/models/admin.model';
+import {
+  ApplicationStatus,
+  STORED_STATUS_OPTIONS,
+  getStatusMeta,
+} from '../../core/models/application-status';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
 
@@ -24,8 +29,25 @@ interface ApplicationViewDto {
   district: string;
   batch: string;
   status: string;
+  statusLabel: string;
   hasPhoto?: boolean;
   photoVersion?: number | null;
+}
+
+function mapBadgeColorToClass(status: string): string {
+  const color = getStatusMeta(status).badgeColor;
+  switch (color) {
+    case 'yellow':
+      return 'badge-warning';
+    case 'blue':
+      return 'badge-info';
+    case 'green':
+      return 'badge-success';
+    case 'red':
+      return 'badge-danger';
+    default:
+      return 'badge-neutral';
+  }
 }
 
 @Component({
@@ -58,7 +80,7 @@ interface ApplicationViewDto {
           <div class="top-strip">
             <div class="strip-item">
               <span class="strip-label">Current Status</span>
-              <span class="status-badge" [ngClass]="getBadgeClass(d.status)">{{ d.status }}</span>
+              <span class="status-badge" [ngClass]="getBadgeClass(d.status)">{{ getStatusLabel(d.status) }}</span>
             </div>
             <div class="strip-item">
               <span class="strip-label">Processing Fee</span>
@@ -87,9 +109,10 @@ interface ApplicationViewDto {
             <div class="detail-item"><span class="label">CNIC</span><span class="value mono">{{ d.student.cnic }}</span></div>
             <div class="detail-item"><span class="label">Roll Number</span><span class="value">{{ d.student.rollNumber }}</span></div>
             <div class="detail-item"><span class="label">Department / Program</span><span class="value">{{ d.student.department }} ({{ d.student.program }})</span></div>
-            <div class="detail-item"><span class="label">Semester / CGPA</span><span class="value">Sem {{ d.student.semester ?? '—' }} • CGPA {{ d.student.cgpa ?? '—' }}</span></div>
+            <div class="detail-item"><span class="label">Semester / CGPA / CPN</span><span class="value">Sem {{ d.student.semester ?? '—' }} • CGPA {{ d.student.cgpa ?? '—' }} • CPN {{ d.student.cpn !== null && d.student.cpn !== undefined ? (d.student.cpn | number:'1.2-2') : '—' }}</span></div>
             <div class="detail-item"><span class="label">District / Province</span><span class="value">{{ d.student.district }}, {{ d.student.province }}</span></div>
             <div class="detail-item"><span class="label">Contact</span><span class="value">{{ d.student.phoneNumber || '—' }} • {{ d.student.email || '—' }}</span></div>
+            <div class="detail-item"><span class="label">Confirmed At</span><span class="value">{{ d.confirmedAt ? (d.confirmedAt | date:'medium') : 'Not yet confirmed' }}</span></div>
           </div>
 
           <!-- Ordered Hostel Preferences -->
@@ -103,6 +126,43 @@ interface ApplicationViewDto {
           <ng-template #noPrefsTpl>
             <div class="muted-note">No hostel preferences recorded.</div>
           </ng-template>
+
+          <!-- Document Review (UnderProcess / DocumentRejected) -->
+          <ng-container *ngIf="d.documents && d.documents.length > 0">
+            <div class="section-title">Submitted Documents</div>
+            <div class="doc-review-list">
+              <div class="doc-review-row" *ngFor="let doc of d.documents">
+                <div>
+                  <strong>{{ doc.type }}</strong>
+                  <span class="doc-file-sub">{{ doc.originalName }}</span>
+                  <div class="doc-note" *ngIf="doc.reviewNote">Note: {{ doc.reviewNote }}</div>
+                </div>
+                <div class="doc-review-right">
+                  <span class="status-badge"
+                    [class.badge-success]="doc.reviewStatus === 'Accepted'"
+                    [class.badge-danger]="doc.reviewStatus === 'Rejected'"
+                    [class.badge-neutral]="doc.reviewStatus === 'Pending'">
+                    {{ doc.reviewStatus }}
+                  </span>
+                  <ng-container *ngIf="canReviewDocs(d)">
+                    <button type="button" class="btn-doc-accept" [disabled]="acting()" (click)="reviewDoc(doc.type, 'Accepted')">Accept</button>
+                    <button type="button" class="btn-doc-reject" [disabled]="acting()" (click)="promptDocReject(doc.type)">Reject</button>
+                  </ng-container>
+                </div>
+              </div>
+            </div>
+
+            <div class="reason-panel" *ngIf="rejectDocType() as dt">
+              <div class="reason-panel__title">Reject Document "{{ dt }}" — Reason Required</div>
+              <textarea rows="2" [(ngModel)]="docRejectReason" placeholder="Enter reason for document rejection..."></textarea>
+              <div class="reason-panel__btns">
+                <button type="button" class="btn-cancel-sm" (click)="rejectDocType.set(null)" [disabled]="acting()">Cancel</button>
+                <button type="button" class="btn-confirm-sm" (click)="confirmDocReject()" [disabled]="acting() || !docRejectReason.trim()">
+                  {{ acting() ? 'Rejecting...' : 'Confirm Reject Document' }}
+                </button>
+              </div>
+            </div>
+          </ng-container>
 
           <!-- Admin Actions -->
           <div class="section-title">Admin Actions</div>
@@ -122,52 +182,99 @@ interface ApplicationViewDto {
               <button
                 type="button"
                 class="btn-act btn-eligible"
-                *ngIf="canMarkEligibility(d)"
+                *ngIf="canMoveToUnderProcess(d)"
                 [disabled]="acting()"
-                (click)="setStatus('Eligible')"
+                (click)="setStatus(AppStatus.UnderProcess, 'Moved to Under Process by Admin.')"
               >
                 <mat-icon>check_circle</mat-icon>
-                Mark Eligible
+                Move to Under Process
               </button>
 
               <button
                 type="button"
                 class="btn-act btn-ineligible"
-                *ngIf="canMarkEligibility(d)"
+                *ngIf="canWaitlist(d)"
                 [disabled]="acting()"
-                (click)="openReasonPrompt('Ineligible')"
+                (click)="openReasonPrompt(AppStatus.Waitlisted, 'Waitlist Application')"
               >
-                <mat-icon>cancel</mat-icon>
-                Mark Ineligible
+                <mat-icon>hourglass_empty</mat-icon>
+                Move to Waitlist
               </button>
 
               <button
                 type="button"
                 class="btn-act btn-reject"
-                *ngIf="canReject(d)"
+                *ngIf="canRejectDocs(d)"
                 [disabled]="acting()"
-                (click)="openReasonPrompt('Rejected')"
+                (click)="openReasonPrompt(AppStatus.DocumentRejected, 'Reject Documents')"
               >
                 <mat-icon>block</mat-icon>
-                Reject Application
+                Document Rejected
               </button>
 
               <button
                 type="button"
-                class="btn-act btn-reopen"
-                *ngIf="canReopen(d)"
+                class="btn-act btn-reject"
+                *ngIf="canExpire(d)"
                 [disabled]="acting()"
-                (click)="setStatus('In Processing', 'Application reopened for review.')"
+                (click)="openReasonPrompt(AppStatus.AllocationExpired, 'Mark Allocation Expired')"
+              >
+                <mat-icon>event_busy</mat-icon>
+                Expire Application
+              </button>
+
+              <button
+                type="button"
+                class="btn-act btn-eligible"
+                *ngIf="d.status === AppStatus.AllocationExpired || d.status === AppStatus.RoomAllocatedFeePending"
+                [disabled]="acting()"
+                (click)="showExtendPanel.set(true)"
+              >
+                <mat-icon>schedule</mat-icon>
+                Extend Deadline
+              </button>
+
+              <button
+                type="button"
+                class="btn-act btn-ineligible"
+                *ngIf="d.status === AppStatus.AllocationExpired"
+                [disabled]="acting()"
+                (click)="showRequeuePanel.set(true)"
               >
                 <mat-icon>replay</mat-icon>
-                Reopen (In Processing)
+                Re-queue to Waitlist
               </button>
+            </div>
+
+            <div class="reason-panel" *ngIf="showExtendPanel()">
+              <div class="reason-panel__title">Extend Payment Deadline</div>
+              <div style="display:flex; gap:0.5rem; margin-bottom:0.45rem;">
+                <input type="number" min="1" [(ngModel)]="extendDays" placeholder="Days" style="width:90px; padding:0.4rem; border:1px solid #cbd5e0; border-radius:6px;" />
+                <input type="text" [(ngModel)]="extendReason" placeholder="Reason for extension..." style="flex:1; padding:0.4rem; border:1px solid #cbd5e0; border-radius:6px;" />
+              </div>
+              <div class="reason-panel__btns">
+                <button type="button" class="btn-cancel-sm" (click)="showExtendPanel.set(false)" [disabled]="acting()">Cancel</button>
+                <button type="button" class="btn-confirm-sm" style="background:#015C3A;" (click)="confirmExtend()" [disabled]="acting() || !extendReason.trim()">
+                  Confirm Extension
+                </button>
+              </div>
+            </div>
+
+            <div class="reason-panel" *ngIf="showRequeuePanel()">
+              <div class="reason-panel__title">Re-queue Expired Application to Waitlist</div>
+              <textarea rows="2" [(ngModel)]="requeueReason" placeholder="Reason for re-queueing..."></textarea>
+              <div class="reason-panel__btns">
+                <button type="button" class="btn-cancel-sm" (click)="showRequeuePanel.set(false)" [disabled]="acting()">Cancel</button>
+                <button type="button" class="btn-confirm-sm" (click)="confirmRequeue()" [disabled]="acting() || !requeueReason.trim()">
+                  Confirm Re-queue
+                </button>
+              </div>
             </div>
 
             <!-- Inline Reason / Confirmation Panel -->
             <div class="reason-panel" *ngIf="pendingAction() as pa">
               <div class="reason-panel__title">
-                Confirm "{{ pa }}" — Reason Required
+                Confirm "{{ pa.label }}" — Reason Required
               </div>
               <textarea
                 rows="2"
@@ -177,12 +284,12 @@ interface ApplicationViewDto {
               <div class="reason-panel__btns">
                 <button type="button" class="btn-cancel-sm" (click)="pendingAction.set(null)" [disabled]="acting()">Cancel</button>
                 <button type="button" class="btn-confirm-sm" (click)="confirmReasonAction()" [disabled]="acting()">
-                  {{ acting() ? 'Submitting...' : ('Confirm ' + pa) }}
+                  {{ acting() ? 'Submitting...' : ('Confirm ' + pa.label) }}
                 </button>
               </div>
             </div>
 
-            <!-- Add Admin Remark -->
+            <!-- Admin Remarks -->
             <div class="remark-row">
               <input
                 type="text"
@@ -190,21 +297,27 @@ interface ApplicationViewDto {
                 placeholder="Add an admin remark..."
                 (keyup.enter)="saveRemark()"
               />
-              <button type="button" class="btn-remark" (click)="saveRemark()" [disabled]="acting() || !remarkText.trim()">
-                Add Remark
+              <button
+                type="button"
+                class="btn-remark"
+                [disabled]="acting() || !remarkText.trim()"
+                (click)="saveRemark()"
+              >
+                Save Remark
               </button>
             </div>
+
             <pre class="remarks-box" *ngIf="d.adminRemarks">{{ d.adminRemarks }}</pre>
           </div>
 
           <!-- Status History Timeline -->
-          <div class="section-title">Status History Timeline</div>
-          <div class="timeline" *ngIf="d.history.length > 0; else noHistTpl">
+          <div class="section-title">Status History</div>
+          <div class="timeline" *ngIf="d.history && d.history.length > 0; else noHistTpl">
             <div class="timeline-item" *ngFor="let h of d.history">
               <div class="timeline-dot"></div>
               <div class="timeline-content">
                 <div class="timeline-head">
-                  <strong>{{ h.oldStatus || 'New' }} &rarr; {{ h.newStatus }}</strong>
+                  <strong>{{ h.oldStatus ? (getStatusLabel(h.oldStatus) + ' → ') : '' }}{{ getStatusLabel(h.newStatus) }}</strong>
                   <span class="timeline-date">{{ h.createdAt | date:'medium' }}</span>
                 </div>
                 <div class="timeline-meta">By {{ h.adminName }}</div>
@@ -237,10 +350,6 @@ interface ApplicationViewDto {
     .dialog-header {
       background: linear-gradient(135deg, #013828 0%, #015C3A 60%, #017A4A 100%);
       padding: 1.75rem 1.5rem 1.15rem; margin: -24px 0 0; border-radius: 4px 4px 0 0; text-align: center;
-    }
-    .header-icon {
-      display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
-      border-radius: 12px; background: rgba(212, 175, 55, 0.2); color: #D4AF37; margin-bottom: 0.45rem;
     }
     .dialog-header h2 { margin: 0; color: #FFFFFF; font-size: 1.2rem; font-weight: 700; }
     .header-subtitle { margin: 0.25rem 0 0; color: rgba(255, 255, 255, 0.8); font-size: 0.82rem; }
@@ -284,7 +393,6 @@ interface ApplicationViewDto {
     .btn-eligible { background: #15803d; }
     .btn-ineligible { background: #b45309; }
     .btn-reject { background: #c53030; }
-    .btn-reopen { background: #2b6cb0; }
     .reason-panel { margin-top: 0.75rem; padding: 0.75rem; background: #fff; border: 1.5px solid #cbd5e0; border-radius: 8px; }
     .reason-panel__title { font-size: 0.84rem; font-weight: 700; color: #9b2c2c; margin-bottom: 0.4rem; }
     .reason-panel textarea { width: 100%; padding: 0.5rem; border: 1px solid #cbd5e0; border-radius: 6px; font-family: inherit; box-sizing: border-box; }
@@ -318,6 +426,13 @@ interface ApplicationViewDto {
     .badge-warning { background: #fef3c7; color: #b45309; }
     .badge-success { background: #e6ffed; color: #22543d; }
     .badge-danger { background: #fff5f5; color: #c53030; }
+    .doc-review-list { display: flex; flex-direction: column; gap: 0.45rem; }
+    .doc-review-row { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.55rem 0.75rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; flex-wrap: wrap; }
+    .doc-file-sub { margin-left: 0.4rem; font-size: 0.78rem; color: #64748b; }
+    .doc-note { font-size: 0.78rem; color: #9b2c2c; margin-top: 0.15rem; }
+    .doc-review-right { display: flex; align-items: center; gap: 0.4rem; }
+    .btn-doc-accept { border: none; background: #15803d; color: #fff; padding: 0.28rem 0.6rem; border-radius: 6px; font-size: 0.76rem; font-weight: 700; cursor: pointer; }
+    .btn-doc-reject { border: none; background: #c53030; color: #fff; padding: 0.28rem 0.6rem; border-radius: 6px; font-size: 0.76rem; font-weight: 700; cursor: pointer; }
   `]
 })
 export class AdminApplicationDetailDialogComponent implements OnInit {
@@ -326,15 +441,23 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
   private dialog = inject(MatDialog);
   private dialogRef = inject(MatDialogRef<AdminApplicationDetailDialogComponent>);
 
+  readonly AppStatus = ApplicationStatus;
   detail = signal<ApplicationDetailDto | null>(null);
   loading = signal(false);
   acting = signal(false);
-  pendingAction = signal<'Ineligible' | 'Rejected' | null>(null);
+  pendingAction = signal<{ target: ApplicationStatus; label: string } | null>(null);
+  rejectDocType = signal<string | null>(null);
+  docRejectReason = '';
+  showExtendPanel = signal(false);
+  extendDays = 3;
+  extendReason = '';
+  showRequeuePanel = signal(false);
+  requeueReason = '';
   actionReason = '';
   remarkText = '';
   private changed = false;
 
-  constructor(@Inject(MAT_DIALOG_DATA) public data: ApplicationViewDto) {}
+  constructor(@Inject(MAT_DIALOG_DATA) public data: ApplicationViewDto) { }
 
   ngOnInit() {
     this.loadDetails();
@@ -350,24 +473,119 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
       });
   }
 
-  private isCompleted(d: ApplicationDetailDto): boolean {
-    return d.status === 'Allocation Complete' || d.status === 'AllocationComplete';
+  private isTerminal(d: ApplicationDetailDto): boolean {
+    return d.status === ApplicationStatus.ResidentActive || d.status === ApplicationStatus.AllocationExpired;
   }
 
   canVerifyFee(d: ApplicationDetailDto): boolean {
-    return !this.isCompleted(d) && d.status !== 'Rejected' && d.processingFee.status !== 'Verified';
+    return (
+      !this.isTerminal(d) &&
+      d.processingFee.status !== 'Verified' &&
+      (d.status === ApplicationStatus.DetailsConfirmed ||
+        d.status === ApplicationStatus.ProcessingFeePending ||
+        d.status === ApplicationStatus.PaymentVerificationPending)
+    );
   }
 
-  canMarkEligibility(d: ApplicationDetailDto): boolean {
-    return !this.isCompleted(d) && d.status !== 'Rejected' && d.status !== 'Eligible' && d.status !== 'Ineligible';
+  canMoveToUnderProcess(d: ApplicationDetailDto): boolean {
+    return (
+      d.status === ApplicationStatus.DetailsConfirmed ||
+      d.status === ApplicationStatus.DocumentRejected ||
+      d.status === ApplicationStatus.Waitlisted
+    );
   }
 
-  canReject(d: ApplicationDetailDto): boolean {
-    return !this.isCompleted(d) && d.status !== 'Rejected';
+  canWaitlist(d: ApplicationDetailDto): boolean {
+    return d.status === ApplicationStatus.UnderProcess;
   }
 
-  canReopen(d: ApplicationDetailDto): boolean {
-    return d.status === 'Rejected' || d.status === 'Ineligible';
+  canRejectDocs(d: ApplicationDetailDto): boolean {
+    return (
+      d.status === ApplicationStatus.DetailsConfirmed ||
+      d.status === ApplicationStatus.PaymentVerificationPending ||
+      d.status === ApplicationStatus.UnderProcess
+    );
+  }
+
+  canReviewDocs(d: ApplicationDetailDto): boolean {
+    return (
+      d.status === ApplicationStatus.UnderProcess ||
+      d.status === ApplicationStatus.DocumentRejected
+    );
+  }
+
+  reviewDoc(docType: string, decision: 'Accepted' | 'Rejected', reason?: string) {
+    this.acting.set(true);
+    this.admin
+      .reviewApplicationDocument(this.data.id, docType, decision, reason)
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: (updated) => {
+          this.detail.set(updated);
+          this.rejectDocType.set(null);
+          this.docRejectReason = '';
+          this.changed = true;
+          this.snack.open(`Document ${docType} ${decision.toLowerCase()}.`, '✓', { duration: 2500 });
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to review document', 'Close', { duration: 4000 }),
+      });
+  }
+
+  promptDocReject(docType: string) {
+    this.docRejectReason = '';
+    this.rejectDocType.set(docType);
+  }
+
+  confirmDocReject() {
+    const dt = this.rejectDocType();
+    if (!dt || !this.docRejectReason.trim()) return;
+    this.reviewDoc(dt, 'Rejected', this.docRejectReason.trim());
+  }
+
+  confirmExtend() {
+    if (!this.extendReason.trim()) return;
+    this.acting.set(true);
+    this.admin
+      .extendAllocationDeadline(this.data.id, Number(this.extendDays || 3), this.extendReason.trim())
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: () => {
+          this.showExtendPanel.set(false);
+          this.extendReason = '';
+          this.changed = true;
+          this.snack.open('Deadline extended.', '✓', { duration: 3000 });
+          this.loadDetails();
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to extend deadline', 'Close', { duration: 4000 }),
+      });
+  }
+
+  confirmRequeue() {
+    if (!this.requeueReason.trim()) return;
+    this.acting.set(true);
+    this.admin
+      .requeueExpiredToWaitlist(this.data.id, this.requeueReason.trim())
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: () => {
+          this.showRequeuePanel.set(false);
+          this.requeueReason = '';
+          this.changed = true;
+          this.snack.open('Application re-queued to waitlist.', '✓', { duration: 3000 });
+          this.loadDetails();
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to re-queue application', 'Close', { duration: 4000 }),
+      });
+  }
+
+  canExpire(d: ApplicationDetailDto): boolean {
+    return (
+      d.status === ApplicationStatus.UnderProcess ||
+      d.status === ApplicationStatus.Waitlisted ||
+      d.status === ApplicationStatus.DocumentRejected ||
+      d.status === ApplicationStatus.RoomAllocatedFeePending ||
+      d.status === ApplicationStatus.FinalFeeVerificationPending
+    );
   }
 
   verifyFee() {
@@ -378,28 +596,28 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
         next: (updated) => {
           this.detail.set(updated);
           this.changed = true;
-          this.snack.open('Processing fee verified & moved to In Processing', '✓', { duration: 3000 });
+          this.snack.open('Processing fee verified & moved to Under Process', '✓', { duration: 3000 });
         },
         error: (err) => this.snack.open(err?.error?.message || 'Failed to verify fee', 'Close', { duration: 4000 })
       });
   }
 
-  openReasonPrompt(target: 'Ineligible' | 'Rejected') {
+  openReasonPrompt(target: ApplicationStatus, label: string) {
     this.actionReason = '';
-    this.pendingAction.set(target);
+    this.pendingAction.set({ target, label });
   }
 
   confirmReasonAction() {
-    const target = this.pendingAction();
-    if (!target) return;
+    const pa = this.pendingAction();
+    if (!pa) return;
     if (!this.actionReason.trim()) {
       this.snack.open('Please enter a reason.', 'Close', { duration: 3000 });
       return;
     }
-    this.setStatus(target, this.actionReason.trim());
+    this.setStatus(pa.target, this.actionReason.trim());
   }
 
-  setStatus(status: string, reason?: string) {
+  setStatus(status: ApplicationStatus, reason?: string) {
     this.acting.set(true);
     this.admin.updateApplicationStatus(this.data.id, status, reason)
       .pipe(finalize(() => this.acting.set(false)))
@@ -409,7 +627,7 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
           this.pendingAction.set(null);
           this.actionReason = '';
           this.changed = true;
-          this.snack.open(`Application updated to ${status}`, '✓', { duration: 3000 });
+          this.snack.open(`Application updated to ${getStatusMeta(status).label}`, '✓', { duration: 3000 });
         },
         error: (err) => this.snack.open(err?.error?.message || 'Failed to update status', 'Close', { duration: 4000 })
       });
@@ -446,21 +664,12 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
     });
   }
 
+  getStatusLabel(status: string): string {
+    return getStatusMeta(status).label;
+  }
+
   getBadgeClass(status: string): string {
-    switch (status) {
-      case 'Not Processed': return 'badge-neutral';
-      case 'In Processing':
-      case 'Submitted':
-      case 'UnderReview': return 'badge-info';
-      case 'Room Allocated': return 'badge-warning';
-      case 'Eligible':
-      case 'Allocation Complete':
-      case 'AllocationComplete': return 'badge-success';
-      case 'Ineligible':
-      case 'Rejected':
-      case 'Room Not Assigned': return 'badge-danger';
-      default: return 'badge-neutral';
-    }
+    return mapBadgeColorToClass(status);
   }
 }
 
@@ -485,15 +694,8 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
         <div class="filter-box">
           <select [formControl]="statusControl" class="status-select">
             <option value="All Statuses">All Statuses</option>
-            <option value="pending">Pending (All Uncompleted)</option>
-            <option value="Submitted">Submitted</option>
-            <option value="UnderReview">UnderReview</option>
-            <option value="In Processing">In Processing</option>
-            <option value="Eligible">Eligible</option>
-            <option value="Ineligible">Ineligible</option>
-            <option value="Rejected">Rejected</option>
-            <option value="Room Allocated">Room Allocated</option>
-            <option value="Allocation Complete">Allocation Complete</option>
+            <option value="pending">Pending (All Active)</option>
+            <option *ngFor="let opt of statusOptions" [value]="opt.key">{{ opt.label }}</option>
           </select>
         </div>
       </div>
@@ -537,7 +739,7 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
             <th mat-header-cell *matHeaderCellDef>Status</th>
             <td mat-cell *matCellDef="let app">
               <span class="status-badge" [ngClass]="getBadgeClass(app.status)">
-                {{ app.status }}
+                {{ app.statusLabel }}
               </span>
             </td>
           </ng-container>
@@ -576,7 +778,7 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
       font-size: 0.9rem; font-family: inherit; color: #2d3748; background: #fff; transition: all 0.2s;
     }
     .search-box input:focus { outline: none; border-color: #015C3A; box-shadow: 0 0 0 3px rgba(1, 92, 58, 0.1); }
-    .filter-box { min-width: 220px; }
+    .filter-box { min-width: 240px; }
     .status-select {
       width: 100%; padding: 0.6rem 2rem 0.6rem 1rem; border: 1px solid #e2e8f0; border-radius: 8px;
       font-size: 0.9rem; font-family: inherit; color: #2d3748; background: #fff; cursor: pointer;
@@ -593,10 +795,6 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
     :host ::ng-deep .mat-mdc-cell { font-size: 0.88rem; color: #2d3748; padding-top: 0.6rem; padding-bottom: 0.6rem; }
     :host ::ng-deep .data-row:hover { background: #f0faf4 !important; }
     .hostel-name-cell { display: flex; align-items: center; gap: 0.6rem; }
-    .hostel-avatar {
-      display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
-      border-radius: 8px; background: linear-gradient(135deg, #013828, #015C3A); color: #D4AF37; font-weight: 700; font-size: 0.85rem;
-    }
     .cnic-text { font-family: monospace; color: #4a5568; background: #f1f5f9; padding: 0.2rem 0.4rem; border-radius: 4px; font-size: 0.85rem; }
     .status-badge { display: inline-block; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
     .badge-neutral { background: #edf2f7; color: #4a5568; }
@@ -615,6 +813,7 @@ export class AdminApplicationViewComponent implements OnInit {
   private dialog = inject(MatDialog);
   private route = inject(ActivatedRoute);
 
+  readonly statusOptions = STORED_STATUS_OPTIONS;
   searchControl = new FormControl('');
   statusControl = new FormControl('All Statuses');
 
@@ -656,7 +855,8 @@ export class AdminApplicationViewComponent implements OnInit {
             province: app.province || 'Sindh',
             district: app.district || 'N/A',
             batch: app.batch || '2021',
-            status: app.status || 'Submitted',
+            status: app.status || ApplicationStatus.PendingConfirmation,
+            statusLabel: app.statusLabel || getStatusMeta(app.status).label,
             hasPhoto: app.hasPhoto,
             photoVersion: app.photoVersion,
           }));
@@ -675,8 +875,10 @@ export class AdminApplicationViewComponent implements OnInit {
     const status = this.statusQuery();
 
     if (status === 'pending') {
-      list = list.filter(app =>
-        app.status !== 'AllocationComplete' && app.status !== 'Allocation Complete'
+      list = list.filter(
+        (app) =>
+          app.status !== ApplicationStatus.ResidentActive &&
+          app.status !== ApplicationStatus.AllocationExpired
       );
     } else if (status !== 'All Statuses') {
       list = list.filter(app => app.status === status);
@@ -695,20 +897,7 @@ export class AdminApplicationViewComponent implements OnInit {
   });
 
   getBadgeClass(status: string): string {
-    switch (status) {
-      case 'Not Processed': return 'badge-neutral';
-      case 'In Processing':
-      case 'Submitted':
-      case 'UnderReview': return 'badge-info';
-      case 'Room Allocated': return 'badge-warning';
-      case 'Eligible':
-      case 'Allocation Complete':
-      case 'AllocationComplete': return 'badge-success';
-      case 'Ineligible':
-      case 'Rejected':
-      case 'Room Not Assigned': return 'badge-danger';
-      default: return 'badge-neutral';
-    }
+    return mapBadgeColorToClass(status);
   }
 
   viewApplication(app: ApplicationViewDto) {

@@ -18,6 +18,9 @@ export class Resident {
   @Column({ name: 'IsCurrentResident', type: 'boolean', default: true })
   isCurrentResident!: boolean;
 
+  @Column({ name: 'CardToken', type: 'varchar', length: 64, nullable: true, unique: true })
+  cardToken!: string | null;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

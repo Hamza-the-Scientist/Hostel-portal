@@ -17,6 +17,16 @@
     </div>
   </div>
 
+  <app-journey-stepper *ngIf="journeyService.journey()?.statusKey !== 'ResidentActive'" [journey]="journeyService.journey()"></app-journey-stepper>
+
+  <div *ngIf="journeyService.journey()?.statusKey === 'ResidentActive'" style="background:#f4fbf7; border:1px solid #b7d8c4; border-radius:12px; padding:1rem 1.25rem; margin-bottom:1.25rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+    <div>
+      <strong style="color:#015C3A; font-size:1rem;">Active Hostel Resident</strong>
+      <div style="color:#475569; font-size:0.86rem;">Your residency is active. Access your Resident Card, Roommates, and Warden contact in My Hostel.</div>
+    </div>
+    <a routerLink="/student/hostel" style="background:#015C3A; color:#fff; padding:0.5rem 1rem; border-radius:8px; text-decoration:none; font-weight:700; font-size:0.86rem;">Open My Hostel &rarr;</a>
+  </div>
+
   @if (loading()) {
     <!-- Skeleton loader for 4 metric cards -->
     <div class="cards-grid">

@@ -4,7 +4,9 @@ import { RouterOutlet, RouterLink, RouterLinkActive, Router } from '@angular/rou
 import { AuthService } from '../../core/auth.service';
 import { ResidencyService, StudentResidencyDto } from '../residency.service';
 import { StudentProfileService } from '../student-profile.service';
+import { StudentJourneyService } from '../student-journey.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { MatSnackBar } from '@angular/material/snack-bar';
 
 @Component({
   selector: 'app-student-layout',
@@ -17,7 +19,11 @@ export class LayoutComponent {
   private authService = inject(AuthService);
   private residencyService = inject(ResidencyService);
   private profileService = inject(StudentProfileService);
+  private journeyService = inject(StudentJourneyService);
+  private snack = inject(MatSnackBar);
   private router = inject(Router);
+
+  readonly journey = this.journeyService.journey;
 
   sidebarCollapsed = signal(false);
   mobileMenuOpen   = signal(false);
@@ -70,6 +76,13 @@ export class LayoutComponent {
   constructor() {
     this.residencyService.getResidencyStatus().subscribe(r => this.residency.set(r));
     this.profileService.getProfile().subscribe({ error: () => {} });
+    this.journeyService.loadJourney().subscribe({ error: () => {} });
+  }
+
+  onLockedClick(event: Event, reason: string | null | undefined) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.snack.open(reason || 'This section is currently locked.', 'OK', { duration: 3500 });
   }
 
   toggleSidebar(): void {

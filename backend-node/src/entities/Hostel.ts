@@ -38,6 +38,9 @@ export class Hostel {
   @Column({ name: 'WardenPhone', type: 'varchar', length: 20, nullable: true })
   wardenPhone!: string | null;
 
+  @Column({ name: 'WardenEmail', type: 'varchar', length: 150, nullable: true })
+  wardenEmail!: string | null;
+
   @Column({ name: 'IsActive', type: 'boolean', default: true })
   isActive!: boolean;
 

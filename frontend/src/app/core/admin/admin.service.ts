@@ -119,9 +119,20 @@ export class AdminService {
   }
 
   // Payments / Room changes / Complaints
-  getPayments(status?: string | null): Observable<PaymentRecordDto[]> {
-    const params: Record<string, string> = status ? { status } : {};
+  getPayments(status?: string | null, type?: string | null): Observable<PaymentRecordDto[]> {
+    const params: Record<string, string> = {};
+    if (status) params['status'] = status;
+    if (type && type !== 'all') params['type'] = type;
     return this.http.get<PaymentRecordDto[]>(`${this.base}/payments`, { params });
+  }
+  getPaymentSlipBlob(submissionId: number): Observable<Blob> {
+    return this.http.get(`${this.base}/payments/${submissionId}/slip`, { responseType: 'blob' });
+  }
+  verifyPaymentSubmission(submissionId: number): Observable<any> {
+    return this.http.post<any>(`${this.base}/payments/${submissionId}/verify`, {});
+  }
+  rejectPaymentSubmission(submissionId: number, reason: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/payments/${submissionId}/reject`, { reason });
   }
   getRoomChangeRequests(status?: string | null): Observable<RoomChangeRecordDto[]> {
     const params: Record<string, string> = status ? { status } : {};
@@ -141,6 +152,9 @@ export class AdminService {
   }
   assignChallan(residentId: number): Observable<any> {
     return this.http.post<any>(`${this.base}/residents/${residentId}/challan`, {});
+  }
+  regenerateResidentCard(residentId: number): Observable<{ message: string; cardToken: string }> {
+    return this.http.post<{ message: string; cardToken: string }>(`${this.base}/residents/${residentId}/regenerate-card`, {});
   }
   verifyChallan(
     challanId: number,
@@ -175,22 +189,50 @@ export class AdminService {
   addApplicationRemark(applicationId: number, remark: string): Observable<ApplicationDetailDto> {
     return this.http.post<ApplicationDetailDto>(`${this.base}/applications/${applicationId}/remarks`, { remark });
   }
+  reviewApplicationDocument(
+    applicationId: number,
+    docType: string,
+    decision: 'Accepted' | 'Rejected',
+    reason?: string
+  ): Observable<ApplicationDetailDto> {
+    return this.http.post<ApplicationDetailDto>(
+      `${this.base}/applications/${applicationId}/documents/${docType}/review`,
+      { decision, reason }
+    );
+  }
+  extendAllocationDeadline(applicationId: number, days: number, reason: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/applications/${applicationId}/extend-deadline`, { days, reason });
+  }
+  requeueExpiredToWaitlist(applicationId: number, reason: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/applications/${applicationId}/requeue-waitlist`, { reason });
+  }
+
+  // District Quotas
+  getHostelQuotas(hostelId: number): Observable<any> {
+    return this.http.get<any>(`${this.base}/hostels/${hostelId}/quotas`);
+  }
+  saveHostelQuotas(hostelId: number, quotas: Array<{ district: string; seats: number }>): Observable<any> {
+    return this.http.put<any>(`${this.base}/hostels/${hostelId}/quotas`, { quotas });
+  }
 
   // Merit & Allocation
-  runEligibilityCheck(): Observable<void> {
-    return this.http.post<void>(`${this.base}/merit/run-eligibility`, {});
+  runEligibilityCheck(): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/run-eligibility`, {});
   }
-  generateMerit(): Observable<void> {
-    return this.http.post<void>(`${this.base}/merit/generate`, {});
+  generateMerit(): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/generate`, {});
   }
-  allocateRooms(): Observable<void> {
-    return this.http.post<void>(`${this.base}/merit/allocate`, {});
+  allocateRooms(dryRun = false): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/allocate`, { dryRun });
   }
-  startSecondRound(): Observable<void> {
-    return this.http.post<void>(`${this.base}/merit/second-round`, {});
+  startSecondRound(dryRun = false): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/second-round`, { dryRun });
   }
-  getMeritResults(): Observable<MeritResultDto[]> {
-    return this.http.get<MeritResultDto[]>(`${this.base}/merit/results`);
+  expireOverdueAllocations(): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/expire-overdue`, {});
+  }
+  getMeritResults(filters: Record<string, string> = {}): Observable<any> {
+    return this.http.get<any>(`${this.base}/merit/results`, { params: filters });
   }
 
   // Settings

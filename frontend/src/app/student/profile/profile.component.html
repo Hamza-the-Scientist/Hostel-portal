@@ -73,17 +73,24 @@
           <span class="v-label">Admission Category</span>
           <span class="v-value">{{ admissionCategory() === 'SelfFinance' ? 'Self Finance' : admissionCategory() }}</span>
         </div>
+        <div class="v-item" *ngIf="p.verifiedInfo.cpn !== null && p.verifiedInfo.cpn !== undefined">
+          <span class="v-label">CPN</span>
+          <span class="v-value">{{ p.verifiedInfo.cpn }}</span>
+        </div>
       </div>
     </section>
 
     <!-- SECTION B: HOSTEL APPLICATION FORM (SUH-1) -->
-    <section class="card suh-card">
+    <section class="card suh-card" id="suhFormSection">
       <div class="suh-top-bar">
         <div>
           <h2 class="suh-title">FORM SUH-1</h2>
           <p class="suh-subtitle">Hostel Application Form — University of Sindh, Jamshoro</p>
         </div>
         <div class="suh-badges">
+          <span class="complete-badge" *ngIf="isProfileComplete()">
+            &#10004; Profile Complete
+          </span>
           <span class="applicant-badge" [class.badge-fresh]="applicantType() === 'Fresh'">
             &#128274; {{ applicantType() === 'Fresh' ? 'Fresh Admission' : 'Re-Allotment' }}
           </span>
@@ -110,6 +117,21 @@
             class="completion-bar__fill"
             [style.width.%]="completeness().total ? (completeness().completed / completeness().total) * 100 : 0"
           ></div>
+        </div>
+      </div>
+
+      <!-- Missing Items Checklist (each item links to its field) -->
+      <div class="missing-checklist" *ngIf="completeness().missing.length > 0">
+        <div class="missing-checklist__title">Missing items to unlock Hostel Application:</div>
+        <div class="missing-chips">
+          <button
+            type="button"
+            class="missing-chip"
+            *ngFor="let item of completeness().missing"
+            (click)="scrollToMissingItem(item)"
+          >
+            {{ item }} &rarr;
+          </button>
         </div>
       </div>
 
@@ -290,7 +312,7 @@
         </div>
 
         <!-- Required Documents -->
-        <div class="form-section-title">Required Documents</div>
+        <div class="form-section-title" id="docsSection">Required Documents</div>
         <div class="docs-grid">
           <div class="doc-card" *ngFor="let doc of documents()" [class.doc-card--done]="doc.uploaded">
             <div class="doc-card__head">
@@ -344,7 +366,7 @@
 
         <!-- Declaration by Applicant -->
         <div class="form-section-title">Declaration by Applicant</div>
-        <div class="declaration-box">
+        <div class="declaration-box" id="declarationBox">
           <p class="declaration-text">
             "I hereby declare that I shall abide by all the rules and regulations for the residents of Hostels as prescribed by the University of Sindh."
           </p>
