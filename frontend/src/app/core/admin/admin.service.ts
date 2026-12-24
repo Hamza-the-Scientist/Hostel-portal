@@ -234,6 +234,24 @@ export class AdminService {
   getMeritResults(filters: Record<string, string> = {}): Observable<any> {
     return this.http.get<any>(`${this.base}/merit/results`, { params: filters });
   }
+  runComplianceCheck(): Observable<any> {
+    return this.http.get<any>(`${this.base}/allocation/compliance-check`);
+  }
+
+  // Seat Distribution
+  getSeatDistributionSummary(academicYear?: string): Observable<any> {
+    const params: Record<string, string> = {};
+    if (academicYear) params['academicYear'] = academicYear;
+    return this.http.get<any>(`${this.base}/seat-distribution/summary`, { params });
+  }
+  getSeatDistributionPreview(hostelId: number, academicYear?: string): Observable<any> {
+    const params: Record<string, string> = { hostelId: String(hostelId) };
+    if (academicYear) params['academicYear'] = academicYear;
+    return this.http.get<any>(`${this.base}/seat-distribution/preview`, { params });
+  }
+  distributeSeats(payload: { hostelId?: number; all?: boolean; academicYear?: string }): Observable<any> {
+    return this.http.post<any>(`${this.base}/seat-distribution/distribute`, payload);
+  }
 
   // Settings
   getSettings(): Observable<AdminSettingsDto> {

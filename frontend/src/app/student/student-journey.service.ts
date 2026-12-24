@@ -23,6 +23,7 @@ export interface JourneyResponseDto {
   statusKey: string;
   statusLabel: string;
   badgeColor: BadgeColor;
+  ineligibleReason?: string | null;
   profile: {
     complete: boolean;
     missing: string[];
@@ -65,7 +66,15 @@ export interface EligibleHostelDto {
   rating: number;
   keyAmenities: string[];
   isEligible: boolean;
+  eligible?: boolean;
+  reasons?: string[];
   eligibilityReason: string;
+}
+
+export interface EligibleHostelsResponseDto {
+  allBlocked: boolean;
+  primaryReason: string | null;
+  hostels: EligibleHostelDto[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -81,8 +90,8 @@ export class StudentJourneyService {
     );
   }
 
-  getEligibleHostels(): Observable<EligibleHostelDto[]> {
-    return this.http.get<EligibleHostelDto[]>(`${this.base}/eligible-hostels`);
+  getEligibleHostels(): Observable<EligibleHostelsResponseDto> {
+    return this.http.get<EligibleHostelsResponseDto>(`${this.base}/eligible-hostels`);
   }
 
   submitApplication(hostelIds: number[]): Observable<JourneyResponseDto> {

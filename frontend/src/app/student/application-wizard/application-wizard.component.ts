@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -41,6 +41,14 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
       </div>
 
       <ng-container *ngIf="!loading() && journey() as j">
+        <!-- INELIGIBLE STATUS BANNER -->
+        <div *ngIf="j.statusKey === 'Ineligible'" class="card red-gate-card">
+          <span class="badge badge-red">Not Eligible</span>
+          <h2>Your Application is Not Eligible</h2>
+          <p class="red-reason">{{ j.ineligibleReason || 'Your profile does not satisfy current hostel eligibility rules.' }}</p>
+          <p class="muted">You can continue using your profile and account, but hostel allocation is blocked under current rules.</p>
+        </div>
+
         <!-- STEP 1 GATE: PROFILE INCOMPLETE -->
         <div *ngIf="!j.profile.complete && !j.application" class="card gate-card">
           <div class="gate-header">
@@ -68,7 +76,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
               <span class="badge badge-blue">Step 2 &bull; Hostel Preferences</span>
               <h2>{{ editingPreferences() ? 'Update Hostel Preferences' : 'Select Eligible Hostels' }}</h2>
               <p class="muted">
-                Only hostels matching your gender and eligibility rules are shown. Select one or more hostels and drag to set your priority order.
+                Only hostels matching your gender, district, category, and academic rules are selectable.
               </p>
             </div>
             <button
@@ -81,14 +89,16 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
             </button>
           </div>
 
-          <div *ngIf="loadingHostels()" class="inline-loading">Loading eligible hostels...</div>
+          <div *ngIf="loadingHostels()" class="inline-loading">Checking hostel eligibility...</div>
 
-          <div *ngIf="!loadingHostels() && eligibleHostels().length === 0" class="empty-box">
-            No hostels currently match your eligibility criteria. Please contact the Provost Office for assistance.
+          <!-- ALL BLOCKED RED BANNER -->
+          <div *ngIf="!loadingHostels() && allBlocked()" class="red-gate-banner">
+            <strong>Not Eligible for Hostel Accommodation</strong>
+            <p>{{ primaryBlockReason() || 'You are not eligible for any hostel under current rules.' }}</p>
           </div>
 
-          <div *ngIf="!loadingHostels() && eligibleHostels().length > 0" class="selection-grid">
-            <!-- Left: Eligible Hostels -->
+          <div *ngIf="!loadingHostels() && !allBlocked() && eligibleHostels().length > 0" class="selection-grid">
+            <!-- Left: Eligible Hostels + Greyed-out Blocked Hostels -->
             <div class="hostels-column">
               <h3 class="col-title">Eligible Hostels ({{ eligibleHostels().length }})</h3>
               <div class="hostel-cards">
@@ -131,6 +141,23 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
                   </div>
                 </div>
               </div>
+
+              <!-- Blocked Hostels (same gender or other) shown greyed out with reason -->
+              <ng-container *ngIf="blockedHostels().length > 0">
+                <h3 class="col-title" style="margin-top:1.25rem; color:#64748b;">Ineligible Hostels ({{ blockedHostels().length }})</h3>
+                <div class="hostel-cards">
+                  <div *ngFor="let bh of blockedHostels()" class="hostel-card blocked">
+                    <div class="hostel-top">
+                      <div>
+                        <h4>{{ bh.name }}</h4>
+                        <span class="hostel-loc">{{ bh.location || 'Main Campus' }} &bull; {{ bh.gender }}</span>
+                      </div>
+                      <span class="badge badge-red">Blocked</span>
+                    </div>
+                    <div class="blocked-reason">{{ bh.reasons?.[0] || bh.eligibilityReason }}</div>
+                  </div>
+                </div>
+              </ng-container>
             </div>
 
             <!-- Right: Drag-and-Drop Priority Order -->
@@ -160,32 +187,9 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
                     <span>{{ item.availableBeds }} vacant &bull; {{ item.location || 'Main Campus' }}</span>
                   </div>
                   <div class="priority-controls">
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      [disabled]="i === 0"
-                      (click)="moveItem(i, -1)"
-                      title="Move up"
-                    >
-                      &uarr;
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      [disabled]="i === selectedHostels().length - 1"
-                      (click)="moveItem(i, 1)"
-                      title="Move down"
-                    >
-                      &darr;
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-btn remove"
-                      (click)="removeHostel(item.hostelId)"
-                      title="Remove"
-                    >
-                      &times;
-                    </button>
+                    <button type="button" class="icon-btn" [disabled]="i === 0" (click)="moveItem(i, -1)" title="Move up">&uarr;</button>
+                    <button type="button" class="icon-btn" [disabled]="i === selectedHostels().length - 1" (click)="moveItem(i, 1)" title="Move down">&darr;</button>
+                    <button type="button" class="icon-btn remove" (click)="removeHostel(item.hostelId)" title="Remove">&times;</button>
                   </div>
                 </div>
               </div>
@@ -237,30 +241,12 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
             </div>
 
             <div class="summary-grid">
-              <div class="summary-field">
-                <label>CNIC</label>
-                <span>{{ p.verifiedInfo.cnic }}</span>
-              </div>
-              <div class="summary-field">
-                <label>Home District</label>
-                <span>{{ p.verifiedInfo.district }}</span>
-              </div>
-              <div class="summary-field">
-                <label>Program</label>
-                <span>{{ p.verifiedInfo.academicProgram || p.verifiedInfo.program }}</span>
-              </div>
-              <div class="summary-field">
-                <label>Academic Year / Semester</label>
-                <span>{{ p.verifiedInfo.academicYear }} &bull; Semester {{ p.verifiedInfo.currentSemester || p.verifiedInfo.semester }}</span>
-              </div>
-              <div class="summary-field">
-                <label>CPN</label>
-                <span>{{ p.verifiedInfo.cpn !== null && p.verifiedInfo.cpn !== undefined ? (p.verifiedInfo.cpn | number:'1.2-2') : 'Not Assigned' }}</span>
-              </div>
-              <div class="summary-field">
-                <label>Admission Category</label>
-                <span>{{ p.verifiedInfo.admissionCategory || 'Merit' }}</span>
-              </div>
+              <div class="summary-field"><label>CNIC</label><span>{{ p.verifiedInfo.cnic }}</span></div>
+              <div class="summary-field"><label>Home District</label><span>{{ p.verifiedInfo.district }}</span></div>
+              <div class="summary-field"><label>Program</label><span>{{ p.verifiedInfo.academicProgram || p.verifiedInfo.program }}</span></div>
+              <div class="summary-field"><label>Academic Year / Semester</label><span>{{ p.verifiedInfo.academicYear }} &bull; Semester {{ p.verifiedInfo.currentSemester || p.verifiedInfo.semester }}</span></div>
+              <div class="summary-field"><label>CPN</label><span>{{ p.verifiedInfo.cpn !== null && p.verifiedInfo.cpn !== undefined ? (p.verifiedInfo.cpn | number:'1.2-2') : 'Not Assigned' }}</span></div>
+              <div class="summary-field"><label>Admission Category</label><span>{{ p.verifiedInfo.admissionCategory || 'Merit' }}</span></div>
             </div>
           </ng-container>
 
@@ -293,9 +279,9 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
           </div>
         </div>
 
-        <!-- POST-CONFIRMATION SUMMARY (DetailsConfirmed or later) -->
+        <!-- POST-CONFIRMATION SUMMARY -->
         <div
-          *ngIf="j.application && j.statusKey !== 'PendingConfirmation' && !editingPreferences()"
+          *ngIf="j.application && j.statusKey !== 'PendingConfirmation' && j.statusKey !== 'Ineligible' && !editingPreferences()"
           class="card locked-card"
         >
           <div class="card-header-row">
@@ -325,6 +311,10 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
   styles: [`
     .wizard-page { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.25rem; }
     .card, .state-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 1.5rem; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+    .red-gate-card { border: 1.5px solid #fecaca; background: #fff5f5; }
+    .red-reason { color: #991b1b; font-weight: 700; font-size: 0.96rem; margin: 0.5rem 0; }
+    .red-gate-banner { background: #fef2f2; border: 1.5px solid #fecaca; color: #991b1b; border-radius: 12px; padding: 1.15rem; }
+    .red-gate-banner p { margin: 0.35rem 0 0; font-size: 0.9rem; }
     .state-card { text-align: center; padding: 2.5rem; color: #475569; }
     .spinner { width: 32px; height: 32px; border: 3px solid #e2e8f0; border-top-color: #015C3A; border-radius: 50%; margin: 0 auto 0.75rem; animation: spin 0.8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -353,6 +343,9 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
     .hostel-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s; background: #fff; }
     .hostel-card:hover { border-color: #015C3A; box-shadow: 0 4px 12px rgba(1,92,58,0.08); }
     .hostel-card.selected { border-color: #015C3A; background: #f4fbf7; }
+    .hostel-card.blocked { background: #f8fafc; opacity: 0.72; cursor: not-allowed; border-color: #cbd5e1; }
+    .hostel-card.blocked:hover { border-color: #cbd5e1; box-shadow: none; }
+    .blocked-reason { margin-top: 0.45rem; font-size: 0.82rem; color: #991b1b; font-weight: 600; }
     .hostel-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
     .hostel-top h4 { margin: 0; font-size: 1rem; font-weight: 700; color: #014229; }
     .hostel-loc { font-size: 0.8rem; color: #64748b; }
@@ -366,7 +359,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
     .btn-select { border: 1px solid #015C3A; background: #fff; color: #015C3A; padding: 0.35rem 0.75rem; border-radius: 8px; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
     .btn-select.active { background: #015C3A; color: #fff; }
     .priority-column { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem; }
-    .empty-priority, .empty-box { padding: 1.5rem; text-align: center; color: #64748b; font-size: 0.88rem; border: 1px dashed #cbd5e1; border-radius: 10px; background: #fff; }
+    .empty-priority { padding: 1.5rem; text-align: center; color: #64748b; font-size: 0.88rem; border: 1px dashed #cbd5e1; border-radius: 10px; background: #fff; }
     .priority-list { display: flex; flex-direction: column; gap: 0.6rem; }
     .priority-item { display: flex; align-items: center; gap: 0.6rem; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0.65rem 0.75rem; cursor: grab; }
     .drag-handle { color: #94a3b8; font-weight: 700; user-select: none; }
@@ -404,6 +397,9 @@ export class ApplicationWizardComponent implements OnInit {
   readonly journey = this.journeyService.journey;
   readonly profile = signal<StudentProfileDto | null>(null);
   readonly eligibleHostels = signal<EligibleHostelDto[]>([]);
+  readonly blockedHostels = signal<EligibleHostelDto[]>([]);
+  readonly allBlocked = signal<boolean>(false);
+  readonly primaryBlockReason = signal<string | null>(null);
   readonly selectedHostels = signal<EligibleHostelDto[]>([]);
 
   readonly loading = signal<boolean>(true);
@@ -446,11 +442,18 @@ export class ApplicationWizardComponent implements OnInit {
       .getEligibleHostels()
       .pipe(finalize(() => this.loadingHostels.set(false)))
       .subscribe({
-        next: (list) => {
-          this.eligibleHostels.set(list);
+        next: (res) => {
+          const all = res.hostels || [];
+          const elig = all.filter((h) => h.eligible ?? h.isEligible);
+          const blocked = all.filter((h) => !(h.eligible ?? h.isEligible));
+          this.eligibleHostels.set(elig);
+          this.blockedHostels.set(blocked);
+          this.allBlocked.set(Boolean(res.allBlocked));
+          this.primaryBlockReason.set(res.primaryReason || null);
+
           if (preselectIds && preselectIds.length) {
             const ordered = preselectIds
-              .map((id) => list.find((h) => h.hostelId === id))
+              .map((id) => elig.find((h) => h.hostelId === id))
               .filter((h): h is EligibleHostelDto => !!h);
             this.selectedHostels.set(ordered);
           }
@@ -557,6 +560,7 @@ export class ApplicationWizardComponent implements OnInit {
           this.snackBar.open(err?.error?.message || 'Failed to confirm details.', 'Close', {
             duration: 4500,
           });
+          this.loadAll();
         },
       });
   }

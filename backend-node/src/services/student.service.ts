@@ -880,10 +880,20 @@ export class StudentService {
       }
     }
 
+    let ineligibleReason: string | null = null;
+    if (app?.status === ApplicationStatus.Ineligible) {
+      const latestInelig = await AppDataSource.getRepository(ApplicationStatusHistory).findOne({
+        where: { applicationId: app.applicationId, newStatus: ApplicationStatus.Ineligible },
+        order: { historyId: 'DESC' },
+      });
+      ineligibleReason = latestInelig?.reason || 'Your application does not meet current hostel eligibility rules.';
+    }
+
     return {
       statusKey: meta.key,
       statusLabel: meta.label,
       badgeColor: meta.badgeColor,
+      ineligibleReason,
       profile: profileCheck,
       application: app
         ? {
@@ -964,11 +974,21 @@ export class StudentService {
       throw { status: 400, message: 'Please select at least one eligible hostel.' };
     }
 
+    const allReasons: string[] = [];
     for (const hId of hostelIds) {
-      const ok = await EligibilityService.checkEligibility(student.studentId, hId);
-      if (!ok) {
-        throw { status: 400, message: `Hostel #${hId} is not eligible for your profile.` };
+      const evalRes = await EligibilityService.evaluate(student.studentId, hId);
+      if (!evalRes.eligible) {
+        allReasons.push(...evalRes.reasons);
       }
+    }
+    if (allReasons.length > 0) {
+      const uniqueReasons = Array.from(new Set(allReasons));
+      throw {
+        status: 403,
+        code: 'NOT_ELIGIBLE',
+        message: uniqueReasons[0],
+        reasons: uniqueReasons,
+      };
     }
 
     await AppDataSource.transaction(async (manager) => {
@@ -1042,11 +1062,21 @@ export class StudentService {
       throw { status: 400, message: 'Please select at least one eligible hostel.' };
     }
 
+    const allReasons: string[] = [];
     for (const hId of hostelIds) {
-      const ok = await EligibilityService.checkEligibility(student.studentId, hId);
-      if (!ok) {
-        throw { status: 400, message: `Hostel #${hId} is not eligible for your profile.` };
+      const evalRes = await EligibilityService.evaluate(student.studentId, hId);
+      if (!evalRes.eligible) {
+        allReasons.push(...evalRes.reasons);
       }
+    }
+    if (allReasons.length > 0) {
+      const uniqueReasons = Array.from(new Set(allReasons));
+      throw {
+        status: 403,
+        code: 'NOT_ELIGIBLE',
+        message: uniqueReasons[0],
+        reasons: uniqueReasons,
+      };
     }
 
     await AppDataSource.transaction(async (manager) => {
@@ -1152,6 +1182,30 @@ export class StudentService {
       app.status === ApplicationStatus.ProcessingFeePending
     ) {
       return this.getJourney(userId); // Idempotent
+    }
+
+    // Re-check eligibility before issuing Rs. 100 challan
+    const ineligibleReasons: string[] = [];
+    for (const p of app.preferences || []) {
+      const evalRes = await EligibilityService.evaluate(student.studentId, p.hostelId);
+      if (!evalRes.eligible) {
+        ineligibleReasons.push(...evalRes.reasons);
+      }
+    }
+    if (ineligibleReasons.length > 0) {
+      const uniqueReasons = Array.from(new Set(ineligibleReasons));
+      await transition(
+        app.applicationId,
+        ApplicationStatus.Ineligible,
+        { userId, role: 'System', name: 'Eligibility Check' },
+        uniqueReasons[0]
+      );
+      throw {
+        status: 403,
+        code: 'NOT_ELIGIBLE',
+        message: uniqueReasons[0],
+        reasons: uniqueReasons,
+      };
     }
 
     const [formRow, docs] = await Promise.all([
@@ -1481,6 +1535,38 @@ export class StudentService {
     } else if (challan.type === 'FinalAllocationFee') {
       if (challan.dueAt && nowCheck > new Date(challan.dueAt)) {
         throw { status: 400, message: 'Your allocation payment deadline has expired.' };
+      }
+    }
+
+    // Re-check eligibility before accepting slip upload
+    if (challan.applicationId) {
+      const appForChallan = await AppDataSource.getRepository(Application).findOne({
+        where: { applicationId: challan.applicationId },
+        relations: ['preferences'],
+      });
+      if (appForChallan) {
+        if (appForChallan.status === ApplicationStatus.Ineligible) {
+          throw {
+            status: 403,
+            code: 'NOT_ELIGIBLE',
+            message: 'Your application is marked Not Eligible.',
+            reasons: ['Your application is marked Not Eligible.'],
+          };
+        }
+        const reasons: string[] = [];
+        for (const p of appForChallan.preferences || []) {
+          const evalRes = await EligibilityService.evaluate(student.studentId, p.hostelId);
+          if (!evalRes.eligible) reasons.push(...evalRes.reasons);
+        }
+        if (reasons.length > 0 && challan.type === 'ProcessingFee') {
+          const uniqueReasons = Array.from(new Set(reasons));
+          throw {
+            status: 403,
+            code: 'NOT_ELIGIBLE',
+            message: uniqueReasons[0],
+            reasons: uniqueReasons,
+          };
+        }
       }
     }
 

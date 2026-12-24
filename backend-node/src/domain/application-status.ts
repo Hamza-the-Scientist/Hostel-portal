@@ -7,6 +7,7 @@ export enum ApplicationStatus {
   UnderProcess = 'UnderProcess',
   Waitlisted = 'Waitlisted',
   DocumentRejected = 'DocumentRejected',
+  Ineligible = 'Ineligible',
   RoomAllocatedFeePending = 'RoomAllocatedFeePending',
   FinalFeeVerificationPending = 'FinalFeeVerificationPending',
   ResidentActive = 'ResidentActive',
@@ -62,6 +63,11 @@ export const APPLICATION_STATUS_META: Record<ApplicationStatus, StatusMeta> = {
     label: 'Document Rejected',
     badgeColor: 'red',
   },
+  [ApplicationStatus.Ineligible]: {
+    key: ApplicationStatus.Ineligible,
+    label: 'Not Eligible',
+    badgeColor: 'red',
+  },
   [ApplicationStatus.RoomAllocatedFeePending]: {
     key: ApplicationStatus.RoomAllocatedFeePending,
     label: 'Room Allocated - Fee Pending',
@@ -108,37 +114,48 @@ export const TERMINAL_NON_PENDING_STATUSES: ApplicationStatus[] = [
 export const ALLOWED_TRANSITIONS: Record<ApplicationStatus, ApplicationStatus[]> = {
   [ApplicationStatus.PendingConfirmation]: [
     ApplicationStatus.DetailsConfirmed,
+    ApplicationStatus.Ineligible,
     ApplicationStatus.AllocationExpired,
   ],
   [ApplicationStatus.DetailsConfirmed]: [
     ApplicationStatus.ProcessingFeePending,
     ApplicationStatus.UnderProcess,
     ApplicationStatus.DocumentRejected,
+    ApplicationStatus.Ineligible,
   ],
   [ApplicationStatus.ProcessingFeePending]: [
     ApplicationStatus.PaymentVerificationPending,
     ApplicationStatus.UnderProcess,
+    ApplicationStatus.Ineligible,
     ApplicationStatus.AllocationExpired,
   ],
   [ApplicationStatus.PaymentVerificationPending]: [
     ApplicationStatus.UnderProcess,
     ApplicationStatus.ProcessingFeePending,
+    ApplicationStatus.Ineligible,
   ],
   [ApplicationStatus.UnderProcess]: [
     ApplicationStatus.RoomAllocatedFeePending,
     ApplicationStatus.Waitlisted,
     ApplicationStatus.DocumentRejected,
+    ApplicationStatus.Ineligible,
     ApplicationStatus.AllocationExpired,
   ],
   [ApplicationStatus.Waitlisted]: [
     ApplicationStatus.UnderProcess,
     ApplicationStatus.RoomAllocatedFeePending,
+    ApplicationStatus.Ineligible,
     ApplicationStatus.AllocationExpired,
   ],
   [ApplicationStatus.DocumentRejected]: [
     ApplicationStatus.UnderProcess,
     ApplicationStatus.DetailsConfirmed,
+    ApplicationStatus.Ineligible,
     ApplicationStatus.AllocationExpired,
+  ],
+  [ApplicationStatus.Ineligible]: [
+    ApplicationStatus.UnderProcess,
+    ApplicationStatus.ProcessingFeePending,
   ],
   [ApplicationStatus.RoomAllocatedFeePending]: [
     ApplicationStatus.FinalFeeVerificationPending,

@@ -5,6 +5,7 @@ import { AdminDashboardComponent } from './dashboard/admin-dashboard.component';
 import { HostelListComponent } from './hostels/hostel-list.component';
 import { RoomListComponent } from './rooms/room-list.component';
 import { EligibilityComponent } from './eligibility/eligibility.component';
+import { SeatDistributionComponent } from './seat-distribution/seat-distribution.component';
 import { StudentManagementComponent } from './students/student-management.component';
 import { ResidentManagementComponent } from './residents/resident-management.component';
 import { AdminApplicationViewComponent } from './applications/admin-application-view.component';
@@ -24,6 +25,7 @@ export const ADMIN_ROUTES: Routes = [
       { path: 'hostels', component: HostelListComponent },
       { path: 'rooms', component: RoomListComponent },
       { path: 'eligibility', component: EligibilityComponent },
+      { path: 'seat-distribution', component: SeatDistributionComponent },
       { path: 'students', component: StudentManagementComponent },
       { path: 'residents', component: ResidentManagementComponent },
       { path: 'applications', component: AdminApplicationViewComponent },

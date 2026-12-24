@@ -1,371 +1,360 @@
-import { Component, inject, OnInit, signal, computed } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { MatTableModule } from '@angular/material/table';
-import { MatButtonModule } from '@angular/material/button';
-import { MatDialog, MatDialogModule, MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
+import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSnackBar } from '@angular/material/snack-bar';
-import { MatSelectModule } from '@angular/material/select';
-import { MatInputModule } from '@angular/material/input';
-import { MatSlideToggleModule } from '@angular/material/slide-toggle';
-import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
+import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { finalize } from 'rxjs/operators';
-import { EligibilityService, EligibilityRule } from '../../core/admin/eligibility.service';
-import { AdminService } from '../../core/admin/admin.service';
-import { Inject } from '@angular/core';
-
-import { MatFormFieldModule } from '@angular/material/form-field';
-
-@Component({
-  selector: 'app-eligibility-rule-dialog',
-  standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, MatButtonModule, MatSelectModule, MatInputModule, MatSlideToggleModule, MatIconModule, MatDialogModule, MatFormFieldModule],
-  template: `
-    <div class="rule-dialog">
-      <div class="dialog-header">
-        <h2 class="dialog-title">{{ data.rule ? 'Edit Eligibility Rule' : 'Add Eligibility Rule' }}</h2>
-        <button mat-icon-button mat-dialog-close class="close-btn"><mat-icon>close</mat-icon></button>
-      </div>
-      <form [formGroup]="form" (ngSubmit)="save()" class="dialog-form">
-        <div class="dialog-body">
-          <div class="form-group">
-            <mat-form-field appearance="outline" class="full-width">
-              <mat-label>Rule Type</mat-label>
-              <mat-select formControlName="ruleType" (selectionChange)="onTypeChange()">
-                <mat-option value="District">District</mat-option>
-                <mat-option value="Campus">Campus</mat-option>
-              </mat-select>
-            </mat-form-field>
-          </div>
-          <div class="form-group">
-            <mat-form-field appearance="outline" class="full-width">
-              <mat-label>Mode</mat-label>
-              <mat-select formControlName="mode">
-                <mat-option value="Include">Include</mat-option>
-                <mat-option value="Exclude">Exclude</mat-option>
-              </mat-select>
-            </mat-form-field>
-          </div>
-          <div class="form-group">
-            <mat-form-field appearance="outline" class="full-width">
-              <mat-label>Values</mat-label>
-              <mat-select formControlName="values" multiple placeholder="Select at least one value">
-                <mat-option *ngFor="let val of availableValues" [value]="val">{{ val }}</mat-option>
-              </mat-select>
-              <mat-error *ngIf="form.get('values')?.hasError('required') && form.get('values')?.touched">
-                Please select at least one value.
-              </mat-error>
-            </mat-form-field>
-          </div>
-          <div class="form-group slide-group">
-            <mat-slide-toggle formControlName="isActive" color="primary">Rule Active</mat-slide-toggle>
-          </div>
-        </div>
-        <div class="dialog-footer">
-          <button mat-button type="button" mat-dialog-close class="btn-cancel">Cancel</button>
-          <button mat-flat-button color="primary" type="submit" [disabled]="form.invalid || loading" class="btn-save">
-            {{ loading ? 'Saving...' : 'Save Rule' }}
-          </button>
-        </div>
-      </form>
-    </div>
-  `,
-  styles: [`
-    .rule-dialog { 
-      font-family: 'Inter', sans-serif; 
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      background-color: #ffffff;
-    }
-    .dialog-header {
-      background: linear-gradient(135deg, #013828 0%, #015C3A 100%);
-      padding: 2.5rem 2.5rem 1.5rem 3.5rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      color: #ffffff;
-      border-top-left-radius: 4px;
-      border-top-right-radius: 4px;
-      margin: -24px -24px 0 -24px;
-    }
-    .dialog-title { 
-      margin: 0; 
-      font-size: 1.25rem; 
-      font-weight: 600; 
-      color: #ffffff !important; 
-    }
-    .close-btn { 
-      color: #ffffff; 
-      opacity: 0.8; 
-    }
-    .close-btn:hover { 
-      opacity: 1; 
-      background: rgba(255,255,255,0.1);
-    }
-    .dialog-form {
-      display: flex;
-      flex-direction: column;
-      flex: 1;
-    }
-    .dialog-body { 
-      padding: 1.5rem 1rem 0 1rem; 
-      display: flex; 
-      flex-direction: column; 
-      gap: 0.25rem; 
-    }
-    .full-width { width: 100%; }
-    .form-group { width: 100%; }
-    .slide-group { 
-      margin-top: 0.5rem; 
-      padding-left: 0.5rem; 
-      padding-bottom: 1rem;
-    }
-    ::ng-deep .mat-mdc-slide-toggle.mat-primary { --mdc-switch-selected-track-color: #015C3A; --mdc-switch-selected-hover-track-color: #013828; }
-    .dialog-footer { 
-      padding: 1rem 2.5rem 2.5rem 1.5rem; 
-      border-top: 1px solid #e2e8f0; 
-      display: flex;
-      justify-content: flex-end;
-      gap: 0.75rem;
-      background: #f8fafc;
-      margin: 0 -24px -24px -24px;
-      border-bottom-left-radius: 4px;
-      border-bottom-right-radius: 4px;
-    }
-    .btn-cancel {
-      color: #475569 !important;
-      font-weight: 500;
-    }
-    .btn-save { 
-      background: linear-gradient(135deg, #013828, #015C3A) !important; 
-      color: white !important; 
-      padding: 0 1.5rem !important;
-      border-radius: 6px !important;
-      font-weight: 500 !important;
-      letter-spacing: 0.3px;
-    }
-    .btn-save:disabled { 
-      opacity: 0.6; 
-      cursor: not-allowed; 
-    }
-  `]
-})
-export class EligibilityRuleDialogComponent implements OnInit {
-  private fb = inject(FormBuilder);
-  private eligibility = inject(EligibilityService);
-  private snack = inject(MatSnackBar);
-  public dialogRef = inject(MatDialogRef<EligibilityRuleDialogComponent>);
-
-  form: FormGroup;
-  loading = false;
-  districts: string[] = [];
-  campuses: string[] = [];
-  availableValues: string[] = [];
-
-  constructor(@Inject(MAT_DIALOG_DATA) public data: { hostelId: number, rule?: EligibilityRule }) {
-    this.form = this.fb.group({
-      ruleType: [data.rule?.ruleType || 'District', Validators.required],
-      mode: [data.rule?.mode || 'Include', Validators.required],
-      values: [data.rule?.values || [], Validators.required],
-      isActive: [data.rule?.isActive !== false]
-    });
-  }
-
-  ngOnInit() {
-    this.loadMetadata();
-  }
-
-  loadMetadata() {
-    this.eligibility.getDistricts().subscribe(d => {
-      this.districts = d;
-      this.onTypeChange();
-    });
-    this.eligibility.getCampuses().subscribe(c => {
-      this.campuses = c;
-      this.onTypeChange();
-    });
-  }
-
-  onTypeChange() {
-    const type = this.form.get('ruleType')?.value;
-    if (type === 'District') this.availableValues = this.districts;
-    else if (type === 'Campus') this.availableValues = this.campuses;
-
-    // Reset values if they don't match the new options
-    const currentValues = this.form.get('values')?.value || [];
-    const validValues = currentValues.filter((v: string) => this.availableValues.includes(v));
-    this.form.get('values')?.setValue(validValues);
-  }
-
-  save() {
-    if (this.form.invalid) return;
-    this.loading = true;
-
-    const payload: EligibilityRule = {
-      hostelId: this.data.hostelId,
-      ...this.form.value
-    };
-
-    const request = this.data.rule?.ruleId
-      ? this.eligibility.updateRule(this.data.rule.ruleId, payload)
-      : this.eligibility.createRule(payload);
-
-    request.subscribe({
-      next: (res) => {
-        this.snack.open('Rule saved successfully', 'Close', { duration: 3000 });
-        this.dialogRef.close(res);
-      },
-      error: () => {
-        this.snack.open('Error saving rule', 'Close', { duration: 3000 });
-        this.loading = false;
-      }
-    });
-  }
-}
+import {
+  CategoryRuleDto,
+  DistrictRuleDto,
+  EligibilityRule,
+  EligibilityService,
+} from '../../core/admin/eligibility.service';
 
 @Component({
   selector: 'app-eligibility',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatTableModule, MatButtonModule, MatIconModule, MatSelectModule, MatDialogModule, ReactiveFormsModule, MatFormFieldModule],
+  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule],
   template: `
-    <div class="hostel-page">
+    <div class="elig-page">
       <div class="page-header">
         <div>
-          <h2 class="page-title">Eligibility Rules</h2>
-          <p class="page-subtitle">Configure hostel eligibility criteria without changing system code.</p>
+          <h2 class="page-title">Eligibility Rules &amp; Policy Engine</h2>
+          <p class="page-subtitle">Configure global and hostel-specific district, admission category, and academic rules.</p>
         </div>
-        <button class="btn-add" (click)="openRuleForm()" *ngIf="selectedHostel()">
-          <mat-icon>add</mat-icon>
-          Add Eligibility Rule
+        <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmRunCheck.set(true)">
+          {{ acting() ? 'Running...' : 'Run Eligibility Check' }}
         </button>
       </div>
 
-      <div class="selection-card">
-        <mat-form-field appearance="outline" class="full-width">
-          <mat-label>Select Hostel</mat-label>
-          <mat-select [value]="selectedHostel()" (selectionChange)="onHostelChange($event.value)" placeholder="Choose a hostel to configure rules">
-            <mat-option *ngFor="let h of hostels()" [value]="h.hostelId">{{ h.name }}</mat-option>
-          </mat-select>
-        </mat-form-field>
+      <div class="quota-note-banner">
+        <strong>Note:</strong> District quotas are calculated automatically in <em>Seat Distribution</em>. Manual quota editing is disabled.
       </div>
 
-      <div class="loading-bar" *ngIf="loading()">
-        <div class="loading-bar-inner"></div>
+      <div *ngIf="runSummary() as rs" class="summary-banner">
+        <strong>Eligibility Check Complete ({{ rs.academicYear }}):</strong>
+        Checked {{ rs.checked }} application(s) &bull; {{ rs.stillEligible }} eligible &bull; {{ rs.movedToIneligible }} moved to Not Eligible.
       </div>
 
-      <div class="empty-state" *ngIf="!selectedHostel() && !loading()">
-        <mat-icon class="empty-icon">account_balance</mat-icon>
-        <h3>No Hostel Selected</h3>
-        <p>Please select a hostel above to manage its eligibility rules.</p>
-      </div>
+      <!-- SECTION 1: GLOBAL DISTRICT RULES -->
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h3>1. Global District Rules</h3>
+            <p class="muted">Applies to all hostels unless overridden by a hostel-specific rule.</p>
+          </div>
+          <button type="button" class="btn-primary" (click)="openAddDistrictDialog('Global')">+ Add Global District Rule</button>
+        </div>
 
-      <div class="empty-state" *ngIf="selectedHostel() && !loading() && rules().length === 0">
-        <mat-icon class="empty-icon">rule</mat-icon>
-        <h3>No Rules Configured</h3>
-        <p>This hostel currently has no active restrictions. All students are eligible.</p>
-        <button class="btn-add" (click)="openRuleForm()">
-          <mat-icon>add</mat-icon>
-          Add First Rule
-        </button>
-      </div>
+        <div class="empty-note" *ngIf="globalDistrictRules().length === 0">
+          No global district rules configured. By default, all districts are allowed.
+        </div>
 
-      <div class="table-wrapper" *ngIf="selectedHostel() && !loading() && rules().length > 0">
-        <table mat-table [dataSource]="rules()" class="hostel-table">
-          
-          <ng-container matColumnDef="ruleId">
-            <th mat-header-cell *matHeaderCellDef>Rule #</th>
-            <td mat-cell *matCellDef="let r; let i = index">{{ i + 1 }}</td>
-          </ng-container>
-
-          <ng-container matColumnDef="ruleType">
-            <th mat-header-cell *matHeaderCellDef>Rule Type</th>
-            <td mat-cell *matCellDef="let r">
-              <div style="display:flex; align-items:center; gap:0.4rem;">
-                <mat-icon style="font-size:18px; width:18px; height:18px; color:#D4AF37;">
-                  {{ r.ruleType === 'District' ? 'map' : 'school' }}
-                </mat-icon>
-                {{ r.ruleType }}
-              </div>
-            </td>
-          </ng-container>
-
-          <ng-container matColumnDef="mode">
-            <th mat-header-cell *matHeaderCellDef>Mode</th>
-            <td mat-cell *matCellDef="let r">
-              <span class="mode-badge" [class.include]="r.mode === 'Include'" [class.exclude]="r.mode === 'Exclude'">
-                {{ r.mode }}
-              </span>
-            </td>
-          </ng-container>
-
-          <ng-container matColumnDef="values">
-            <th mat-header-cell *matHeaderCellDef>Criteria</th>
-            <td mat-cell *matCellDef="let r">
-              <div class="criteria-list">
-                <span class="criteria-pill" *ngFor="let val of r.values">{{ val }}</span>
-              </div>
-            </td>
-          </ng-container>
-
-          <ng-container matColumnDef="isActive">
-            <th mat-header-cell *matHeaderCellDef>Status</th>
-            <td mat-cell *matCellDef="let r">
-              <span class="status-badge" [class.active]="r.isActive" [class.inactive]="!r.isActive">
-                {{ r.isActive ? 'Active' : 'Inactive' }}
-              </span>
-            </td>
-          </ng-container>
-
-          <ng-container matColumnDef="actions">
-            <th mat-header-cell *matHeaderCellDef>Actions</th>
-            <td mat-cell *matCellDef="let r">
-              <button class="action-btn toggle-btn" [title]="r.isActive ? 'Disable' : 'Enable'" (click)="toggleRule(r)">
-                <mat-icon>{{ r.isActive ? 'block' : 'check_circle' }}</mat-icon>
-              </button>
-              <button class="action-btn edit-btn" title="Edit" (click)="openRuleForm(r)">
-                <mat-icon>edit</mat-icon>
-              </button>
-              <button class="action-btn delete-btn" title="Delete" (click)="deleteRule(r.ruleId)">
-                <mat-icon>delete</mat-icon>
-              </button>
-            </td>
-          </ng-container>
-
-          <tr mat-header-row *matHeaderRowDef="displayed"></tr>
-          <tr mat-row *matRowDef="let row; columns: displayed;" class="data-row"></tr>
+        <table class="data-table" *ngIf="globalDistrictRules().length > 0">
+          <thead>
+            <tr>
+              <th>District</th>
+              <th>Effect</th>
+              <th>Note</th>
+              <th>Active</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let r of globalDistrictRules()">
+              <td><strong>{{ r.districtName }}</strong></td>
+              <td>
+                <span class="effect-badge" [class.allow]="r.effect === 'Allow'" [class.block]="r.effect === 'Block'">{{ r.effect }}</span>
+              </td>
+              <td>{{ r.note || '—' }}</td>
+              <td>
+                <input type="checkbox" [checked]="r.isActive" (change)="toggleDistrictRule(r)" />
+              </td>
+              <td class="actions-td">
+                <button type="button" class="btn-sm" (click)="flipDistrictEffect(r)">Switch to {{ r.effect === 'Allow' ? 'Block' : 'Allow' }}</button>
+                <button type="button" class="btn-sm danger" (click)="previewDeleteDistrict(r)">Delete</button>
+              </td>
+            </tr>
+          </tbody>
         </table>
       </div>
 
-      <!-- District Quotas Section -->
-      <div class="quota-card" *ngIf="selectedHostel() as hid">
-        <div class="quota-header">
+      <!-- SECTION 2: HOSTEL-SPECIFIC RULES + EFFECTIVE RULES -->
+      <div class="section-card">
+        <div class="section-head">
           <div>
-            <h3>District Quotas</h3>
-            <p class="quota-sub" *ngIf="quotaInfo() as qi">
-              Usable Beds: <strong>{{ qi.totalBeds }}</strong> &bull;
-              Quota Seats: <strong>{{ allocatedQuotaTotal() }}</strong> &bull;
-              Open Merit Pool: <strong>{{ qi.totalBeds - allocatedQuotaTotal() }}</strong>
-            </p>
+            <h3>2. Hostel-Specific District Rules</h3>
+            <p class="muted">Overrides global district rules for the selected hostel.</p>
           </div>
-          <div class="quota-btns">
-            <button type="button" class="btn-outline" (click)="addQuotaRow()">+ Add District</button>
-            <button type="button" class="btn-add" [disabled]="savingQuotas()" (click)="saveQuotas()">
-              {{ savingQuotas() ? 'Saving...' : 'Save Quotas' }}
+          <div class="head-controls">
+            <select [ngModel]="selectedHostelId()" (ngModelChange)="onHostelChange($event)">
+              <option *ngFor="let h of hostels()" [ngValue]="h.hostelId">{{ h.name }} ({{ h.gender }})</option>
+            </select>
+            <button type="button" class="btn-primary" [disabled]="!selectedHostelId()" (click)="openAddDistrictDialog('Hostel')">
+              + Add Hostel Rule
             </button>
           </div>
         </div>
 
-        <div class="quota-empty" *ngIf="quotaRows.length === 0">
-          No district quotas configured. All {{ quotaInfo()?.totalBeds ?? 0 }} seats are in the open-merit pool.
+        <div class="empty-note" *ngIf="hostelDistrictRules().length === 0">
+          No hostel-specific district rules for this hostel.
         </div>
 
-        <div class="quota-list" *ngIf="quotaRows.length > 0">
-          <div class="quota-row" *ngFor="let q of quotaRows; let idx = index">
-            <input type="text" [(ngModel)]="q.district" placeholder="District name (e.g. Jamshoro)" />
-            <input type="number" min="0" [(ngModel)]="q.seats" placeholder="Seats" style="max-width:120px;" />
-            <button type="button" class="action-btn delete-btn" (click)="removeQuotaRow(idx)" title="Remove">
-              <mat-icon>delete</mat-icon>
+        <table class="data-table" *ngIf="hostelDistrictRules().length > 0">
+          <thead>
+            <tr>
+              <th>District</th>
+              <th>Effect</th>
+              <th>Note</th>
+              <th>Active</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let r of hostelDistrictRules()">
+              <td><strong>{{ r.districtName }}</strong></td>
+              <td>
+                <span class="effect-badge" [class.allow]="r.effect === 'Allow'" [class.block]="r.effect === 'Block'">{{ r.effect }}</span>
+              </td>
+              <td>{{ r.note || '—' }}</td>
+              <td>
+                <input type="checkbox" [checked]="r.isActive" (change)="toggleDistrictRule(r)" />
+              </td>
+              <td class="actions-td">
+                <button type="button" class="btn-sm" (click)="flipDistrictEffect(r)">Switch to {{ r.effect === 'Allow' ? 'Block' : 'Allow' }}</button>
+                <button type="button" class="btn-sm danger" (click)="previewDeleteDistrict(r)">Delete</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="sub-section" *ngIf="effectiveRules().length > 0">
+          <h4>Effective Rules for Selected Hostel (Read-Only)</h4>
+          <div class="effective-grid">
+            <div *ngFor="let ef of effectiveRules()" class="eff-chip" [class.eff-block]="ef.effect === 'Block'">
+              <span class="eff-dist">{{ ef.districtName }}</span>
+              <span class="eff-val">{{ ef.effect === 'Allow' ? 'Allowed' : 'Blocked' }} ({{ ef.source }})</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 3: ADMISSION CATEGORY RULES -->
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h3>3. Admission Category Rules</h3>
+            <p class="muted">Control eligibility by Merit, Self Finance, or Evening admission category (Global or selected Hostel).</p>
+          </div>
+        </div>
+
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th>Global Effect</th>
+              <th>Global Active</th>
+              <th>Selected Hostel Effect</th>
+              <th>Hostel Active</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let cat of categories">
+              <td><strong>{{ cat === 'SelfFinance' ? 'Self Finance' : cat }}</strong></td>
+              <td>
+                <select [ngModel]="getCatRule('Global', cat).effect" (ngModelChange)="saveCategoryRule('Global', cat, $event, getCatRule('Global', cat).isActive)">
+                  <option value="Allow">Allow</option>
+                  <option value="Block">Block</option>
+                </select>
+              </td>
+              <td>
+                <input type="checkbox" [checked]="getCatRule('Global', cat).isActive" (change)="saveCategoryRule('Global', cat, getCatRule('Global', cat).effect, $any($event.target).checked)" />
+              </td>
+              <td>
+                <select [disabled]="!selectedHostelId()" [ngModel]="getCatRule('Hostel', cat).effect" (ngModelChange)="saveCategoryRule('Hostel', cat, $event, getCatRule('Hostel', cat).isActive)">
+                  <option value="Allow">Allow</option>
+                  <option value="Block">Block</option>
+                </select>
+              </td>
+              <td>
+                <input type="checkbox" [disabled]="!selectedHostelId()" [ngModel]="getCatRule('Hostel', cat).isActive" (change)="saveCategoryRule('Hostel', cat, getCatRule('Hostel', cat).effect, $any($event.target).checked)" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- SECTION 4: ACADEMIC YEAR, PROGRAM, MIN CPN & CAMPUS RULES -->
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h3>4. Academic Year, Program, Min CPN &amp; Campus Rules (Selected Hostel)</h3>
+            <p class="muted">Additional criteria enforced by EligibilityService.evaluate().</p>
+          </div>
+          <button type="button" class="btn-outline" [disabled]="!selectedHostelId()" (click)="showLegacyModal.set(true)">+ Add Academic / CPN Rule</button>
+        </div>
+
+        <div class="empty-note" *ngIf="legacyRules().length === 0">No academic/CPN/campus rules configured for this hostel.</div>
+        <table class="data-table" *ngIf="legacyRules().length > 0">
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Mode</th>
+              <th>Values</th>
+              <th>Active</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let lr of legacyRules()">
+              <td><strong>{{ lr.ruleType }}</strong></td>
+              <td>{{ lr.mode }}</td>
+              <td>{{ lr.values.join(', ') }}</td>
+              <td><input type="checkbox" [checked]="lr.isActive" (change)="toggleLegacyRule(lr)" /></td>
+              <td><button type="button" class="btn-sm danger" (click)="deleteLegacyRule(lr.ruleId)">Delete</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- SECTION 5: CHECK A STUDENT TOOL -->
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h3>5. Check a Student Tool</h3>
+            <p class="muted">Test per-hostel eligibility and reasons for any registered student.</p>
+          </div>
+          <div class="head-controls">
+            <select [(ngModel)]="checkStudentId">
+              <option [ngValue]="null">-- Select Student --</option>
+              <option *ngFor="let s of students()" [ngValue]="s.studentId">{{ s.name }} ({{ s.rollNumber }}) - {{ s.district }}</option>
+            </select>
+            <button type="button" class="btn-primary" [disabled]="!checkStudentId || checkingStudent()" (click)="runCheckStudent()">
+              {{ checkingStudent() ? 'Checking...' : 'Evaluate Student' }}
+            </button>
+          </div>
+        </div>
+
+        <div *ngIf="studentEvalResult() as se" class="check-results">
+          <div class="check-meta">
+            <span>District: <strong>{{ se.student?.districtName }}</strong></span>
+            <span>Category: <strong>{{ se.student?.admissionCategory }}</strong></span>
+            <span>Gender: <strong>{{ se.student?.gender }}</strong></span>
+          </div>
+          <div class="effective-grid">
+            <div *ngFor="let h of se.hostels" class="eff-chip" [class.eff-block]="!h.eligible">
+              <span class="eff-dist">{{ h.name }}</span>
+              <span class="eff-val">{{ h.eligible ? 'Eligible' : ('Blocked: ' + (h.reasons?.[0] || h.eligibilityReason)) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADD DISTRICT RULE MODAL (with Multi-Select + Impact Preview) -->
+      <div class="modal-backdrop" *ngIf="addDistModal()" (click)="addDistModal.set(null)">
+        <div class="modal-card" (click)="$event.stopPropagation()">
+          <h3>Add {{ addDistModal()?.scope }} District Rule</h3>
+
+          <div class="form-field">
+            <label>
+              <input type="checkbox" [(ngModel)]="distForm.allOther" />
+              Apply to "All other districts" (wildcard)
+            </label>
+          </div>
+
+          <div class="form-field" *ngIf="!distForm.allOther">
+            <label>Select Districts (Ctrl/Shift for multiple)</label>
+            <select multiple size="7" [(ngModel)]="distForm.districtIds" class="multi-select">
+              <option *ngFor="let d of districts()" [ngValue]="d.districtId">{{ d.name }}</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label>Effect</label>
+            <select [(ngModel)]="distForm.effect">
+              <option value="Block">Block</option>
+              <option value="Allow">Allow</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label>Note (optional)</label>
+            <input type="text" [(ngModel)]="distForm.note" placeholder="e.g. Policy for local districts" />
+          </div>
+
+          <div *ngIf="impactInfo() as imp" class="impact-box">
+            <strong>Impact Preview:</strong> This will affect <strong>{{ imp.totalAffected }}</strong> application(s):
+            {{ imp.notYetVerified }} not yet verified, {{ imp.underProcess }} under process.
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn-outline" (click)="addDistModal.set(null)">Cancel</button>
+            <button type="button" class="btn-outline" (click)="previewDistrictSave()">Preview Impact</button>
+            <button type="button" class="btn-primary" [disabled]="acting()" (click)="saveDistrictRule()">
+              {{ acting() ? 'Saving...' : 'Save Rule' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- DELETE IMPACT CONFIRMATION MODAL -->
+      <div class="modal-backdrop" *ngIf="pendingDelete() as pd" (click)="pendingDelete.set(null)">
+        <div class="modal-card" (click)="$event.stopPropagation()">
+          <h3>Confirm Delete Rule</h3>
+          <p>Delete {{ pd.scope }} rule for <strong>{{ pd.districtName }}</strong> ({{ pd.effect }})?</p>
+          <div *ngIf="impactInfo() as imp" class="impact-box">
+            <strong>Impact Preview:</strong> This will affect <strong>{{ imp.totalAffected }}</strong> application(s):
+            {{ imp.notYetVerified }} not yet verified, {{ imp.underProcess }} under process.
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-outline" (click)="pendingDelete.set(null)">Cancel</button>
+            <button type="button" class="btn-sm danger" style="padding:0.5rem 1rem;" [disabled]="acting()" (click)="confirmDeleteDistrict()">
+              {{ acting() ? 'Deleting...' : 'Confirm Delete' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEGACY ACADEMIC/CPN MODAL -->
+      <div class="modal-backdrop" *ngIf="showLegacyModal()" (click)="showLegacyModal.set(false)">
+        <div class="modal-card" (click)="$event.stopPropagation()">
+          <h3>Add Academic / CPN / Campus Rule</h3>
+          <div class="form-field">
+            <label>Rule Type</label>
+            <select [(ngModel)]="legacyForm.ruleType">
+              <option value="MinCpn">MinCpn</option>
+              <option value="Program">Program</option>
+              <option value="AcademicYear">AcademicYear</option>
+              <option value="Campus">Campus</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Mode</label>
+            <select [(ngModel)]="legacyForm.mode">
+              <option value="Include">Include</option>
+              <option value="Exclude">Exclude</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Values (comma-separated, e.g. 60 or 2025-2026)</label>
+            <input type="text" [(ngModel)]="legacyForm.valuesText" placeholder="e.g. 65" />
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-outline" (click)="showLegacyModal.set(false)">Cancel</button>
+            <button type="button" class="btn-primary" [disabled]="acting() || !legacyForm.valuesText.trim()" (click)="saveLegacyRule()">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- RUN ELIGIBILITY CHECK CONFIRMATION MODAL -->
+      <div class="modal-backdrop" *ngIf="confirmRunCheck()" (click)="confirmRunCheck.set(false)">
+        <div class="modal-card" (click)="$event.stopPropagation()">
+          <h3>Run Eligibility Check</h3>
+          <p>This will re-evaluate all active pre-allocation applications against current rules and move failing ones to <strong>Not Eligible</strong> with a student notification.</p>
+          <div class="modal-actions">
+            <button type="button" class="btn-outline" (click)="confirmRunCheck.set(false)">Cancel</button>
+            <button type="button" class="btn-primary" [disabled]="acting()" (click)="executeRunCheck()">
+              {{ acting() ? 'Running...' : 'Confirm & Run' }}
             </button>
           </div>
         </div>
@@ -373,205 +362,309 @@ export class EligibilityRuleDialogComponent implements OnInit {
     </div>
   `,
   styles: [`
-    .hostel-page { font-family: 'Inter', 'Segoe UI', sans-serif; }
-    
-    .page-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem; }
-    .page-title { margin: 0; color: #013828; font-size: 1.5rem; font-weight: 700; }
-    .page-subtitle { margin: 0.25rem 0 0; color: #013828; font-size: 0.88rem; }
-    
-    .selection-card { background: white; padding: 1.5rem; padding-bottom: 0.5rem; border-radius: 12px; border: 1px solid #e2e8f0; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
-    .full-width { width: 100%; }
-    
-    .btn-add { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.6rem 1.3rem; font-size: 0.88rem; font-weight: 600; border: none; border-radius: 8px; background: linear-gradient(135deg, #013828 0%, #015C3A 100%); color: #ffffff; cursor: pointer; transition: all 0.2s ease; font-family: inherit; }
-    .btn-add:hover { background: linear-gradient(135deg, #015C3A 0%, #017A4A 100%); box-shadow: 0 4px 12px rgba(1, 92, 58, 0.3); transform: translateY(-1px); }
-    
-    .loading-bar { width: 100%; height: 3px; background: #e2e8f0; border-radius: 2px; overflow: hidden; margin-bottom: 1rem; }
-    .loading-bar-inner { width: 40%; height: 100%; background: linear-gradient(90deg, #015C3A, #D4AF37); border-radius: 2px; animation: loadSlide 1.2s ease-in-out infinite; }
-    @keyframes loadSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
-    
-    .empty-state { text-align: center; padding: 3rem 1rem; background: #f7fafc; border: 2px dashed #cbd5e0; border-radius: 12px; margin-bottom: 1.5rem; }
-    .empty-icon { font-size: 56px; width: 56px; height: 56px; color: #a0aec0; margin-bottom: 0.5rem; }
-    .empty-state h3 { margin: 0.5rem 0 0.25rem; color: #2d3748; font-weight: 600; }
-    .empty-state p { margin: 0 0 1.25rem; color: #718096; font-size: 0.9rem; }
-    
-    .table-wrapper { border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
-    .hostel-table { width: 100%; }
-    
-    :host ::ng-deep .mat-mdc-header-row { background: linear-gradient(135deg, #013828, #015C3A) !important; }
-    :host ::ng-deep .mat-mdc-header-cell { color: #ddd22eff !important; font-weight: 700 !important; font-size: 0.85rem !important; letter-spacing: 0.3px; border-bottom: 2px solid #b7d8c4 !important; }
-    :host ::ng-deep .mat-mdc-cell { font-size: 0.88rem; color: #2d3748; padding-top: 0.6rem; padding-bottom: 0.6rem; border-bottom: 1px solid #e2e8f0 !important; }
-    .data-row:hover { background-color: #f0faf4 !important; transition: background-color 0.2s; }
-    
-    .mode-badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 12px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
-    .mode-badge.include { background: #e6ffed; color: #22543d; border: 1px solid #c6f6d5; }
-    .mode-badge.exclude { background: #fff5f5; color: #c53030; border: 1px solid #fed7d7; }
-    
-    .status-badge { display: inline-block; padding: 0.25rem 0.6rem; border-radius: 20px; font-size: 0.75rem; font-weight: 600; }
-    .status-badge.active { background: #e6ffed; color: #22543d; }
-    .status-badge.inactive { background: #edf2f7; color: #4a5568; }
-    
-    .criteria-list { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-    .criteria-pill { background: #edf2f7; border: 1px solid #e2e8f0; color: #4a5568; padding: 0.15rem 0.5rem; border-radius: 4px; font-size: 0.8rem; }
-    
-    .action-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; border: none; cursor: pointer; margin-right: 0.4rem; transition: all 0.2s ease; background: transparent; }
-    .action-btn:last-child { margin-right: 0; }
-    .action-btn mat-icon { font-size: 18px; width: 18px; height: 18px; }
-    .edit-btn { color: #3182ce; } .edit-btn:hover { background: #ebf8ff; }
-    .delete-btn { color: #e53e3e; } .delete-btn:hover { background: #fff5f5; }
-    .toggle-btn { color: #805ad5; } .toggle-btn:hover { background: #faf5ff; }
-    .quota-card { margin-top: 1.5rem; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; }
-    .quota-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
-    .quota-header h3 { margin: 0; color: #013828; font-size: 1.15rem; font-weight: 700; }
-    .quota-sub { margin: 0.25rem 0 0; font-size: 0.85rem; color: #475569; }
-    .quota-btns { display: flex; gap: 0.5rem; }
+    .elig-page { font-family: 'Inter', 'Segoe UI', sans-serif; display: flex; flex-direction: column; gap: 1.25rem; }
+    .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+    .page-title { margin: 0; color: #013828; font-size: 1.5rem; font-weight: 800; }
+    .page-subtitle { margin: 0.25rem 0 0; color: #64748b; font-size: 0.88rem; }
+    .quota-note-banner { background: #fefce8; border: 1px solid #fde047; color: #713f12; border-radius: 10px; padding: 0.75rem 1rem; font-size: 0.88rem; }
+    .summary-banner { background: #dcfce7; border: 1px solid #86efac; color: #166534; border-radius: 10px; padding: 0.75rem 1rem; font-size: 0.9rem; }
+    .section-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 1.25rem; box-shadow: 0 2px 6px rgba(0,0,0,0.04); }
+    .section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .section-head h3 { margin: 0; color: #013828; font-size: 1.1rem; font-weight: 800; }
+    .muted { margin: 0.2rem 0 0; color: #64748b; font-size: 0.84rem; }
+    .head-controls { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+    .head-controls select { padding: 0.45rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; }
+    .btn-primary { background: #015C3A; color: #fff; border: none; border-radius: 8px; padding: 0.5rem 1rem; font-weight: 700; cursor: pointer; }
     .btn-outline { background: #fff; color: #015C3A; border: 1.5px solid #015C3A; border-radius: 8px; padding: 0.45rem 0.9rem; font-weight: 700; cursor: pointer; }
-    .quota-empty { padding: 1rem; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; color: #64748b; font-size: 0.86rem; }
-    .quota-list { display: flex; flex-direction: column; gap: 0.5rem; }
-    .quota-row { display: flex; gap: 0.65rem; align-items: center; }
-    .quota-row input { flex: 1; padding: 0.5rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; }
-  `]
+    .btn-sm { border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; padding: 0.28rem 0.65rem; font-size: 0.76rem; font-weight: 700; cursor: pointer; }
+    .btn-sm.danger { background: #c53030; color: #fff; border-color: #c53030; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .empty-note { padding: 1rem; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; color: #64748b; font-size: 0.86rem; }
+    .data-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    .data-table th { background: #015C3A; color: #fff; text-align: left; padding: 0.55rem 0.75rem; font-weight: 700; }
+    .data-table td { padding: 0.55rem 0.75rem; border-bottom: 1px solid #e2e8f0; }
+    .actions-td { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    .effect-badge { padding: 0.18rem 0.6rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .effect-badge.allow { background: #dcfce7; color: #166534; }
+    .effect-badge.block { background: #fee2e2; color: #991b1b; }
+    .sub-section { margin-top: 1.15rem; }
+    .sub-section h4 { margin: 0 0 0.6rem; color: #013828; font-size: 0.92rem; }
+    .effective-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.5rem; }
+    .eff-chip { background: #f4fbf7; border: 1px solid #b7d8c4; border-radius: 8px; padding: 0.45rem 0.65rem; display: flex; flex-direction: column; font-size: 0.78rem; }
+    .eff-chip.eff-block { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+    .eff-dist { font-weight: 700; }
+    .eff-val { font-size: 0.73rem; }
+    .check-results { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.75rem; }
+    .check-meta { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: 0.88rem; background: #f8fafc; padding: 0.65rem 0.9rem; border-radius: 8px; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; z-index: 1100; }
+    .modal-card { background: #fff; border-radius: 14px; padding: 1.5rem; max-width: 480px; width: 92%; box-shadow: 0 12px 32px rgba(0,0,0,0.22); display: flex; flex-direction: column; gap: 0.85rem; }
+    .modal-card h3 { margin: 0; color: #013828; }
+    .form-field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.86rem; }
+    .form-field select, .form-field input[type=text] { padding: 0.45rem 0.7rem; border: 1px solid #cbd5e1; border-radius: 8px; }
+    .multi-select { min-height: 140px; }
+    .impact-box { background: #fefce8; border: 1px solid #fde047; color: #713f12; border-radius: 8px; padding: 0.65rem 0.85rem; font-size: 0.84rem; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 0.55rem; margin-top: 0.25rem; }
+  `],
 })
 export class EligibilityComponent implements OnInit {
-  private eligibility = inject(EligibilityService);
-  private admin = inject(AdminService);
-  private dialog = inject(MatDialog);
+  private elig = inject(EligibilityService);
   private snack = inject(MatSnackBar);
 
-  hostels = signal<any[]>([]);
-  selectedHostel = signal<number | null>(null);
-  rules = signal<EligibilityRule[]>([]);
-  loading = signal(false);
-  quotaInfo = signal<any>(null);
-  savingQuotas = signal(false);
-  quotaRows: Array<{ district: string; seats: number }> = [];
-  displayed = ['ruleId', 'ruleType', 'mode', 'values', 'isActive', 'actions'];
+  readonly categories: Array<'Merit' | 'SelfFinance' | 'Evening'> = ['Merit', 'SelfFinance', 'Evening'];
+
+  readonly hostels = signal<any[]>([]);
+  readonly districts = signal<Array<{ districtId: number; name: string; province: string }>>([]);
+  readonly students = signal<any[]>([]);
+  readonly selectedHostelId = signal<number | null>(null);
+
+  readonly globalDistrictRules = signal<DistrictRuleDto[]>([]);
+  readonly hostelDistrictRules = signal<DistrictRuleDto[]>([]);
+  readonly effectiveRules = signal<any[]>([]);
+  readonly globalCategoryRules = signal<CategoryRuleDto[]>([]);
+  readonly hostelCategoryRules = signal<CategoryRuleDto[]>([]);
+  readonly legacyRules = signal<EligibilityRule[]>([]);
+
+  readonly acting = signal(false);
+  readonly checkingStudent = signal(false);
+  readonly confirmRunCheck = signal(false);
+  readonly runSummary = signal<any>(null);
+  readonly studentEvalResult = signal<any>(null);
+
+  readonly addDistModal = signal<{ scope: 'Global' | 'Hostel' } | null>(null);
+  readonly pendingDelete = signal<DistrictRuleDto | null>(null);
+  readonly showLegacyModal = signal(false);
+  readonly impactInfo = signal<{ totalAffected: number; notYetVerified: number; underProcess: number } | null>(null);
+
+  checkStudentId: number | null = null;
+  distForm: { allOther: boolean; districtIds: number[]; effect: 'Allow' | 'Block'; note: string } = {
+    allOther: false,
+    districtIds: [],
+    effect: 'Block',
+    note: '',
+  };
+  legacyForm = { ruleType: 'MinCpn' as any, mode: 'Include' as 'Include' | 'Exclude', valuesText: '' };
 
   ngOnInit() {
-    this.loading.set(true);
-    this.eligibility.getHostels().subscribe({
-      next: (data) => {
-        this.hostels.set(data);
-        this.loading.set(false);
+    this.elig.getDistrictObjects().subscribe({ next: (d) => this.districts.set(d) });
+    this.elig.getStudents().subscribe({ next: (s) => this.students.set(s || []) });
+    this.elig.getHostels().subscribe({
+      next: (h) => {
+        this.hostels.set(h || []);
+        if (h && h.length > 0 && !this.selectedHostelId()) {
+          this.onHostelChange(h[0].hostelId);
+        }
       },
-      error: () => {
-        this.snack.open('Failed to load hostels', 'Close');
-        this.loading.set(false);
-      }
     });
+    this.loadGlobalRules();
+  }
+
+  loadGlobalRules() {
+    this.elig.getDistrictRules('Global').subscribe({ next: (r) => this.globalDistrictRules.set(r) });
+    this.elig.getCategoryRules('Global').subscribe({ next: (r) => this.globalCategoryRules.set(r) });
   }
 
   onHostelChange(hostelId: number) {
-    this.selectedHostel.set(hostelId);
-    this.loadRules(hostelId);
-    this.loadQuotas(hostelId);
+    this.selectedHostelId.set(hostelId);
+    if (!hostelId) return;
+    this.elig.getDistrictRules('Hostel', hostelId).subscribe({ next: (r) => this.hostelDistrictRules.set(r) });
+    this.elig.getEffectiveDistrictRules(hostelId).subscribe({ next: (r) => this.effectiveRules.set(r) });
+    this.elig.getCategoryRules('Hostel', hostelId).subscribe({ next: (r) => this.hostelCategoryRules.set(r) });
+    this.elig.getRulesByHostel(hostelId).subscribe({ next: (r) => this.legacyRules.set(r) });
   }
 
-  loadQuotas(hostelId: number) {
-    this.admin.getHostelQuotas(hostelId).subscribe({
-      next: (res) => {
-        this.quotaInfo.set(res);
-        this.quotaRows = (res.quotas || []).map((q: any) => ({ district: q.district, seats: q.seats }));
+  openAddDistrictDialog(scope: 'Global' | 'Hostel') {
+    this.distForm = { allOther: false, districtIds: [], effect: 'Block', note: '' };
+    this.impactInfo.set(null);
+    this.addDistModal.set({ scope });
+  }
+
+  previewDistrictSave() {
+    const m = this.addDistModal();
+    if (!m) return;
+    const districtIds = this.distForm.allOther ? [null] : this.distForm.districtIds;
+    this.elig
+      .impactPreview({
+        type: 'district',
+        action: 'save',
+        rule: {
+          scope: m.scope,
+          hostelId: m.scope === 'Hostel' ? this.selectedHostelId() : null,
+          districtIds,
+          effect: this.distForm.effect,
+          isActive: true,
+        },
+      })
+      .subscribe({ next: (res) => this.impactInfo.set(res) });
+  }
+
+  saveDistrictRule() {
+    const m = this.addDistModal();
+    if (!m) return;
+    const districtIds = this.distForm.allOther ? [null] : this.distForm.districtIds;
+    if (districtIds.length === 0) {
+      this.snack.open('Select at least one district or "All other districts".', 'Close', { duration: 3000 });
+      return;
+    }
+    this.acting.set(true);
+    this.elig
+      .createDistrictRules({
+        scope: m.scope,
+        hostelId: m.scope === 'Hostel' ? this.selectedHostelId() : null,
+        districtIds,
+        effect: this.distForm.effect,
+        note: this.distForm.note,
+      })
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: () => {
+          this.addDistModal.set(null);
+          this.snack.open('District rule(s) saved.', '✓', { duration: 2500 });
+          this.loadGlobalRules();
+          if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to save rule.', 'Close', { duration: 4000 }),
+      });
+  }
+
+  toggleDistrictRule(r: DistrictRuleDto) {
+    if (!r.ruleId) return;
+    this.elig.updateDistrictRule(r.ruleId, { isActive: !r.isActive }).subscribe({
+      next: () => {
+        this.snack.open('Rule updated.', '✓', { duration: 2000 });
+        this.loadGlobalRules();
+        if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
       },
-      error: () => {
-        this.quotaInfo.set(null);
-        this.quotaRows = [];
+      error: (err) => this.snack.open(err?.error?.message || 'Failed to update rule.', 'Close', { duration: 3500 }),
+    });
+  }
+
+  flipDistrictEffect(r: DistrictRuleDto) {
+    if (!r.ruleId) return;
+    const nextEffect = r.effect === 'Allow' ? 'Block' : 'Allow';
+    this.elig.updateDistrictRule(r.ruleId, { effect: nextEffect }).subscribe({
+      next: () => {
+        this.snack.open(`Switched to ${nextEffect}.`, '✓', { duration: 2000 });
+        this.loadGlobalRules();
+        if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
+      },
+      error: (err) => this.snack.open(err?.error?.message || 'Failed to update rule.', 'Close', { duration: 3500 }),
+    });
+  }
+
+  previewDeleteDistrict(r: DistrictRuleDto) {
+    this.impactInfo.set(null);
+    this.pendingDelete.set(r);
+    this.elig
+      .impactPreview({ type: 'district', action: 'delete', rule: r })
+      .subscribe({ next: (res) => this.impactInfo.set(res) });
+  }
+
+  confirmDeleteDistrict() {
+    const r = this.pendingDelete();
+    if (!r?.ruleId) return;
+    this.acting.set(true);
+    this.elig
+      .deleteDistrictRule(r.ruleId)
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: () => {
+          this.pendingDelete.set(null);
+          this.snack.open('Rule deleted.', '✓', { duration: 2500 });
+          this.loadGlobalRules();
+          if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to delete rule.', 'Close', { duration: 3500 }),
+      });
+  }
+
+  getCatRule(scope: 'Global' | 'Hostel', cat: string): { effect: 'Allow' | 'Block'; isActive: boolean } {
+    const list = scope === 'Global' ? this.globalCategoryRules() : this.hostelCategoryRules();
+    const found = list.find((r) => r.admissionCategory === cat);
+    return found ? { effect: found.effect, isActive: found.isActive } : { effect: 'Allow', isActive: false };
+  }
+
+  saveCategoryRule(scope: 'Global' | 'Hostel', cat: 'Merit' | 'SelfFinance' | 'Evening', effect: 'Allow' | 'Block', isActive: boolean) {
+    this.elig
+      .upsertCategoryRule({
+        scope,
+        hostelId: scope === 'Hostel' ? this.selectedHostelId() : null,
+        admissionCategory: cat,
+        effect,
+        isActive,
+      })
+      .subscribe({
+        next: () => {
+          this.snack.open(`${scope} ${cat} rule saved.`, '✓', { duration: 2000 });
+          this.loadGlobalRules();
+          if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to save category rule.', 'Close', { duration: 3500 }),
+      });
+  }
+
+  saveLegacyRule() {
+    const hid = this.selectedHostelId();
+    if (!hid) return;
+    const values = this.legacyForm.valuesText.split(',').map((v) => v.trim()).filter(Boolean);
+    if (!values.length) return;
+    this.acting.set(true);
+    this.elig
+      .createRule({ hostelId: hid, ruleType: this.legacyForm.ruleType, mode: this.legacyForm.mode, values, isActive: true })
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: () => {
+          this.showLegacyModal.set(false);
+          this.legacyForm.valuesText = '';
+          this.snack.open('Academic/CPN rule added.', '✓', { duration: 2500 });
+          this.onHostelChange(hid);
+        },
+        error: (err) => this.snack.open(err?.error?.message || 'Failed to add rule.', 'Close', { duration: 3500 }),
+      });
+  }
+
+  toggleLegacyRule(lr: EligibilityRule) {
+    if (!lr.ruleId) return;
+    this.elig.updateRule(lr.ruleId, { isActive: !lr.isActive }).subscribe({
+      next: () => {
+        if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
       },
     });
   }
 
-  allocatedQuotaTotal(): number {
-    return this.quotaRows.reduce((s, q) => s + Math.max(0, Number(q.seats || 0)), 0);
+  deleteLegacyRule(ruleId?: number) {
+    if (!ruleId) return;
+    this.elig.deleteRule(ruleId).subscribe({
+      next: () => {
+        this.snack.open('Rule deleted.', '✓', { duration: 2000 });
+        if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
+      },
+    });
   }
 
-  addQuotaRow() {
-    this.quotaRows.push({ district: '', seats: 1 });
+  runCheckStudent() {
+    if (!this.checkStudentId) return;
+    this.checkingStudent.set(true);
+    this.elig
+      .checkStudent(this.checkStudentId)
+      .pipe(finalize(() => this.checkingStudent.set(false)))
+      .subscribe({
+        next: (res) => this.studentEvalResult.set(res),
+        error: (err) => this.snack.open(err?.error?.message || 'Check failed.', 'Close', { duration: 3500 }),
+      });
   }
 
-  removeQuotaRow(idx: number) {
-    this.quotaRows.splice(idx, 1);
-  }
-
-  saveQuotas() {
-    const hostelId = this.selectedHostel();
-    if (!hostelId) return;
-    this.savingQuotas.set(true);
-    this.admin
-      .saveHostelQuotas(hostelId, this.quotaRows)
-      .pipe(finalize(() => this.savingQuotas.set(false)))
+  executeRunCheck() {
+    this.acting.set(true);
+    this.elig
+      .runEligibilityCheck()
+      .pipe(finalize(() => this.acting.set(false)))
       .subscribe({
         next: (res) => {
-          this.quotaInfo.set(res);
-          this.quotaRows = (res.quotas || []).map((q: any) => ({ district: q.district, seats: q.seats }));
-          this.snack.open('District quotas saved.', '✓', { duration: 2500 });
+          this.confirmRunCheck.set(false);
+          this.runSummary.set(res);
+          this.snack.open(`Checked ${res.checked} application(s); ${res.movedToIneligible} moved to Not Eligible.`, '✓', { duration: 4000 });
         },
-        error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to save district quotas.', 'Close', { duration: 4000 });
-        },
+        error: (err) => this.snack.open(err?.error?.message || 'Eligibility check failed.', 'Close', { duration: 4000 }),
       });
-  }
-
-  loadRules(hostelId: number) {
-    this.loading.set(true);
-    this.eligibility.getRulesByHostel(hostelId).subscribe({
-      next: (data) => {
-        this.rules.set(data);
-        this.loading.set(false);
-      },
-      error: () => {
-        this.snack.open('Unable to load eligibility rules. Please try again.', 'Close');
-        this.loading.set(false);
-      }
-    });
-  }
-
-  openRuleForm(rule?: EligibilityRule) {
-    const hostelId = this.selectedHostel();
-    if (!hostelId) return;
-
-    const dialogRef = this.dialog.open(EligibilityRuleDialogComponent, {
-      width: '500px',
-      data: { hostelId, rule }
-    });
-
-    dialogRef.afterClosed().subscribe(result => {
-      if (result) {
-        this.loadRules(hostelId);
-      }
-    });
-  }
-
-  toggleRule(rule: EligibilityRule) {
-    if (!rule.ruleId) return;
-    this.loading.set(true);
-    const updatedStatus = !rule.isActive;
-
-    this.eligibility.updateRule(rule.ruleId, { isActive: updatedStatus }).subscribe({
-      next: () => {
-        this.snack.open(`Rule ${updatedStatus ? 'activated' : 'deactivated'}`, 'Close', { duration: 2000 });
-        this.loadRules(this.selectedHostel()!);
-      },
-      error: () => {
-        this.snack.open('Error updating rule status', 'Close');
-        this.loading.set(false);
-      }
-    });
-  }
-
-  deleteRule(ruleId?: number) {
-    if (!ruleId) return;
-
-    if (confirm('Are you sure you want to delete this eligibility rule? This action cannot be undone.')) {
-      this.loading.set(true);
-      this.eligibility.deleteRule(ruleId).subscribe({
-        next: () => {
-          this.snack.open('Eligibility rule deleted', 'Close', { duration: 2000 });
-          this.loadRules(this.selectedHostel()!);
-        },
-        error: () => {
-          this.snack.open('Error deleting rule', 'Close');
-          this.loading.set(false);
-        }
-      });
-    }
   }
 }

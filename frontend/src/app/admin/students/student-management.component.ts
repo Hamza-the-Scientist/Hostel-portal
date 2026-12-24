@@ -366,6 +366,7 @@ export class StudentViewDialogComponent implements OnInit {
                   [size]="34"
                 ></app-student-avatar>
                 <span class="student-name">{{s.name}}</span>
+                <span *ngIf="s.districtMapped === false" style="background:#fef3c7;color:#92400e;font-size:0.7rem;font-weight:700;padding:0.12rem 0.45rem;border-radius:999px;">Unmapped District</span>
               </div>
             </td>
           </ng-container>

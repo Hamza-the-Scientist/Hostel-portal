@@ -369,4 +369,91 @@ export async function ensureSchema(): Promise<void> {
   if (wardenEmailCol.length === 0) {
     await AppDataSource.query(`ALTER TABLE \`Hostels\` ADD COLUMN \`WardenEmail\` VARCHAR(150) NULL`);
   }
+
+  // ── district_rules table (Step A) ──
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`district_rules\` (
+      \`RuleId\` INT NOT NULL AUTO_INCREMENT,
+      \`Scope\` VARCHAR(20) NOT NULL,
+      \`HostelId\` INT NULL,
+      \`DistrictId\` INT NULL,
+      \`Effect\` VARCHAR(10) NOT NULL,
+      \`Note\` VARCHAR(500) NULL,
+      \`IsActive\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`CreatedBy\` INT NULL,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`RuleId\`),
+      UNIQUE KEY \`UQ_district_rules_scope_hostel_dist\` (\`Scope\`, \`HostelId\`, \`DistrictId\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // ── category_rules table (Step A) ──
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`category_rules\` (
+      \`RuleId\` INT NOT NULL AUTO_INCREMENT,
+      \`Scope\` VARCHAR(20) NOT NULL,
+      \`HostelId\` INT NULL,
+      \`AdmissionCategory\` VARCHAR(30) NOT NULL,
+      \`Effect\` VARCHAR(10) NOT NULL,
+      \`Note\` VARCHAR(500) NULL,
+      \`IsActive\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`RuleId\`),
+      UNIQUE KEY \`UQ_category_rules_scope_hostel_cat\` (\`Scope\`, \`HostelId\`, \`AdmissionCategory\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // ── hostel_district_quotas extensions & hostel_distribution_runs (Step C) ──
+  const hdqCols: Array<{ col: string; def: string }> = [
+    { col: 'AcademicYear', def: "VARCHAR(20) NOT NULL DEFAULT '2025-2026'" },
+    { col: 'DistrictId', def: 'INT NULL' },
+    { col: 'ApplicantCount', def: 'INT NOT NULL DEFAULT 0' },
+    { col: 'SharePercent', def: 'DECIMAL(6,2) NOT NULL DEFAULT 0.00' },
+    { col: 'RawSeats', def: 'DECIMAL(8,2) NOT NULL DEFAULT 0.00' },
+    { col: 'RoundedSeats', def: 'INT NOT NULL DEFAULT 0' },
+    { col: 'Adjustment', def: 'INT NOT NULL DEFAULT 0' },
+    { col: 'SeatsAllocated', def: 'INT NOT NULL DEFAULT 0' },
+    { col: 'DistributedAt', def: 'DATETIME NULL' },
+    { col: 'DistributedBy', def: 'INT NULL' },
+  ];
+  for (const hc of hdqCols) {
+    const exists: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_district_quotas' AND COLUMN_NAME = ?`,
+      [hc.col]
+    );
+    if (exists.length === 0) {
+      await AppDataSource.query(`ALTER TABLE \`hostel_district_quotas\` ADD COLUMN \`${hc.col}\` ${hc.def}`);
+    }
+  }
+  const oldHdqIdx: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_district_quotas' AND INDEX_NAME = 'UQ_hostel_district_quota'`
+  );
+  if (oldHdqIdx.length > 0) {
+    await AppDataSource.query(`ALTER TABLE \`hostel_district_quotas\` DROP INDEX \`UQ_hostel_district_quota\``);
+  }
+  const newHdqIdx: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_district_quotas' AND INDEX_NAME = 'UQ_hdq_hostel_year_dist'`
+  );
+  if (newHdqIdx.length === 0) {
+    await AppDataSource.query(
+      `ALTER TABLE \`hostel_district_quotas\` ADD UNIQUE INDEX \`UQ_hdq_hostel_year_dist\` (\`HostelId\`, \`AcademicYear\`, \`DistrictId\`)`
+    );
+  }
+
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`hostel_distribution_runs\` (
+      \`RunId\` INT NOT NULL AUTO_INCREMENT,
+      \`HostelId\` INT NOT NULL,
+      \`AcademicYear\` VARCHAR(20) NOT NULL,
+      \`Capacity\` INT NOT NULL DEFAULT 0,
+      \`TotalApplicants\` INT NOT NULL DEFAULT 0,
+      \`OpenPoolSeats\` INT NOT NULL DEFAULT 0,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`CreatedBy\` INT NULL,
+      PRIMARY KEY (\`RunId\`),
+      KEY \`IDX_hdr_hostel_year\` (\`HostelId\`, \`AcademicYear\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
 }

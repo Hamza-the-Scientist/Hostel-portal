@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AdminActor, AdminService } from '../services/admin.service';
 import { AllocationEngineService } from '../services/allocation-engine.service';
+import { SeatDistributionService } from '../services/seat-distribution.service';
 
 const adminService = new AdminService();
 
@@ -461,18 +462,13 @@ export class AdminController {
     }
   }
 
-  static async saveHostelQuotas(req: Request, res: Response, next: NextFunction): Promise<void> {
+  static async saveHostelQuotas(_req: Request, res: Response, _next: NextFunction): Promise<void> {
+    res.status(405).json({ message: 'Quotas are calculated automatically.' });
+  }
+
+  static async runComplianceCheck(_req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const hostelId = parseInt(req.params.hostelId, 10);
-      if (isNaN(hostelId)) { res.status(400).json({ message: 'Invalid hostel id' }); return; }
-      const actor = actorFromReq(req);
-      res.json(
-        await AllocationEngineService.saveDistrictQuotas(hostelId, req.body?.quotas || [], {
-          userId: actor.userId,
-          name: actor.email || 'Admin',
-          ipAddress: actor.ipAddress,
-        })
-      );
+      res.json(await AllocationEngineService.runComplianceCheck());
     } catch (error) {
       next(error);
     }
@@ -602,6 +598,46 @@ export class AdminController {
       const id = parseInt(req.params.id, 10);
       if (isNaN(id)) { res.status(400).json({ message: 'Invalid resident id' }); return; }
       res.json(await adminService.regenerateResidentCard(id, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getSeatDistributionSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const academicYear = typeof req.query.academicYear === 'string' ? req.query.academicYear : undefined;
+      res.json(await SeatDistributionService.getSummary(academicYear));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getSeatDistributionPreview(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const hostelId = parseInt(String(req.query.hostelId || ''), 10);
+      if (isNaN(hostelId)) {
+        res.status(400).json({ message: 'Invalid hostelId' });
+        return;
+      }
+      const academicYear = typeof req.query.academicYear === 'string' ? req.query.academicYear : undefined;
+      res.json(await SeatDistributionService.getPreview(hostelId, academicYear));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async distributeSeats(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = actorFromReq(req);
+      const result = await SeatDistributionService.distribute(
+        {
+          hostelId: req.body?.hostelId ? parseInt(String(req.body.hostelId), 10) : undefined,
+          all: Boolean(req.body?.all),
+          academicYear: typeof req.body?.academicYear === 'string' ? req.body.academicYear : undefined,
+        },
+        { userId: actor.userId, ipAddress: actor.ipAddress }
+      );
+      res.json(result);
     } catch (error) {
       next(error);
     }

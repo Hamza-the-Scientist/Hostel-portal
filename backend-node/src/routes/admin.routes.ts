@@ -68,5 +68,10 @@ router.post('/merit/allocate', AdminController.allocateRooms);
 router.post('/merit/second-round', AdminController.startSecondRound);
 router.get('/merit/results', AdminController.getMeritResults);
 router.post('/merit/expire-overdue', AdminController.expireOverdueAllocations);
+router.get('/allocation/compliance-check', AdminController.runComplianceCheck);
+
+router.get('/seat-distribution/summary', AdminController.getSeatDistributionSummary);
+router.get('/seat-distribution/preview', AdminController.getSeatDistributionPreview);
+router.post('/seat-distribution/distribute', AdminController.distributeSeats);
 
 export default router;

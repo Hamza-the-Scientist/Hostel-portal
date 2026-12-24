@@ -135,6 +135,7 @@ export interface StudentDetailDto {
   applicantType?: 'Fresh' | 'ReAllotment';
   hasPhoto?: boolean;
   photoVersion?: number | null;
+  districtMapped?: boolean;
   formStatus?: string;
   documentsUploaded?: number;
   documentsRequired?: number;
@@ -215,6 +216,7 @@ export interface PaymentRecordDto {
   slipOriginalName?: string | null;
   slipMimeType?: string | null;
   rejectionReason?: string | null;
+  eligibilityWarning?: string | null;
   submittedAt?: string | null;
   verifiedAt?: string | null;
   paymentMethod?: string | null;
@@ -271,6 +273,7 @@ export interface StudentDto {
   gender: string;
   hasPhoto?: boolean;
   photoVersion?: number | null;
+  districtMapped?: boolean;
   formStatus?: string;
   documentsUploaded?: number;
   documentsRequired?: number;

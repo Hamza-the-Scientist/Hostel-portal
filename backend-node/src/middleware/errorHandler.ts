@@ -13,6 +13,8 @@ export const errorHandler = (err: any, req: Request, res: Response, next: NextFu
 
   res.status(status).json({
     message: message,
+    ...(err.code ? { code: err.code } : {}),
+    ...(err.reasons ? { reasons: err.reasons } : {}),
     ...(err.missing ? { missing: err.missing } : {}),
     details: process.env.NODE_ENV === 'development' ? err.stack : undefined
   });

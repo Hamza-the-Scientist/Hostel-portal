@@ -35,6 +35,7 @@ import {
   PaymentVerificationService,
 } from './payment-verification.service';
 import { universityVerificationService } from './university-verification.service';
+import { EligibilityService } from './eligibility.service';
 import {
   StudentDocumentsService,
   deriveApplicantType,
@@ -384,6 +385,7 @@ export class AdminService {
         department: s.universityRecord?.department?.name || '—',
         academicYear: s.universityRecord?.semester ? `Semester ${s.universityRecord.semester}` : '2025-2026',
         district: s.district?.name || '—',
+        districtMapped: Boolean(s.districtId && s.district?.name),
         gender: s.gender,
         hasPhoto: meta?.hasPhoto ?? false,
         photoVersion: meta?.photoVersion ?? null,
@@ -2298,6 +2300,36 @@ export class AdminService {
       }
     }
 
+    const warningByAppId = new Map<number, string>();
+    const pendingAppIds = Array.from(
+      new Set(
+        challans
+          .filter((c: any) => c.status === 'SlipSubmitted' && (c.applicationId || c.application?.applicationId))
+          .map((c: any) => Number(c.applicationId ?? c.application?.applicationId))
+      )
+    );
+    if (pendingAppIds.length > 0) {
+      const pendingApps = await this.appRepo
+        .createQueryBuilder('a')
+        .leftJoinAndSelect('a.preferences', 'prefs')
+        .where('a.applicationId IN (:...ids)', { ids: pendingAppIds })
+        .getMany();
+      for (const pa of pendingApps) {
+        if (pa.status === ApplicationStatus.Ineligible) {
+          warningByAppId.set(pa.applicationId, 'Application is marked Not Eligible.');
+          continue;
+        }
+        const reasons: string[] = [];
+        for (const p of pa.preferences || []) {
+          const ev = await EligibilityService.evaluate(pa.studentId, p.hostelId);
+          if (!ev.eligible) reasons.push(...ev.reasons);
+        }
+        if (reasons.length > 0) {
+          warningByAppId.set(pa.applicationId, Array.from(new Set(reasons))[0]);
+        }
+      }
+    }
+
     return challans.map((c: any) => {
       const st = c.directStudent || c.resident?.allocation?.student || c.application?.student;
       const sub = latestSubByChallan.get(c.challanId) || null;
@@ -2306,13 +2338,15 @@ export class AdminService {
         : Number(c.fee?.amount ?? 0);
       const sid = st?.studentId ?? null;
       const photo = sid ? photoMap.get(sid) : undefined;
+      const appIdVal = c.applicationId ?? c.application?.applicationId ?? null;
 
       return {
         submissionId: sub?.submissionId ?? null,
         challanId: c.challanId,
         residentId: c.residentId ?? null,
         feeId: c.feeId ?? null,
-        applicationId: c.applicationId ?? c.application?.applicationId ?? null,
+        applicationId: appIdVal,
+        eligibilityWarning: appIdVal ? (warningByAppId.get(appIdVal) ?? null) : null,
         type: c.type || 'AnnualResidentFee',
         studentId: sid,
         studentName: `${st?.user?.firstName || ''} ${st?.user?.lastName || ''}`.trim(),

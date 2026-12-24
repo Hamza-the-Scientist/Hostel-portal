@@ -13,6 +13,7 @@ import { ProcessingFee } from '../entities/ProcessingFee';
 import { Resident } from '../entities/Resident';
 import { Student } from '../entities/Student';
 import { transition } from './application-transition.service';
+import { EligibilityService } from './eligibility.service';
 
 /**
  * PaymentVerificationService abstraction.
@@ -113,6 +114,50 @@ export class ChallanPaymentWorkflow {
           status: 400,
           message: 'This submission was rejected. The student must upload a new deposit slip.',
         };
+      }
+
+      // Re-check eligibility at payment verification time
+      if (challan.applicationId) {
+        const appCheck = await appRepo.findOne({
+          where: { applicationId: challan.applicationId },
+          relations: ['preferences'],
+        });
+        if (appCheck) {
+          if (appCheck.status === ApplicationStatus.Ineligible) {
+            throw {
+              status: 403,
+              code: 'NOT_ELIGIBLE',
+              message: 'Verification blocked: student application is marked Not Eligible.',
+              reasons: ['Verification blocked: student application is marked Not Eligible.'],
+            };
+          }
+          const reasons: string[] = [];
+          if (challan.type === 'ProcessingFee') {
+            for (const p of appCheck.preferences || []) {
+              const evalRes = await EligibilityService.evaluate(appCheck.studentId, p.hostelId);
+              if (!evalRes.eligible) reasons.push(...evalRes.reasons);
+            }
+          } else if (challan.type === 'FinalAllocationFee') {
+            const allocRow = await manager.getRepository(Allocation).findOne({
+              where: { applicationId: appCheck.applicationId, isActive: true, isDeleted: false },
+              relations: ['bed', 'bed.room', 'bed.room.floor', 'bed.room.floor.block'],
+            });
+            const hid = allocRow?.bed?.room?.floor?.block?.hostelId;
+            if (hid) {
+              const evalRes = await EligibilityService.evaluate(appCheck.studentId, hid);
+              if (!evalRes.eligible) reasons.push(...evalRes.reasons);
+            }
+          }
+          if (reasons.length > 0) {
+            const uniqueReasons = Array.from(new Set(reasons));
+            throw {
+              status: 403,
+              code: 'NOT_ELIGIBLE',
+              message: `Verification blocked (now ineligible): ${uniqueReasons[0]}`,
+              reasons: uniqueReasons,
+            };
+          }
+        }
       }
 
       const result = await this.provider.verify({

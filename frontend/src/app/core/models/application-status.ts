@@ -7,6 +7,7 @@ export enum ApplicationStatus {
   UnderProcess = 'UnderProcess',
   Waitlisted = 'Waitlisted',
   DocumentRejected = 'DocumentRejected',
+  Ineligible = 'Ineligible',
   RoomAllocatedFeePending = 'RoomAllocatedFeePending',
   FinalFeeVerificationPending = 'FinalFeeVerificationPending',
   ResidentActive = 'ResidentActive',
@@ -60,6 +61,11 @@ export const APPLICATION_STATUS_META: Record<ApplicationStatus, StatusMeta> = {
   [ApplicationStatus.DocumentRejected]: {
     key: ApplicationStatus.DocumentRejected,
     label: 'Document Rejected',
+    badgeColor: 'red',
+  },
+  [ApplicationStatus.Ineligible]: {
+    key: ApplicationStatus.Ineligible,
+    label: 'Not Eligible',
     badgeColor: 'red',
   },
   [ApplicationStatus.RoomAllocatedFeePending]: {

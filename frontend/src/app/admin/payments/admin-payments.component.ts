@@ -46,6 +46,9 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
 
         <div class="slip-section">
           <div class="section-title">Uploaded Deposit Slip</div>
+          <div *ngIf="data.eligibilityWarning" class="error-box" style="margin-bottom:0.65rem; border:1px solid #fecaca;">
+            <strong>Verification Blocked (Not Eligible):</strong> {{ data.eligibilityWarning }}
+          </div>
           <div *ngIf="!data.submissionId" class="empty-slip">No deposit slip has been uploaded yet.</div>
           <div *ngIf="data.submissionId && loadingSlip()" class="empty-slip">Loading deposit slip...</div>
           <div *ngIf="data.submissionId && !loadingSlip() && slipError()" class="error-box">{{ slipError() }}</div>
@@ -77,7 +80,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
           <button
             type="button"
             class="btn-verify"
-            [disabled]="acting() || data.submissionStatus === 'Rejected'"
+            [disabled]="acting() || data.submissionStatus === 'Rejected' || !!data.eligibilityWarning"
             (click)="verify()"
           >
             {{ acting() ? 'Processing...' : 'Verify Payment' }}
