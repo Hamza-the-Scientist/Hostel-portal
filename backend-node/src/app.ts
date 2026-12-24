@@ -94,18 +94,6 @@ AppDataSource.initialize()
       console.log(`🔗 API Base: http://localhost:${PORT}/api`);
       console.log(`=======================================================`);
     });
-
-    // Step G: Automatic expiry job every 5 minutes
-    cron.schedule('*/5 * * * *', async () => {
-      try {
-        const res = await AllocationEngineService.expireOverdueAllocations();
-        if (res.expiredCount > 0) {
-          console.log(`⏰ Expired ${res.expiredCount} overdue provisional allocation(s).`);
-        }
-      } catch (err) {
-        console.error('⏰ Expiry cron error:', err);
-      }
-    });
   })
   .catch((error) => {
     console.error('❌ Database connection error:', error);

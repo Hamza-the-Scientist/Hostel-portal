@@ -215,41 +215,54 @@ export class AdminService {
     return this.http.put<any>(`${this.base}/hostels/${hostelId}/quotas`, { quotas });
   }
 
-  // Merit & Allocation
-  runEligibilityCheck(): Observable<any> {
-    return this.http.post<any>(`${this.base}/merit/run-eligibility`, {});
+  // Merit & Allocation (Round-based)
+  runEligibilityCheck(roundNumber?: number): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/run-eligibility`, roundNumber ? { roundNumber } : {});
   }
-  generateMerit(): Observable<any> {
-    return this.http.post<any>(`${this.base}/merit/generate`, {});
+  generateMerit(roundNumber?: number): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/generate`, roundNumber ? { roundNumber } : {});
   }
-  allocateRooms(dryRun = false): Observable<any> {
-    return this.http.post<any>(`${this.base}/merit/allocate`, { dryRun });
-  }
-  startSecondRound(dryRun = false): Observable<any> {
-    return this.http.post<any>(`${this.base}/merit/second-round`, { dryRun });
-  }
-  expireOverdueAllocations(): Observable<any> {
-    return this.http.post<any>(`${this.base}/merit/expire-overdue`, {});
+  allocateRooms(roundNumber?: number): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/allocate`, roundNumber ? { roundNumber } : {});
   }
   getMeritResults(filters: Record<string, string> = {}): Observable<any> {
     return this.http.get<any>(`${this.base}/merit/results`, { params: filters });
+  }
+  downloadMeritRoundPdf(roundId: number, format: 'full' | 'public'): Observable<Blob> {
+    return this.http.get(`${this.base}/merit/rounds/${roundId}/pdf`, {
+      params: { format },
+      responseType: 'blob',
+    });
+  }
+  getPublishPreview(roundId: number, maskCnic = true): Observable<any> {
+    return this.http.get<any>(`${this.base}/merit/rounds/${roundId}/publish-preview`, {
+      params: { maskCnic: String(maskCnic) },
+    });
+  }
+  publishMeritRound(roundId: number, maskCnic = true): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/rounds/${roundId}/publish`, { maskCnic });
+  }
+  unpublishMeritRound(roundId: number): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/rounds/${roundId}/unpublish`, {});
   }
   runComplianceCheck(): Observable<any> {
     return this.http.get<any>(`${this.base}/allocation/compliance-check`);
   }
 
   // Seat Distribution
-  getSeatDistributionSummary(academicYear?: string): Observable<any> {
+  getSeatDistributionSummary(academicYear?: string, roundNumber?: number): Observable<any> {
     const params: Record<string, string> = {};
     if (academicYear) params['academicYear'] = academicYear;
+    if (roundNumber) params['roundNumber'] = String(roundNumber);
     return this.http.get<any>(`${this.base}/seat-distribution/summary`, { params });
   }
-  getSeatDistributionPreview(hostelId: number, academicYear?: string): Observable<any> {
+  getSeatDistributionPreview(hostelId: number, academicYear?: string, roundNumber?: number): Observable<any> {
     const params: Record<string, string> = { hostelId: String(hostelId) };
     if (academicYear) params['academicYear'] = academicYear;
+    if (roundNumber) params['roundNumber'] = String(roundNumber);
     return this.http.get<any>(`${this.base}/seat-distribution/preview`, { params });
   }
-  distributeSeats(payload: { hostelId?: number; all?: boolean; academicYear?: string }): Observable<any> {
+  distributeSeats(payload: { hostelId?: number; all?: boolean; academicYear?: string; roundNumber?: number }): Observable<any> {
     return this.http.post<any>(`${this.base}/seat-distribution/distribute`, payload);
   }
 

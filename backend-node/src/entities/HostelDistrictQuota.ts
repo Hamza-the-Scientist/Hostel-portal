@@ -17,6 +17,9 @@ export class HostelDistrictQuota {
   @Column({ name: 'AcademicYear', type: 'varchar', length: 20, default: '2025-2026' })
   academicYear!: string;
 
+  @Column({ name: 'RoundNumber', type: 'int', default: 1 })
+  roundNumber!: number;
+
   @Column({ name: 'DistrictId', type: 'int', nullable: true })
   districtId!: number | null;
 

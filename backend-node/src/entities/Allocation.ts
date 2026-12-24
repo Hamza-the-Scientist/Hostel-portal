@@ -18,6 +18,9 @@ export class Allocation {
   @Column({ name: 'BedId', type: 'int' })
   bedId!: number;
 
+  @Column({ name: 'RoundId', type: 'int', nullable: true })
+  roundId!: number | null;
+
   @Column({ name: 'AllocatedAt', type: 'datetime' })
   allocatedAt!: Date;
 

@@ -159,8 +159,13 @@ export interface StudentChallansResponseDto {
               </p>
             </div>
 
-            <!-- Upload Deposit Slip Form (when Issued) -->
-            <div *ngIf="c.status === 'Issued'" class="slip-form">
+            <!-- Closed Payment Window Notice (FinalAllocationFee past deadline before round closes) -->
+            <div *ngIf="isFinalWindowClosed(c)" class="reject-alert">
+              Payment window closed. Your allocation will be released when the round closes.
+            </div>
+
+            <!-- Upload Deposit Slip Form (when Issued and window open) -->
+            <div *ngIf="c.status === 'Issued' && !isFinalWindowClosed(c)" class="slip-form">
               <h4>Submit Bank Deposit Slip</h4>
               <div class="form-grid">
                 <div class="field">
@@ -334,6 +339,13 @@ export class ChallansViewComponent implements OnInit, OnDestroy {
           this.errorMessage.set(err?.error?.message || 'Failed to load challans.');
         },
       });
+  }
+
+  isFinalWindowClosed(c: any): boolean {
+    if (c.type !== 'FinalAllocationFee' || c.status !== 'Issued') return false;
+    const d = c.dueAt || c.dueDate;
+    if (!d) return false;
+    return new Date(d).getTime() < Date.now() + this.clockOffsetMs;
   }
 
   formatType(type: string): string {

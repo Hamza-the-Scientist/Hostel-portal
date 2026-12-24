@@ -433,14 +433,6 @@ export async function ensureSchema(): Promise<void> {
   if (oldHdqIdx.length > 0) {
     await AppDataSource.query(`ALTER TABLE \`hostel_district_quotas\` DROP INDEX \`UQ_hostel_district_quota\``);
   }
-  const newHdqIdx: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
-    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_district_quotas' AND INDEX_NAME = 'UQ_hdq_hostel_year_dist'`
-  );
-  if (newHdqIdx.length === 0) {
-    await AppDataSource.query(
-      `ALTER TABLE \`hostel_district_quotas\` ADD UNIQUE INDEX \`UQ_hdq_hostel_year_dist\` (\`HostelId\`, \`AcademicYear\`, \`DistrictId\`)`
-    );
-  }
 
   await AppDataSource.query(`
     CREATE TABLE IF NOT EXISTS \`hostel_distribution_runs\` (
@@ -454,6 +446,140 @@ export async function ensureSchema(): Promise<void> {
       \`CreatedBy\` INT NULL,
       PRIMARY KEY (\`RunId\`),
       KEY \`IDX_hdr_hostel_year\` (\`HostelId\`, \`AcademicYear\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  // ── allocation_rounds & roundNumber/roundId migrations ────────────────────
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`allocation_rounds\` (
+      \`RoundId\` INT NOT NULL AUTO_INCREMENT,
+      \`AcademicYear\` VARCHAR(20) NOT NULL,
+      \`RoundNumber\` INT NOT NULL,
+      \`Status\` VARCHAR(30) NOT NULL DEFAULT 'EligibilityPending',
+      \`EligibilityRunAt\` DATETIME NULL,
+      \`MeritGeneratedAt\` DATETIME NULL,
+      \`AllocatedAt\` DATETIME NULL,
+      \`DeadlineAt\` DATETIME NULL,
+      \`ClosedAt\` DATETIME NULL,
+      \`SummaryJson\` JSON NULL,
+      \`CreatedBy\` INT NULL,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`RoundId\`),
+      UNIQUE KEY \`UQ_allocation_rounds_year_num\` (\`AcademicYear\`, \`RoundNumber\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  const mrRoundCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'merit_results' AND COLUMN_NAME = 'RoundNumber'`
+  );
+  if (mrRoundCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`merit_results\` ADD COLUMN \`RoundNumber\` INT NOT NULL DEFAULT 1`);
+  }
+  const mrDistRankCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'merit_results' AND COLUMN_NAME = 'DistrictRank'`
+  );
+  if (mrDistRankCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`merit_results\` ADD COLUMN \`DistrictRank\` INT NULL`);
+  }
+  const oldMrIdx: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'merit_results' AND INDEX_NAME = 'UQ_merit_results_app_year'`
+  );
+  if (oldMrIdx.length > 0) {
+    await AppDataSource.query(`ALTER TABLE \`merit_results\` DROP INDEX \`UQ_merit_results_app_year\``);
+  }
+  const newMrIdx: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'merit_results' AND INDEX_NAME = 'UQ_merit_results_app_year_round'`
+  );
+  if (newMrIdx.length === 0) {
+    await AppDataSource.query(
+      `ALTER TABLE \`merit_results\` ADD UNIQUE INDEX \`UQ_merit_results_app_year_round\` (\`ApplicationId\`, \`AcademicYear\`, \`RoundNumber\`)`
+    );
+  }
+
+  const hdqRoundCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_district_quotas' AND COLUMN_NAME = 'RoundNumber'`
+  );
+  if (hdqRoundCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`hostel_district_quotas\` ADD COLUMN \`RoundNumber\` INT NOT NULL DEFAULT 1`);
+  }
+  const oldHdqRoundIdx: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_district_quotas' AND INDEX_NAME = 'UQ_hdq_hostel_year_dist'`
+  );
+  if (oldHdqRoundIdx.length > 0) {
+    await AppDataSource.query(`ALTER TABLE \`hostel_district_quotas\` DROP INDEX \`UQ_hdq_hostel_year_dist\``);
+  }
+  const newHdqRoundIdx: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_district_quotas' AND INDEX_NAME = 'UQ_hdq_hostel_year_round_dist'`
+  );
+  if (newHdqRoundIdx.length === 0) {
+    await AppDataSource.query(
+      `ALTER TABLE \`hostel_district_quotas\` ADD UNIQUE INDEX \`UQ_hdq_hostel_year_round_dist\` (\`HostelId\`, \`AcademicYear\`, \`RoundNumber\`, \`DistrictId\`)`
+    );
+  }
+
+  const hdrRoundCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hostel_distribution_runs' AND COLUMN_NAME = 'RoundNumber'`
+  );
+  if (hdrRoundCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`hostel_distribution_runs\` ADD COLUMN \`RoundNumber\` INT NOT NULL DEFAULT 1`);
+  }
+
+  const allocRoundCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Allocations' AND COLUMN_NAME = 'RoundId'`
+  );
+  if (allocRoundCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`Allocations\` ADD COLUMN \`RoundId\` INT NULL`);
+  }
+
+  // Ensure Round 1 exists for the current active academic year
+  const activeAyRows: Array<{ Label: string }> = await AppDataSource.query(
+    `SELECT Label FROM AcademicYears WHERE IsActive = 1 LIMIT 1`
+  );
+  const currentCycle = activeAyRows[0]?.Label || '2025-2026';
+  const existingRounds: Array<{ RoundId: number }> = await AppDataSource.query(
+    `SELECT RoundId FROM allocation_rounds WHERE AcademicYear = ? LIMIT 1`,
+    [currentCycle]
+  );
+  if (existingRounds.length === 0) {
+    await AppDataSource.query(
+      `INSERT INTO \`allocation_rounds\` (\`AcademicYear\`, \`RoundNumber\`, \`Status\`) VALUES (?, 1, 'EligibilityPending')`,
+      [currentCycle]
+    );
+  }
+
+  // ── published_merit_lists & published_merit_entries ──────────────────────
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`published_merit_lists\` (
+      \`PublishId\` INT NOT NULL AUTO_INCREMENT,
+      \`RoundId\` INT NOT NULL,
+      \`Version\` INT NOT NULL DEFAULT 1,
+      \`IsActive\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`MaskCnic\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`PublishedAt\` DATETIME NOT NULL,
+      \`PublishedBy\` INT NULL,
+      \`NeedsRepublish\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`PublishId\`),
+      KEY \`IDX_pml_round\` (\`RoundId\`, \`IsActive\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`published_merit_entries\` (
+      \`EntryId\` INT NOT NULL AUTO_INCREMENT,
+      \`PublishId\` INT NOT NULL,
+      \`Sr\` INT NOT NULL,
+      \`Cnic\` VARCHAR(20) NOT NULL,
+      \`Department\` VARCHAR(150) NOT NULL,
+      \`HostelName\` VARCHAR(150) NOT NULL,
+      \`RoomLabel\` VARCHAR(100) NOT NULL,
+      \`Status\` VARCHAR(20) NOT NULL,
+      \`WaitlistNo\` INT NULL,
+      PRIMARY KEY (\`EntryId\`),
+      KEY \`IDX_pme_publish\` (\`PublishId\`),
+      KEY \`IDX_pme_cnic\` (\`Cnic\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
 }

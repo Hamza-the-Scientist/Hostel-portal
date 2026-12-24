@@ -3,6 +3,7 @@ import { ApplicationStatus } from '../domain/application-status';
 import { AcademicYear } from '../entities/AcademicYear';
 import { AdminSettings } from '../entities/AdminSettings';
 import { Allocation } from '../entities/Allocation';
+import { AllocationRound } from '../entities/AllocationRound';
 import { Application } from '../entities/Application';
 import { AuditLog } from '../entities/AuditLog';
 import { Bed } from '../entities/Bed';
@@ -12,8 +13,11 @@ import { HostelDistrictQuota } from '../entities/HostelDistrictQuota';
 import { HostelDistributionRun } from '../entities/HostelDistributionRun';
 import { MeritResult } from '../entities/MeritResult';
 import { Notification } from '../entities/Notification';
+import { PaymentSubmission } from '../entities/PaymentSubmission';
 import { ProcessingFee } from '../entities/ProcessingFee';
+import { PublishedMeritList } from '../entities/PublishedMeritList';
 import { Student } from '../entities/Student';
+import { StudentDocument } from '../entities/StudentDocument';
 import { transition } from './application-transition.service';
 import { EligibilityService } from './eligibility.service';
 import { universityVerificationService } from './university-verification.service';
@@ -24,18 +28,15 @@ export interface EngineActor {
   ipAddress?: string;
 }
 
-class DryRunRollbackSignal {
-  constructor(public readonly summary: AllocationRunSummary) {}
-}
-
 export interface AllocationRunSummary {
-  dryRun: boolean;
-  round: 'first' | 'second';
+  roundNumber: number;
+  roundId: number;
   eligibleCount: number;
   totalAvailableSeats: number;
   allocatedCount: number;
   waitlistedCount: number;
   conflicts: number;
+  deadlineAt: string;
   summaryText: string;
   compliance?: {
     passed: boolean;
@@ -51,97 +52,126 @@ export class AllocationEngineService {
     return active?.label || '2025-2026';
   }
 
-  private static async getStudentDistrictMap(students: Student[]): Promise<Map<number, string>> {
-    const map = new Map<number, string>();
-    for (const s of students) {
-      let dist = (s.district?.name || '').trim();
-      if (!dist) {
-        const rec = await universityVerificationService.findByCnicOrRoll(s.cnic, s.registrationNumber);
-        dist = (rec?.district || '').trim();
+  private static async getOrEnsureRounds(academicYear: string, requestedRoundNumber?: number) {
+    const roundRepo = AppDataSource.getRepository(AllocationRound);
+    let rounds = await roundRepo.find({
+      where: { academicYear },
+      order: { roundNumber: 'ASC' },
+    });
+    if (rounds.length === 0) {
+      const r1 = await roundRepo.save(
+        roundRepo.create({ academicYear, roundNumber: 1, status: 'EligibilityPending' })
+      );
+      rounds = [r1];
+    }
+    const currentRound = requestedRoundNumber
+      ? rounds.find((r) => r.roundNumber === requestedRoundNumber)
+      : rounds[rounds.length - 1];
+    if (!currentRound) {
+      throw { status: 404, message: `Allocation Round ${requestedRoundNumber} not found.` };
+    }
+    return { rounds, currentRound };
+  }
+
+  private static async getPoolApplications(academicYear: string, roundNumber: number) {
+    const targetStatus = roundNumber === 1 ? ApplicationStatus.UnderProcess : ApplicationStatus.Waitlisted;
+    const apps = await AppDataSource.getRepository(Application).find({
+      where: { academicYear, status: targetStatus },
+      relations: [
+        'student',
+        'student.user',
+        'student.district',
+        'student.universityRecord',
+        'student.universityRecord.department',
+        'preferences',
+        'preferences.hostel',
+      ],
+    });
+    if (apps.length === 0) return [];
+    const activeConfirmed = await AppDataSource.getRepository(Allocation).find({
+      where: { isActive: true, isDeleted: false, status: 'Confirmed' },
+      select: ['studentId'],
+    });
+    const residentIds = new Set(activeConfirmed.map((a) => a.studentId));
+    return apps.filter((a) => !residentIds.has(a.studentId));
+  }
+
+  private static async getSeatStatsPerHostel(manager?: any) {
+    const hRepo = manager ? manager.getRepository(Hostel) : AppDataSource.getRepository(Hostel);
+    const bRepo = manager ? manager.getRepository(Bed) : AppDataSource.getRepository(Bed);
+    const [hostels, beds] = await Promise.all([
+      hRepo.find({ where: { isDeleted: false, isActive: true }, order: { name: 'ASC' } }),
+      bRepo
+        .createQueryBuilder('b')
+        .innerJoinAndSelect('b.room', 'r')
+        .innerJoinAndSelect('r.floor', 'f')
+        .innerJoinAndSelect('f.block', 'bl')
+        .where('b.isDeleted = 0 AND b.isActive = 1 AND r.isDeleted = 0 AND r.isActive = 1')
+        .getMany(),
+    ]);
+
+    const perHostel = hostels.map((h: any) => {
+      const hBeds = beds.filter((b: any) => b.room.floor.block.hostelId === h.hostelId);
+      const capacity = hBeds.length;
+      const occupied = hBeds.filter((b: any) => b.status === 'Occupied').length;
+      const reserved = hBeds.filter((b: any) => b.status === 'Reserved').length;
+      const vacant = hBeds.filter((b: any) => b.status === 'Available').length;
+      return { hostelId: h.hostelId, hostelName: h.name, gender: h.gender, capacity, occupied, reserved, vacant };
+    });
+
+    return {
+      total: perHostel.reduce((s: number, h: any) => s + h.vacant, 0),
+      totalCapacity: perHostel.reduce((s: number, h: any) => s + h.capacity, 0),
+      perHostel,
+    };
+  }
+
+  private static async getRoundCloseReadiness(round: AllocationRound) {
+    const allocs = await AppDataSource.getRepository(Allocation).find({
+      where: { roundId: round.roundId, isDeleted: false },
+    });
+    const appIds = allocs.map((a) => a.applicationId);
+    let challans: Challan[] = [];
+    let pendingSlipsCount = 0;
+
+    if (appIds.length > 0) {
+      challans = await AppDataSource.getRepository(Challan)
+        .createQueryBuilder('c')
+        .where('c.applicationId IN (:...appIds)', { appIds })
+        .andWhere("c.type = 'FinalAllocationFee'")
+        .getMany();
+
+      const chIds = challans.map((c) => c.challanId);
+      if (chIds.length > 0) {
+        pendingSlipsCount = await AppDataSource.getRepository(PaymentSubmission)
+          .createQueryBuilder('ps')
+          .where('ps.challanId IN (:...chIds)', { chIds })
+          .andWhere("ps.status = 'Submitted'")
+          .getCount();
       }
-      map.set(s.studentId, dist || 'Unknown');
+      const slipSubChallans = challans.filter((c) => c.status === 'SlipSubmitted').length;
+      pendingSlipsCount = Math.max(pendingSlipsCount, slipSubChallans);
     }
-    return map;
-  }
 
-  // ── STEP G: Automatic Expiry ───────────────────────────────────────────────
-  static async expireOverdueAllocations(): Promise<{ expiredCount: number }> {
+    const allVerified = challans.length > 0 && challans.every((c) => c.status === 'Verified');
     const now = new Date();
-    const allocRepo = AppDataSource.getRepository(Allocation);
-    const overdue = await allocRepo
-      .createQueryBuilder('a')
-      .where("a.status = 'Provisional'")
-      .andWhere('a.isActive = 1')
-      .andWhere('a.isDeleted = 0')
-      .andWhere('a.deadlineAt IS NOT NULL')
-      .andWhere('a.deadlineAt < :now', { now })
-      .getMany();
+    const deadlinePassed = Boolean(round.deadlineAt && now >= new Date(round.deadlineAt));
+    const canClose = round.status === 'Allocated' && (deadlinePassed || allVerified) && pendingSlipsCount === 0;
 
-    let expiredCount = 0;
-    for (const item of overdue) {
-      await AppDataSource.transaction(async (manager) => {
-        const aRepo = manager.getRepository(Allocation);
-        const bedRepo = manager.getRepository(Bed);
-        const chRepo = manager.getRepository(Challan);
-        const appRepo = manager.getRepository(Application);
-        const auditRepo = manager.getRepository(AuditLog);
-
-        const alloc = await aRepo.findOne({ where: { allocationId: item.allocationId } });
-        if (!alloc || alloc.status !== 'Provisional' || !alloc.isActive) return;
-
-        alloc.status = 'Expired';
-        alloc.isActive = false;
-        alloc.activeStudentId = null;
-        alloc.activeBedId = null;
-        await aRepo.save(alloc);
-
-        const bed = await bedRepo.findOne({ where: { bedId: alloc.bedId } });
-        if (bed && bed.status === 'Reserved') {
-          bed.status = 'Available';
-          await bedRepo.save(bed);
-        }
-
-        const challan = await chRepo.findOne({
-          where: { applicationId: alloc.applicationId, type: 'FinalAllocationFee' },
-        });
-        if (challan && (challan.status === 'Issued' || challan.status === 'SlipSubmitted')) {
-          challan.status = 'Expired';
-          await chRepo.save(challan);
-        }
-
-        const app = await appRepo.findOne({ where: { applicationId: alloc.applicationId } });
-        if (
-          app &&
-          (app.status === ApplicationStatus.RoomAllocatedFeePending ||
-            app.status === ApplicationStatus.FinalFeeVerificationPending)
-        ) {
-          await transition(
-            app.applicationId,
-            ApplicationStatus.AllocationExpired,
-            { userId: 0, role: 'System', name: 'Expiry Job' },
-            'Provisional allocation expired because the final fee payment deadline passed.',
-            manager
-          );
-        }
-
-        await auditRepo.save(
-          auditRepo.create({
-            tableName: 'Allocations',
-            recordId: String(alloc.allocationId),
-            action: 'UPDATE',
-            oldValues: { status: 'Provisional' },
-            newValues: { status: 'Expired', applicationId: alloc.applicationId, bedId: alloc.bedId },
-            performedByUserId: undefined,
-          })
-        );
-        expiredCount++;
-      });
+    let reason: string | null = null;
+    if (round.status === 'Allocated') {
+      if (!deadlinePassed && !allVerified) {
+        const dStr = round.deadlineAt ? new Date(round.deadlineAt).toLocaleString() : 'not set';
+        reason = `Fee deadline not reached (${dStr})`;
+      } else if (pendingSlipsCount > 0) {
+        reason = `Verify or reject ${pendingSlipsCount} pending slips first`;
+      }
     }
 
-    return { expiredCount };
+    return { canClose, reason, pendingSlipsCount, deadlinePassed, allVerified, challans, allocs };
   }
 
-  // ── STEP B: District Quotas ────────────────────────────────────────────────
+  // ── Legacy Quota helpers (kept for internal read compatibility) ────────────
   static async getDistrictQuotas(hostelId: number) {
     const hostel = await AppDataSource.getRepository(Hostel).findOne({
       where: { hostelId, isDeleted: false },
@@ -229,81 +259,306 @@ export class AllocationEngineService {
     return this.getDistrictQuotas(hostelId);
   }
 
-  // ── STEP B & C: Eligibility Check + Merit List Generation ──────────────────
-  static async runEligibilityCheck(actor: EngineActor) {
+  // ── STAGE 1 & STAGE 4: Run Eligibility Check (Pre-Allocation OR Post-Deadline Close) ──
+  static async runEligibilityCheck(actor: EngineActor, requestedRoundNumber?: number) {
     const academicYear = await this.getCurrentCycleLabel();
-    const apps = await AppDataSource.getRepository(Application).find({
-      where: [
-        { academicYear, status: ApplicationStatus.UnderProcess },
-        { academicYear, status: ApplicationStatus.Waitlisted },
-      ],
-      relations: ['preferences'],
-    });
+    const { currentRound } = await this.getOrEnsureRounds(academicYear, requestedRoundNumber);
 
-    let eligible = 0;
-    let ineligible = 0;
+    if (currentRound.status === 'Closed') {
+      throw { status: 409, message: `Round ${currentRound.roundNumber} is already closed.` };
+    }
+
+    // STAGE 4: Post-deadline Close Round
+    if (currentRound.status === 'Allocated') {
+      const readiness = await this.getRoundCloseReadiness(currentRound);
+      if (!readiness.canClose) {
+        throw { status: 409, message: readiness.reason || 'Cannot close round yet.' };
+      }
+
+      const now = new Date();
+      let releasedCount = 0;
+      let feeVerifiedCount = 0;
+
+      await AppDataSource.transaction(async (manager) => {
+        const allocRepo = manager.getRepository(Allocation);
+        const bedRepo = manager.getRepository(Bed);
+        const chRepo = manager.getRepository(Challan);
+        const roundRepo = manager.getRepository(AllocationRound);
+        const auditRepo = manager.getRepository(AuditLog);
+        const notifRepo = manager.getRepository(Notification);
+
+        const roundAllocs = await allocRepo.find({
+          where: { roundId: currentRound.roundId, isDeleted: false },
+          relations: ['bed', 'application', 'application.student'],
+        });
+
+        for (const alloc of roundAllocs) {
+          const challan = await chRepo.findOne({
+            where: { applicationId: alloc.applicationId, type: 'FinalAllocationFee' },
+          });
+
+          if (alloc.status === 'Confirmed' || challan?.status === 'Verified') {
+            feeVerifiedCount++;
+            continue;
+          }
+
+          if (alloc.status === 'Provisional') {
+            alloc.status = 'Expired';
+            alloc.isActive = false;
+            alloc.activeStudentId = null;
+            alloc.activeBedId = null;
+            await allocRepo.save(alloc);
+
+            if (alloc.bed && alloc.bed.status === 'Reserved') {
+              alloc.bed.status = 'Available';
+              await bedRepo.save(alloc.bed);
+            }
+
+            if (challan && challan.status !== 'Verified') {
+              challan.status = 'Expired';
+              await chRepo.save(challan);
+            }
+
+            await transition(
+              alloc.applicationId,
+              ApplicationStatus.AllocationExpired,
+              { userId: actor.userId, role: 'Admin', name: actor.name, ipAddress: actor.ipAddress },
+              `Round ${currentRound.roundNumber} closed after payment deadline; unpaid seat released.`,
+              manager
+            );
+
+            if (alloc.application?.student?.userId) {
+              await notifRepo.save(
+                notifRepo.create({
+                  userId: alloc.application.student.userId,
+                  title: 'Allocation Expired',
+                  message: `Round ${currentRound.roundNumber} has closed and your unpaid provisional allocation has been released.`,
+                  link: '/student/challans',
+                  isRead: false,
+                  sentAt: now,
+                })
+              );
+            }
+            releasedCount++;
+          }
+        }
+
+        const seatStats = await this.getSeatStatsPerHostel(manager);
+        const waitlistedCount = await manager.getRepository(Application).count({
+          where: { academicYear, status: ApplicationStatus.Waitlisted },
+        });
+
+        const summaryJson = {
+          allocated: roundAllocs.length,
+          feeVerified: feeVerifiedCount,
+          released: releasedCount,
+          vacantSeatsNow: seatStats.total,
+          vacantPerHostel: seatStats.perHostel,
+          waitlistedCount,
+          feesSubmitted: feeVerifiedCount,
+        };
+
+        currentRound.status = 'Closed';
+        currentRound.closedAt = now;
+        currentRound.summaryJson = summaryJson;
+        await roundRepo.save(currentRound);
+
+        if (releasedCount > 0) {
+          await manager
+            .getRepository(PublishedMeritList)
+            .update({ roundId: currentRound.roundId, isActive: true }, { needsRepublish: true });
+        }
+
+        let nextRoundCreated: number | null = null;
+        if (waitlistedCount > 0 && seatStats.total > 0) {
+          const nextNum = currentRound.roundNumber + 1;
+          const existingNext = await roundRepo.findOne({ where: { academicYear, roundNumber: nextNum } });
+          if (!existingNext) {
+            await roundRepo.save(
+              roundRepo.create({
+                academicYear,
+                roundNumber: nextNum,
+                status: 'EligibilityPending',
+                createdBy: actor.userId,
+              })
+            );
+            nextRoundCreated = nextNum;
+          }
+        }
+
+        await auditRepo.save(
+          auditRepo.create({
+            tableName: 'allocation_rounds',
+            recordId: String(currentRound.roundId),
+            action: 'UPDATE',
+            newValues: { action: 'CLOSE_ROUND', roundNumber: currentRound.roundNumber, summaryJson, nextRoundCreated },
+            performedByUserId: actor.userId,
+            ipAddress: actor.ipAddress || null,
+          })
+        );
+      });
+
+      const compliance = await this.runComplianceCheck();
+      const updatedRound = await AppDataSource.getRepository(AllocationRound).findOne({
+        where: { roundId: currentRound.roundId },
+      });
+      const rounds = await AppDataSource.getRepository(AllocationRound).find({
+        where: { academicYear },
+        order: { roundNumber: 'ASC' },
+      });
+
+      return {
+        action: 'CLOSE_ROUND',
+        roundNumber: currentRound.roundNumber,
+        summaryJson: updatedRound?.summaryJson,
+        nextRoundNumber: rounds[rounds.length - 1]?.roundNumber !== currentRound.roundNumber ? rounds[rounds.length - 1]?.roundNumber : null,
+        compliance,
+      };
+    }
+
+    // STAGE 1: Pre-Allocation Eligibility Check
+    const allowedStatuses = ['EligibilityPending', 'EligibilityDone', 'MeritGenerated'];
+    if (!allowedStatuses.includes(currentRound.status)) {
+      throw { status: 409, message: `Cannot run eligibility check when round status is "${currentRound.status}".` };
+    }
+    const activePub1 = await AppDataSource.getRepository(PublishedMeritList).findOne({
+      where: { roundId: currentRound.roundId, isActive: true },
+    });
+    if (activePub1) {
+      throw { status: 409, message: 'This round is currently published. Unpublish it first before re-running eligibility.' };
+    }
+
+    const poolApps = await this.getPoolApplications(academicYear, currentRound.roundNumber);
     const now = new Date();
+    let eligibleCount = 0;
+    let excludedCount = 0;
+    const excludedByReason: Record<string, number> = {};
 
     await AppDataSource.transaction(async (manager) => {
       const mrRepo = manager.getRepository(MeritResult);
+      const roundRepo = manager.getRepository(AllocationRound);
       const auditRepo = manager.getRepository(AuditLog);
 
-      for (const app of apps) {
+      await mrRepo.delete({ academicYear, roundNumber: currentRound.roundNumber });
+
+      for (const app of poolApps) {
         const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
         let anyElig = false;
+        const reasons: string[] = [];
+
         for (const p of prefs) {
-          if (await EligibilityService.checkEligibility(app.studentId, p.hostelId)) {
+          const ev = await EligibilityService.evaluate(app.studentId, p.hostelId);
+          if (ev.eligible) {
             anyElig = true;
-            break;
+          } else {
+            reasons.push(...ev.reasons);
           }
         }
-        if (anyElig) eligible++;
-        else ineligible++;
 
-        let mr = await mrRepo.findOne({ where: { applicationId: app.applicationId, academicYear } });
-        if (!mr) {
-          mr = mrRepo.create({
-            applicationId: app.applicationId,
-            academicYear,
-            eligible: anyElig,
-            ineligibleReason: anyElig ? null : 'Does not satisfy hostel gender/eligibility rules',
-            generatedAt: now,
-          });
+        if (anyElig) {
+          eligibleCount++;
+          await mrRepo.save(
+            mrRepo.create({
+              applicationId: app.applicationId,
+              academicYear,
+              roundNumber: currentRound.roundNumber,
+              eligible: true,
+              ineligibleReason: null,
+              generatedAt: now,
+            })
+          );
         } else {
-          mr.eligible = anyElig;
-          mr.ineligibleReason = anyElig ? null : 'Does not satisfy hostel gender/eligibility rules';
-          mr.generatedAt = now;
+          excludedCount++;
+          const reason = reasons[0] || 'Does not satisfy hostel eligibility rules';
+          excludedByReason[reason] = (excludedByReason[reason] || 0) + 1;
+
+          await mrRepo.save(
+            mrRepo.create({
+              applicationId: app.applicationId,
+              academicYear,
+              roundNumber: currentRound.roundNumber,
+              eligible: false,
+              ineligibleReason: reason,
+              generatedAt: now,
+            })
+          );
+
+          if (app.status !== ApplicationStatus.Ineligible) {
+            await transition(
+              app.applicationId,
+              ApplicationStatus.Ineligible,
+              { userId: actor.userId, role: 'Admin', name: actor.name, ipAddress: actor.ipAddress },
+              reason,
+              manager
+            );
+          }
         }
-        await mrRepo.save(mr);
       }
+
+      const seatStats = await this.getSeatStatsPerHostel();
+      currentRound.status = 'EligibilityDone';
+      currentRound.eligibilityRunAt = now;
+      currentRound.meritGeneratedAt = null;
+      currentRound.summaryJson = {
+        poolSize: poolApps.length,
+        eligible: eligibleCount,
+        excluded: excludedCount,
+        excludedByReason,
+        seats: seatStats,
+      };
+      await roundRepo.save(currentRound);
 
       await auditRepo.save(
         auditRepo.create({
-          tableName: 'merit_results',
-          recordId: academicYear,
+          tableName: 'allocation_rounds',
+          recordId: String(currentRound.roundId),
           action: 'UPDATE',
-          newValues: { action: 'RUN_ELIGIBILITY_CHECK', checked: apps.length, eligible, ineligible },
+          newValues: {
+            action: 'RUN_ELIGIBILITY_CHECK',
+            roundNumber: currentRound.roundNumber,
+            poolSize: poolApps.length,
+            eligible: eligibleCount,
+            excluded: excludedCount,
+          },
           performedByUserId: actor.userId,
           ipAddress: actor.ipAddress || null,
         })
       );
     });
 
-    return { academicYear, checked: apps.length, eligible, ineligible };
+    return {
+      action: 'ELIGIBILITY_CHECK',
+      roundNumber: currentRound.roundNumber,
+      poolSize: poolApps.length,
+      eligible: eligibleCount,
+      excluded: excludedCount,
+      excludedByReason,
+      seats: await this.getSeatStatsPerHostel(),
+    };
   }
 
-  static async generateMeritList(actor: EngineActor) {
+  // ── STAGE 2: Generate Merit List ───────────────────────────────────────────
+  static async generateMeritList(actor: EngineActor, requestedRoundNumber?: number) {
     const academicYear = await this.getCurrentCycleLabel();
-    const apps = await AppDataSource.getRepository(Application).find({
-      where: [
-        { academicYear, status: ApplicationStatus.UnderProcess },
-        { academicYear, status: ApplicationStatus.Waitlisted },
-      ],
-      relations: ['student', 'student.universityRecord', 'preferences'],
-    });
+    const { currentRound } = await this.getOrEnsureRounds(academicYear, requestedRoundNumber);
 
-    const appIds = apps.map((a) => a.applicationId);
+    if (currentRound.status !== 'EligibilityDone' && currentRound.status !== 'MeritGenerated') {
+      throw {
+        status: 409,
+        message: `Run Eligibility Check first before generating the merit list (current status: ${currentRound.status}).`,
+      };
+    }
+    const activePub2 = await AppDataSource.getRepository(PublishedMeritList).findOne({
+      where: { roundId: currentRound.roundId, isActive: true },
+    });
+    if (activePub2) {
+      throw { status: 409, message: 'This round is currently published. Unpublish it first before regenerating the merit list.' };
+    }
+
+    const poolApps = await this.getPoolApplications(academicYear, currentRound.roundNumber);
+    const appIds = poolApps.map((a) => a.applicationId);
     const feeVerifiedAtMap = new Map<number, number>();
+
     if (appIds.length > 0) {
       const challans = await AppDataSource.getRepository(Challan)
         .createQueryBuilder('c')
@@ -333,10 +588,11 @@ export class AllocationEngineService {
       ineligibleReason: string | null;
       feeVerifiedTs: number;
       rollNumber: string;
+      districtKey: string;
     }
 
     const candidates: Candidate[] = [];
-    for (const app of apps) {
+    for (const app of poolApps) {
       const st = app.student;
       let rawCpn = st?.universityRecord?.cpn ?? null;
       if (rawCpn === null || rawCpn === undefined) {
@@ -347,25 +603,26 @@ export class AllocationEngineService {
 
       let eligible = false;
       let ineligibleReason: string | null = null;
-      if (cpn === null) {
-        eligible = false;
-        ineligibleReason = 'CPN missing';
-      } else {
-        const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
-        const collectedReasons: string[] = [];
-        for (const p of prefs) {
-          const evalRes = await EligibilityService.evaluate(app.studentId, p.hostelId);
-          if (evalRes.eligible) {
-            eligible = true;
-            break;
-          } else {
-            collectedReasons.push(...evalRes.reasons);
-          }
-        }
-        if (!eligible) {
-          ineligibleReason = collectedReasons[0] || 'Not eligible for any selected hostel';
+      const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
+      const collectedReasons: string[] = [];
+      for (const p of prefs) {
+        const evalRes = await EligibilityService.evaluate(app.studentId, p.hostelId);
+        if (evalRes.eligible) {
+          eligible = true;
+          break;
+        } else {
+          collectedReasons.push(...evalRes.reasons);
         }
       }
+      if (!eligible) {
+        ineligibleReason = collectedReasons[0] || 'Not eligible for any selected hostel';
+      } else if (cpn === null) {
+        eligible = false;
+        ineligibleReason = 'CPN missing';
+      }
+
+      const resolvedDist = await EligibilityService.resolveStudentDistrict(st);
+      const districtKey = (resolvedDist.districtName || st?.district?.name || 'Unknown').trim().toLowerCase();
 
       candidates.push({
         application: app,
@@ -374,6 +631,7 @@ export class AllocationEngineService {
         ineligibleReason,
         feeVerifiedTs: feeVerifiedAtMap.get(app.applicationId) ?? Number.MAX_SAFE_INTEGER,
         rollNumber: (st?.registrationNumber || '').toUpperCase(),
+        districtKey,
       });
     }
 
@@ -386,24 +644,40 @@ export class AllocationEngineService {
       });
 
     const rankByAppId = new Map<number, number>();
-    ranked.forEach((c, idx) => rankByAppId.set(c.application.applicationId, idx + 1));
+    const districtRankByAppId = new Map<number, number>();
+    const distCounter = new Map<string, number>();
+
+    ranked.forEach((c, idx) => {
+      rankByAppId.set(c.application.applicationId, idx + 1);
+      const nextD = (distCounter.get(c.districtKey) || 0) + 1;
+      distCounter.set(c.districtKey, nextD);
+      districtRankByAppId.set(c.application.applicationId, nextD);
+    });
 
     const now = new Date();
     await AppDataSource.transaction(async (manager) => {
       const mrRepo = manager.getRepository(MeritResult);
+      const roundRepo = manager.getRepository(AllocationRound);
       const auditRepo = manager.getRepository(AuditLog);
 
       for (const c of candidates) {
         const rank = rankByAppId.get(c.application.applicationId) ?? null;
+        const districtRank = districtRankByAppId.get(c.application.applicationId) ?? null;
         let mr = await mrRepo.findOne({
-          where: { applicationId: c.application.applicationId, academicYear },
+          where: {
+            applicationId: c.application.applicationId,
+            academicYear,
+            roundNumber: currentRound.roundNumber,
+          },
         });
         if (!mr) {
           mr = mrRepo.create({
             applicationId: c.application.applicationId,
             academicYear,
+            roundNumber: currentRound.roundNumber,
             meritScore: c.cpn,
             rank,
+            districtRank,
             eligible: c.eligible,
             ineligibleReason: c.ineligibleReason,
             generatedAt: now,
@@ -411,6 +685,7 @@ export class AllocationEngineService {
         } else {
           mr.meritScore = c.cpn;
           mr.rank = rank;
+          mr.districtRank = districtRank;
           mr.eligible = c.eligible;
           mr.ineligibleReason = c.ineligibleReason;
           mr.generatedAt = now;
@@ -418,13 +693,18 @@ export class AllocationEngineService {
         await mrRepo.save(mr);
       }
 
+      currentRound.status = 'MeritGenerated';
+      currentRound.meritGeneratedAt = now;
+      await roundRepo.save(currentRound);
+
       await auditRepo.save(
         auditRepo.create({
-          tableName: 'merit_results',
-          recordId: academicYear,
+          tableName: 'allocation_rounds',
+          recordId: String(currentRound.roundId),
           action: 'UPDATE',
           newValues: {
             action: 'GENERATE_MERIT_LIST',
+            roundNumber: currentRound.roundNumber,
             totalEvaluated: candidates.length,
             rankedEligible: ranked.length,
           },
@@ -436,427 +716,413 @@ export class AllocationEngineService {
 
     return {
       academicYear,
+      roundNumber: currentRound.roundNumber,
       totalEvaluated: candidates.length,
       rankedEligible: ranked.length,
       ineligibleOrMissingCpn: candidates.length - ranked.length,
     };
   }
 
-  // ── STEP D: Allocation Engine (First Round, Second Round, Dry Run) ─────────
-  static async allocateRooms(
-    options: { round: 'first' | 'second'; dryRun: boolean },
-    actor: EngineActor
-  ): Promise<AllocationRunSummary> {
-    if (!options.dryRun) {
-      await this.expireOverdueAllocations();
+  // ── STAGE 3: Allocate Rooms ────────────────────────────────────────────────
+  static async allocateRooms(actor: EngineActor, requestedRoundNumber?: number): Promise<AllocationRunSummary> {
+    const academicYear = await this.getCurrentCycleLabel();
+    const { currentRound } = await this.getOrEnsureRounds(academicYear, requestedRoundNumber);
+
+    // Double-click idempotency
+    if (currentRound.status === 'Allocated' && currentRound.summaryJson) {
+      return currentRound.summaryJson as AllocationRunSummary;
+    }
+    if (currentRound.status !== 'MeritGenerated') {
+      throw {
+        status: 409,
+        message: `Generate Merit List first before allocating rooms (current status: ${currentRound.status}).`,
+      };
+    }
+    const activePub3 = await AppDataSource.getRepository(PublishedMeritList).findOne({
+      where: { roundId: currentRound.roundId, isActive: true },
+    });
+    if (activePub3) {
+      throw { status: 409, message: 'This round is currently published. Unpublish it first before re-allocating.' };
     }
 
-    const academicYear = await this.getCurrentCycleLabel();
     const targetStatus =
-      options.round === 'first' ? ApplicationStatus.UnderProcess : ApplicationStatus.Waitlisted;
+      currentRound.roundNumber === 1 ? ApplicationStatus.UnderProcess : ApplicationStatus.Waitlisted;
 
-    try {
-      const summary = await AppDataSource.transaction(async (manager) => {
-        const appRepo = manager.getRepository(Application);
-        const mrRepo = manager.getRepository(MeritResult);
-        const quotaRepo = manager.getRepository(HostelDistrictQuota);
-        const allocRepo = manager.getRepository(Allocation);
-        const bedRepo = manager.getRepository(Bed);
-        const chRepo = manager.getRepository(Challan);
-        const settingsRepo = manager.getRepository(AdminSettings);
-        const auditRepo = manager.getRepository(AuditLog);
+    const summary = await AppDataSource.transaction(async (manager) => {
+      const appRepo = manager.getRepository(Application);
+      const mrRepo = manager.getRepository(MeritResult);
+      const quotaRepo = manager.getRepository(HostelDistrictQuota);
+      const allocRepo = manager.getRepository(Allocation);
+      const bedRepo = manager.getRepository(Bed);
+      const chRepo = manager.getRepository(Challan);
+      const settingsRepo = manager.getRepository(AdminSettings);
+      const roundRepo = manager.getRepository(AllocationRound);
+      const auditRepo = manager.getRepository(AuditLog);
 
-        const settings = await settingsRepo.findOne({ where: {} });
-        const finalFee = Number(settings?.finalAllocationFee ?? 12000);
-        const deadlineDays = Math.max(1, Number(settings?.allocationPaymentDeadlineDays ?? 7));
-        const now = new Date();
-        const deadlineAt = new Date(now.getTime() + deadlineDays * 24 * 60 * 60 * 1000);
-        const dueDateStr = deadlineAt.toISOString().split('T')[0];
-        const yearPart = academicYear.slice(0, 4);
+      const settings = await settingsRepo.findOne({ where: {} });
+      const finalFee = Number(settings?.finalAllocationFee ?? 12000);
+      const deadlineDays = Math.max(1, Number(settings?.allocationPaymentDeadlineDays ?? 7));
+      const now = new Date();
+      const deadlineAt = new Date(now.getTime() + deadlineDays * 24 * 60 * 60 * 1000);
+      const dueDateStr = deadlineAt.toISOString().split('T')[0];
+      const yearPart = academicYear.slice(0, 4);
 
-        const apps = await appRepo.find({
-          where: { academicYear, status: targetStatus },
-          relations: ['student', 'student.district', 'preferences'],
-        });
+      const apps = await appRepo.find({
+        where: { academicYear, status: targetStatus },
+        relations: ['student', 'student.district', 'preferences'],
+      });
 
-        const merits = await mrRepo.find({
-          where: { academicYear, eligible: true },
-          order: { rank: 'ASC' },
-        });
-        const meritByApp = new Map<number, MeritResult>();
-        for (const m of merits) {
-          if (m.rank !== null) meritByApp.set(m.applicationId, m);
-        }
+      const merits = await mrRepo.find({
+        where: { academicYear, roundNumber: currentRound.roundNumber, eligible: true },
+        order: { rank: 'ASC' },
+      });
+      const meritByApp = new Map<number, MeritResult>();
+      for (const m of merits) {
+        if (m.rank !== null) meritByApp.set(m.applicationId, m);
+      }
 
-        // Order participating apps by merit rank
-        const orderedApps = apps
-          .filter((a) => meritByApp.has(a.applicationId))
-          .sort(
-            (a, b) =>
-              (meritByApp.get(a.applicationId)?.rank ?? 999999) -
-              (meritByApp.get(b.applicationId)?.rank ?? 999999)
-          );
-
-        const studentDistrictMap = await this.getStudentDistrictMap(orderedApps.map((a) => a.student));
-
-        // Existing active allocations (students + beds + quota consumption)
-        const activeAllocs = await allocRepo.find({
-          where: { isActive: true, isDeleted: false },
-          relations: ['bed', 'bed.room', 'bed.room.floor', 'bed.room.floor.block', 'student', 'student.district'],
-        });
-        const allocatedStudentIds = new Set<number>(activeAllocs.map((a) => a.studentId));
-        const activeAllocDistrictMap = await this.getStudentDistrictMap(
-          activeAllocs.map((a) => a.student).filter((s): s is Student => !!s)
+      const orderedApps = apps
+        .filter((a) => meritByApp.has(a.applicationId))
+        .sort(
+          (a, b) =>
+            (meritByApp.get(a.applicationId)?.rank ?? 999999) -
+            (meritByApp.get(b.applicationId)?.rank ?? 999999)
         );
 
-        // Load all usable beds across active hostels
-        const allUsableBeds = await bedRepo
-          .createQueryBuilder('b')
-          .innerJoinAndSelect('b.room', 'r')
-          .innerJoinAndSelect('r.floor', 'f')
-          .innerJoinAndSelect('f.block', 'bl')
-          .innerJoinAndSelect('bl.hostel', 'h')
-          .where('b.isDeleted = 0 AND b.isActive = 1')
-          .andWhere('r.isDeleted = 0 AND r.isActive = 1')
-          .andWhere('h.isDeleted = 0 AND h.isActive = 1')
-          .orderBy('h.hostelId', 'ASC')
-          .addOrderBy('r.roomNumber', 'ASC')
-          .addOrderBy('b.bedLabel', 'ASC')
-          .getMany();
+      const activeAllocs = await allocRepo.find({
+        where: { isActive: true, isDeleted: false },
+      });
+      const allocatedStudentIds = new Set<number>(activeAllocs.map((a) => a.studentId));
 
-        const totalUsableByHostel = new Map<number, number>();
-        const availableBedsByHostel = new Map<number, Bed[]>();
-        for (const b of allUsableBeds) {
-          const hid = b.room.floor.block.hostelId;
-          totalUsableByHostel.set(hid, (totalUsableByHostel.get(hid) || 0) + 1);
-          if (b.status === 'Available') {
-            const list = availableBedsByHostel.get(hid) || [];
-            list.push(b);
-            availableBedsByHostel.set(hid, list);
+      const allUsableBeds = await bedRepo
+        .createQueryBuilder('b')
+        .innerJoinAndSelect('b.room', 'r')
+        .innerJoinAndSelect('r.floor', 'f')
+        .innerJoinAndSelect('f.block', 'bl')
+        .innerJoinAndSelect('bl.hostel', 'h')
+        .where('b.isDeleted = 0 AND b.isActive = 1')
+        .andWhere('r.isDeleted = 0 AND r.isActive = 1')
+        .andWhere('h.isDeleted = 0 AND h.isActive = 1')
+        .orderBy('h.hostelId', 'ASC')
+        .addOrderBy('r.roomNumber', 'ASC')
+        .addOrderBy('b.bedLabel', 'ASC')
+        .getMany();
+
+      const availableBedsByHostel = new Map<number, Bed[]>();
+      for (const b of allUsableBeds) {
+        const hid = b.room.floor.block.hostelId;
+        if (b.status === 'Available') {
+          const list = availableBedsByHostel.get(hid) || [];
+          list.push(b);
+          availableBedsByHostel.set(hid, list);
+        }
+      }
+
+      const distRuns = await manager.getRepository(HostelDistributionRun).find({
+        where: { academicYear, roundNumber: currentRound.roundNumber },
+      });
+      const runByHostel = new Map<number, HostelDistributionRun>();
+      for (const r of distRuns) {
+        const prev = runByHostel.get(r.hostelId);
+        if (!prev || r.runId > prev.runId) runByHostel.set(r.hostelId, r);
+      }
+
+      const allQuotas = await quotaRepo.find({
+        where: { academicYear, roundNumber: currentRound.roundNumber },
+      });
+      const quotaRowByHostelDist = new Map<number, Map<number, HostelDistrictQuota>>();
+      const remainingQuotaSeats = new Map<number, Map<number, number>>();
+      const openPoolRemaining = new Map<number, number>();
+
+      for (const q of allQuotas) {
+        if (q.districtId == null) continue;
+        const rowMap = quotaRowByHostelDist.get(q.hostelId) || new Map<number, HostelDistrictQuota>();
+        rowMap.set(q.districtId, q);
+        quotaRowByHostelDist.set(q.hostelId, rowMap);
+
+        const remMap = remainingQuotaSeats.get(q.hostelId) || new Map<number, number>();
+        remMap.set(q.districtId, Math.max(0, q.seats - (q.seatsAllocated || 0)));
+        remainingQuotaSeats.set(q.hostelId, remMap);
+      }
+
+      for (const [hid, run] of runByHostel.entries()) {
+        const availLen = (availableBedsByHostel.get(hid) || []).length;
+        let totalRemQuota = 0;
+        for (const rem of remainingQuotaSeats.get(hid)?.values() || []) {
+          totalRemQuota += rem;
+        }
+        openPoolRemaining.set(hid, Math.max(0, Math.min(run.openPoolSeats, availLen - totalRemQuota)));
+      }
+
+      // Check every hostel needed by eligible applicants has a distribution for this round
+      const neededHostelIds = new Set<number>();
+      for (const app of orderedApps) {
+        if (allocatedStudentIds.has(app.studentId)) continue;
+        for (const pref of app.preferences || []) {
+          const ev = await EligibilityService.evaluate(app.studentId, pref.hostelId);
+          if (ev.eligible) neededHostelIds.add(pref.hostelId);
+        }
+      }
+      for (const hid of neededHostelIds) {
+        if (!runByHostel.has(hid)) {
+          const hostelObj = await manager.getRepository(Hostel).findOne({ where: { hostelId: hid } });
+          const hName = hostelObj?.name || `Hostel #${hid}`;
+          throw { status: 409, code: 'DISTRIBUTE_SEATS_FIRST', message: `Distribute seats first for ${hName}.` };
+        }
+      }
+
+      let totalAvailableSeats = 0;
+      for (const arr of availableBedsByHostel.values()) totalAvailableSeats += arr.length;
+
+      let allocatedCount = 0;
+      let waitlistedCount = 0;
+      let waitlistRankCounter = 0;
+      if (currentRound.roundNumber > 1) {
+        const maxWait = await mrRepo
+          .createQueryBuilder('mr')
+          .select('MAX(mr.waitlistRank)', 'maxW')
+          .where('mr.academicYear = :academicYear', { academicYear })
+          .getRawOne();
+        waitlistRankCounter = Number(maxWait?.maxW || 0);
+      }
+
+      const commitAllocation = async (
+        app: Application,
+        matchedBed: Bed,
+        matchedHostelId: number,
+        quotaRowToInc?: HostelDistrictQuota | null
+      ) => {
+        allocatedStudentIds.add(app.studentId);
+        allocatedCount++;
+        const mr = meritByApp.get(app.applicationId)!;
+
+        if (quotaRowToInc) {
+          quotaRowToInc.seatsAllocated = (quotaRowToInc.seatsAllocated || 0) + 1;
+          await quotaRepo.save(quotaRowToInc);
+        }
+
+        const alloc = allocRepo.create({
+          applicationId: app.applicationId,
+          studentId: app.studentId,
+          bedId: matchedBed.bedId,
+          roundId: currentRound.roundId,
+          allocatedAt: now,
+          status: 'Provisional',
+          deadlineAt,
+          activeStudentId: app.studentId,
+          activeBedId: matchedBed.bedId,
+          isActive: true,
+          isDeleted: false,
+        });
+        await allocRepo.save(alloc);
+
+        matchedBed.status = 'Reserved';
+        await bedRepo.save(matchedBed);
+
+        let finalChallan = await chRepo.findOne({
+          where: { applicationId: app.applicationId, type: 'FinalAllocationFee' },
+        });
+        if (!finalChallan) {
+          const challanNo = `FA-${yearPart}-${String(app.applicationId).padStart(6, '0')}`;
+          finalChallan = chRepo.create({
+            studentId: app.studentId,
+            applicationId: app.applicationId,
+            type: 'FinalAllocationFee',
+            academicYear,
+            challanNumber: challanNo,
+            amount: finalFee,
+            status: 'Issued',
+            issuedAt: now,
+            dueDate: dueDateStr,
+            dueAt: deadlineAt,
+          });
+          await chRepo.save(finalChallan);
+        } else {
+          finalChallan.amount = finalFee;
+          finalChallan.status = 'Issued';
+          finalChallan.issuedAt = now;
+          finalChallan.dueDate = dueDateStr;
+          finalChallan.dueAt = deadlineAt;
+          await chRepo.save(finalChallan);
+        }
+
+        mr.allocatedHostelId = matchedHostelId;
+        mr.waitlistRank = null;
+        await mrRepo.save(mr);
+
+        await transition(
+          app.applicationId,
+          ApplicationStatus.RoomAllocatedFeePending,
+          { userId: actor.userId, role: 'Admin', name: actor.name, ipAddress: actor.ipAddress },
+          `Round ${currentRound.roundNumber}: Bed ${matchedBed.bedLabel} (Room ${matchedBed.room.roomNumber}) reserved; Final Allocation Fee PKR ${finalFee} due by ${dueDateStr}.`,
+          manager
+        );
+      };
+
+      // Pass 1: District quotas + initial open pool
+      const pass2Apps: Application[] = [];
+      for (const app of orderedApps) {
+        if (allocatedStudentIds.has(app.studentId)) continue;
+
+        const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
+        const resolvedDist = await EligibilityService.resolveStudentDistrict(app.student);
+        const distId = resolvedDist?.districtId ?? null;
+        let matchedBed: Bed | null = null;
+        let matchedHostelId: number | null = null;
+        let usedQuotaRow: HostelDistrictQuota | null = null;
+
+        for (const pref of prefs) {
+          const hid = pref.hostelId;
+          const ev = await EligibilityService.evaluate(app.studentId, hid);
+          if (!ev.eligible) continue;
+
+          const availList = availableBedsByHostel.get(hid) || [];
+          if (availList.length === 0) continue;
+
+          const remMap = remainingQuotaSeats.get(hid);
+          const distRem = distId !== null ? remMap?.get(distId) ?? 0 : 0;
+          const openRem = openPoolRemaining.get(hid) ?? 0;
+
+          if (distId !== null && distRem > 0) {
+            remMap!.set(distId, distRem - 1);
+            usedQuotaRow = quotaRowByHostelDist.get(hid)?.get(distId) || null;
+            matchedBed = availList.shift()!;
+            matchedHostelId = hid;
+            break;
+          } else if (openRem > 0) {
+            openPoolRemaining.set(hid, openRem - 1);
+            matchedBed = availList.shift()!;
+            matchedHostelId = hid;
+            break;
           }
         }
 
-        // Load seat distribution runs and quotas for this academicYear
-        const distRuns = await manager.getRepository(HostelDistributionRun).find({ where: { academicYear } });
-        const runByHostel = new Map<number, HostelDistributionRun>();
-        for (const r of distRuns) {
-          const prev = runByHostel.get(r.hostelId);
-          if (!prev || r.runId > prev.runId) {
-            runByHostel.set(r.hostelId, r);
+        if (matchedBed && matchedHostelId) {
+          await commitAllocation(app, matchedBed, matchedHostelId, usedQuotaRow);
+        } else {
+          pass2Apps.push(app);
+        }
+      }
+
+      // Pass 2: Unfilled district quota seats flow into open merit pool
+      for (const [hid, remMap] of remainingQuotaSeats.entries()) {
+        let unfilled = 0;
+        for (const rem of remMap.values()) {
+          if (rem > 0) unfilled += rem;
+        }
+        if (unfilled > 0) {
+          openPoolRemaining.set(hid, (openPoolRemaining.get(hid) || 0) + unfilled);
+        }
+      }
+
+      for (const app of pass2Apps) {
+        if (allocatedStudentIds.has(app.studentId)) continue;
+
+        const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
+        let matchedBed: Bed | null = null;
+        let matchedHostelId: number | null = null;
+
+        for (const pref of prefs) {
+          const hid = pref.hostelId;
+          const ev = await EligibilityService.evaluate(app.studentId, hid);
+          if (!ev.eligible) continue;
+
+          const availList = availableBedsByHostel.get(hid) || [];
+          if (availList.length === 0) continue;
+
+          const openRem = openPoolRemaining.get(hid) ?? 0;
+          if (openRem > 0) {
+            openPoolRemaining.set(hid, openRem - 1);
+            matchedBed = availList.shift()!;
+            matchedHostelId = hid;
+            break;
           }
         }
 
-        const allQuotas = await quotaRepo.find({ where: { academicYear } });
-        const quotaRowByHostelDist = new Map<number, Map<number, HostelDistrictQuota>>();
-        const remainingQuotaSeats = new Map<number, Map<number, number>>();
-        const openPoolRemaining = new Map<number, number>();
+        const mr = meritByApp.get(app.applicationId)!;
+        if (matchedBed && matchedHostelId) {
+          await commitAllocation(app, matchedBed, matchedHostelId, null);
+        } else {
+          waitlistedCount++;
+          waitlistRankCounter++;
+          mr.allocatedHostelId = null;
+          mr.waitlistRank = waitlistRankCounter;
+          await mrRepo.save(mr);
 
-        for (const q of allQuotas) {
-          if (q.districtId == null) continue;
-          const rowMap = quotaRowByHostelDist.get(q.hostelId) || new Map<number, HostelDistrictQuota>();
-          rowMap.set(q.districtId, q);
-          quotaRowByHostelDist.set(q.hostelId, rowMap);
-
-          const remMap = remainingQuotaSeats.get(q.hostelId) || new Map<number, number>();
-          remMap.set(q.districtId, Math.max(0, q.seats - (q.seatsAllocated || 0)));
-          remainingQuotaSeats.set(q.hostelId, remMap);
-        }
-
-        for (const [hid, run] of runByHostel.entries()) {
-          const availLen = (availableBedsByHostel.get(hid) || []).length;
-          let totalRemQuota = 0;
-          for (const rem of (remainingQuotaSeats.get(hid)?.values() || [])) {
-            totalRemQuota += rem;
-          }
-          const openRem = Math.max(0, Math.min(run.openPoolSeats, availLen - totalRemQuota));
-          openPoolRemaining.set(hid, openRem);
-        }
-
-        // Refuse if any hostel needed by an eligible applicant has no distribution yet
-        const neededHostelIds = new Set<number>();
-        for (const app of orderedApps) {
-          if (allocatedStudentIds.has(app.studentId)) continue;
-          for (const pref of (app.preferences || [])) {
-            const ev = await EligibilityService.evaluate(app.studentId, pref.hostelId);
-            if (ev.eligible) {
-              neededHostelIds.add(pref.hostelId);
-            }
-          }
-        }
-        for (const hid of neededHostelIds) {
-          if (!runByHostel.has(hid)) {
-            const hostelObj = await manager.getRepository(Hostel).findOne({ where: { hostelId: hid } });
-            const hName = hostelObj?.name || `Hostel #${hid}`;
-            const err: any = new Error(`Distribute seats first for ${hName}.`);
-            err.status = 400;
-            throw err;
-          }
-        }
-
-        let totalAvailableSeats = 0;
-        for (const arr of availableBedsByHostel.values()) totalAvailableSeats += arr.length;
-
-        let allocatedCount = 0;
-        let waitlistedCount = 0;
-        let waitlistRankCounter = 0;
-
-        if (options.round === 'second') {
-          const maxWait = await mrRepo
-            .createQueryBuilder('mr')
-            .select('MAX(mr.waitlistRank)', 'maxW')
-            .where('mr.academicYear = :academicYear', { academicYear })
-            .getRawOne();
-          waitlistRankCounter = Number(maxWait?.maxW || 0);
-        }
-
-        const commitAllocation = async (
-          app: Application,
-          matchedBed: Bed,
-          matchedHostelId: number,
-          quotaRowToInc?: HostelDistrictQuota | null
-        ) => {
-          allocatedStudentIds.add(app.studentId);
-          allocatedCount++;
-          const mr = meritByApp.get(app.applicationId)!;
-
-          if (!options.dryRun) {
-            if (quotaRowToInc) {
-              quotaRowToInc.seatsAllocated = (quotaRowToInc.seatsAllocated || 0) + 1;
-              await quotaRepo.save(quotaRowToInc);
-            }
-
-            const alloc = allocRepo.create({
-              applicationId: app.applicationId,
-              studentId: app.studentId,
-              bedId: matchedBed.bedId,
-              allocatedAt: now,
-              status: 'Provisional',
-              deadlineAt,
-              activeStudentId: app.studentId,
-              activeBedId: matchedBed.bedId,
-              isActive: true,
-              isDeleted: false,
-            });
-            await allocRepo.save(alloc);
-
-            matchedBed.status = 'Reserved';
-            await bedRepo.save(matchedBed);
-
-            let finalChallan = await chRepo.findOne({
-              where: { applicationId: app.applicationId, type: 'FinalAllocationFee' },
-            });
-            if (!finalChallan) {
-              const challanNo = `FA-${yearPart}-${String(app.applicationId).padStart(6, '0')}`;
-              finalChallan = chRepo.create({
-                studentId: app.studentId,
-                applicationId: app.applicationId,
-                type: 'FinalAllocationFee',
-                academicYear,
-                challanNumber: challanNo,
-                amount: finalFee,
-                status: 'Issued',
-                issuedAt: now,
-                dueDate: dueDateStr,
-                dueAt: deadlineAt,
-              });
-              await chRepo.save(finalChallan);
-            } else {
-              finalChallan.amount = finalFee;
-              finalChallan.status = 'Issued';
-              finalChallan.issuedAt = now;
-              finalChallan.dueDate = dueDateStr;
-              finalChallan.dueAt = deadlineAt;
-              await chRepo.save(finalChallan);
-            }
-
-            mr.allocatedHostelId = matchedHostelId;
-            mr.waitlistRank = null;
-            await mrRepo.save(mr);
-
+          if (app.status !== ApplicationStatus.Waitlisted) {
             await transition(
               app.applicationId,
-              ApplicationStatus.RoomAllocatedFeePending,
-              {
-                userId: actor.userId,
-                role: 'Admin',
-                name: actor.name,
-                ipAddress: actor.ipAddress,
-              },
-              `Provisional bed ${matchedBed.bedLabel} (Room ${matchedBed.room.roomNumber}) reserved; Final Allocation Fee PKR ${finalFee} due by ${dueDateStr}.`,
+              ApplicationStatus.Waitlisted,
+              { userId: actor.userId, role: 'Admin', name: actor.name, ipAddress: actor.ipAddress },
+              `Round ${currentRound.roundNumber}: No matching vacant seat available; placed on waitlist (#${waitlistRankCounter}).`,
               manager
             );
           }
-        };
-
-        // Pass 1: District quotas + initial open-merit pool
-        const pass2Apps: Application[] = [];
-        for (const app of orderedApps) {
-          if (allocatedStudentIds.has(app.studentId)) {
-            continue;
-          }
-
-          const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
-          const resolvedDist = await EligibilityService.resolveStudentDistrict(app.student);
-          const distId = resolvedDist?.districtId ?? null;
-          let matchedBed: Bed | null = null;
-          let matchedHostelId: number | null = null;
-          let usedQuotaRow: HostelDistrictQuota | null = null;
-
-          for (const pref of prefs) {
-            const hid = pref.hostelId;
-            const ev = await EligibilityService.evaluate(app.studentId, hid);
-            if (!ev.eligible) continue;
-
-            const availList = availableBedsByHostel.get(hid) || [];
-            if (availList.length === 0) continue;
-
-            const remMap = remainingQuotaSeats.get(hid);
-            const distRem = distId !== null ? (remMap?.get(distId) ?? 0) : 0;
-            const openRem = openPoolRemaining.get(hid) ?? 0;
-
-            if (distId !== null && distRem > 0) {
-              remMap!.set(distId, distRem - 1);
-              usedQuotaRow = quotaRowByHostelDist.get(hid)?.get(distId) || null;
-              matchedBed = availList.shift()!;
-              matchedHostelId = hid;
-              break;
-            } else if (openRem > 0) {
-              openPoolRemaining.set(hid, openRem - 1);
-              matchedBed = availList.shift()!;
-              matchedHostelId = hid;
-              break;
-            }
-          }
-
-          if (matchedBed && matchedHostelId) {
-            await commitAllocation(app, matchedBed, matchedHostelId, usedQuotaRow);
-          } else {
-            pass2Apps.push(app);
-          }
         }
-
-        // Pass 2: Unfilled district quota seats flow into open merit pool
-        for (const [hid, remMap] of remainingQuotaSeats.entries()) {
-          let unfilled = 0;
-          for (const rem of remMap.values()) {
-            if (rem > 0) unfilled += rem;
-          }
-          if (unfilled > 0) {
-            openPoolRemaining.set(hid, (openPoolRemaining.get(hid) || 0) + unfilled);
-          }
-        }
-
-        for (const app of pass2Apps) {
-          if (allocatedStudentIds.has(app.studentId)) {
-            continue;
-          }
-
-          const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
-          let matchedBed: Bed | null = null;
-          let matchedHostelId: number | null = null;
-
-          for (const pref of prefs) {
-            const hid = pref.hostelId;
-            const ev = await EligibilityService.evaluate(app.studentId, hid);
-            if (!ev.eligible) continue;
-
-            const availList = availableBedsByHostel.get(hid) || [];
-            if (availList.length === 0) continue;
-
-            const openRem = openPoolRemaining.get(hid) ?? 0;
-            if (openRem > 0) {
-              openPoolRemaining.set(hid, openRem - 1);
-              matchedBed = availList.shift()!;
-              matchedHostelId = hid;
-              break;
-            }
-          }
-
-          const mr = meritByApp.get(app.applicationId)!;
-
-          if (matchedBed && matchedHostelId) {
-            await commitAllocation(app, matchedBed, matchedHostelId, null);
-          } else {
-            waitlistedCount++;
-            waitlistRankCounter++;
-            if (!options.dryRun) {
-              mr.allocatedHostelId = null;
-              mr.waitlistRank = waitlistRankCounter;
-              await mrRepo.save(mr);
-
-              if (app.status !== ApplicationStatus.Waitlisted) {
-                await transition(
-                  app.applicationId,
-                  ApplicationStatus.Waitlisted,
-                  {
-                    userId: actor.userId,
-                    role: 'Admin',
-                    name: actor.name,
-                    ipAddress: actor.ipAddress,
-                  },
-                  `No matching vacant seat available; placed on waitlist (#${waitlistRankCounter}).`,
-                  manager
-                );
-              }
-            }
-          }
-        }
-
-        const summaryText = `${orderedApps.length} eligible, ${totalAvailableSeats} seats, ${allocatedCount} allocated, ${waitlistedCount} waitlisted, 0 conflicts`;
-        const result: AllocationRunSummary = {
-          dryRun: options.dryRun,
-          round: options.round,
-          eligibleCount: orderedApps.length,
-          totalAvailableSeats,
-          allocatedCount,
-          waitlistedCount,
-          conflicts: 0,
-          summaryText,
-        };
-
-        if (options.dryRun) {
-          throw new DryRunRollbackSignal(result);
-        }
-
-        await auditRepo.save(
-          auditRepo.create({
-            tableName: 'Allocations',
-            recordId: academicYear,
-            action: 'INSERT',
-            newValues: result,
-            performedByUserId: actor.userId,
-            ipAddress: actor.ipAddress || null,
-          })
-        );
-
-        return result;
-      });
-
-      if (!options.dryRun) {
-        const compliance = await this.runComplianceCheck();
-        return { ...summary, compliance };
       }
-      return summary;
-    } catch (err) {
-      if (err instanceof DryRunRollbackSignal) {
-        return err.summary;
-      }
-      throw err;
-    }
+
+      const summaryText = `Round ${currentRound.roundNumber}: ${orderedApps.length} eligible, ${totalAvailableSeats} seats, ${allocatedCount} allocated, ${waitlistedCount} waitlisted, 0 conflicts`;
+      const result: AllocationRunSummary = {
+        roundNumber: currentRound.roundNumber,
+        roundId: currentRound.roundId,
+        eligibleCount: orderedApps.length,
+        totalAvailableSeats,
+        allocatedCount,
+        waitlistedCount,
+        conflicts: 0,
+        deadlineAt: deadlineAt.toISOString(),
+        summaryText,
+      };
+
+      currentRound.status = 'Allocated';
+      currentRound.allocatedAt = now;
+      currentRound.deadlineAt = deadlineAt;
+      currentRound.summaryJson = result;
+      await roundRepo.save(currentRound);
+
+      await auditRepo.save(
+        auditRepo.create({
+          tableName: 'allocation_rounds',
+          recordId: String(currentRound.roundId),
+          action: 'UPDATE',
+          newValues: { action: 'ALLOCATE_ROOMS', ...result },
+          performedByUserId: actor.userId,
+          ipAddress: actor.ipAddress || null,
+        })
+      );
+
+      return result;
+    });
+
+    const compliance = await this.runComplianceCheck();
+    return { ...summary, compliance };
   }
 
-  // ── STEP H: Merit Results & Summary ────────────────────────────────────────
+  // ── STEP E: Round Overview & Tabs Data ─────────────────────────────────────
   static async getMeritOverview(filters?: {
+    roundNumber?: number;
     gender?: string;
     department?: string;
     academicYear?: string;
     district?: string;
     hostelId?: number;
     status?: string;
+    search?: string;
   }) {
     const academicYear = await this.getCurrentCycleLabel();
+    const { rounds, currentRound } = await this.getOrEnsureRounds(academicYear, filters?.roundNumber);
 
-    const [apps, merits, availableSeats, hostels, quotas] = await Promise.all([
+    const [
+      allApps,
+      merits,
+      seatStats,
+      hostels,
+      quotas,
+      roundAllocs,
+      documentsPendingCount,
+      photos,
+      closeReadiness,
+    ] = await Promise.all([
       AppDataSource.getRepository(Application).find({
         where: { academicYear },
         relations: [
@@ -869,58 +1135,98 @@ export class AllocationEngineService {
           'preferences.hostel',
         ],
       }),
-      AppDataSource.getRepository(MeritResult).find({ where: { academicYear } }),
-      AppDataSource.getRepository(Bed)
-        .createQueryBuilder('b')
-        .leftJoin('b.room', 'r')
-        .leftJoin('r.floor', 'f')
-        .leftJoin('f.block', 'bl')
-        .leftJoin('bl.hostel', 'h')
-        .where("b.status = 'Available'")
-        .andWhere('b.isDeleted = 0 AND b.isActive = 1 AND r.isDeleted = 0 AND r.isActive = 1 AND h.isDeleted = 0 AND h.isActive = 1')
-        .getCount(),
+      AppDataSource.getRepository(MeritResult).find({
+        where: { academicYear, roundNumber: currentRound.roundNumber },
+      }),
+      this.getSeatStatsPerHostel(),
       AppDataSource.getRepository(Hostel).find({ where: { isDeleted: false }, order: { name: 'ASC' } }),
-      AppDataSource.getRepository(HostelDistrictQuota).find({ where: { academicYear } }),
+      AppDataSource.getRepository(HostelDistrictQuota).find({
+        where: { academicYear, roundNumber: currentRound.roundNumber },
+      }),
+      AppDataSource.getRepository(Allocation).find({
+        where: { roundId: currentRound.roundId, isDeleted: false },
+        relations: ['bed', 'bed.room', 'bed.room.floor', 'bed.room.floor.block', 'bed.room.floor.block.hostel'],
+      }),
+      AppDataSource.getRepository(Application).count({
+        where: { academicYear, status: ApplicationStatus.DocumentRejected },
+      }),
+      AppDataSource.getRepository(StudentDocument).find({ where: { type: 'Photo' } }),
+      this.getRoundCloseReadiness(currentRound),
     ]);
 
     const hostelNameMap = new Map<number, string>(hostels.map((h) => [h.hostelId, h.name]));
     const meritMap = new Map<number, MeritResult>(merits.map((m) => [m.applicationId, m]));
+    const allocByAppId = new Map<number, Allocation>(roundAllocs.map((a) => [a.applicationId, a]));
+    const photoMap = new Map<number, StudentDocument>(photos.map((p) => [p.studentId, p]));
 
-    let rows = apps
-      .filter((a) => meritMap.has(a.applicationId) || a.status === ApplicationStatus.UnderProcess || a.status === ApplicationStatus.Waitlisted)
-      .map((a) => {
-        const mr = meritMap.get(a.applicationId);
-        const st = a.student;
-        const prefs = (a.preferences || []).slice().sort((x, y) => x.preferenceOrder - y.preferenceOrder);
-        return {
-          applicationId: a.applicationId,
-          studentId: a.studentId,
-          studentName: `${st?.user?.firstName || ''} ${st?.user?.lastName || ''}`.trim(),
-          rollNumber: st?.registrationNumber || '',
-          gender: st?.gender || '',
-          department: st?.universityRecord?.department?.name || '',
-          academicYear: a.academicYear,
-          district: st?.district?.name || '',
-          meritScore: mr?.meritScore !== null && mr?.meritScore !== undefined ? Number(mr.meritScore) : null,
-          rank: mr?.rank ?? null,
-          waitlistRank: mr?.waitlistRank ?? null,
-          eligible: mr?.eligible ?? false,
-          ineligibleReason: mr?.ineligibleReason || null,
-          applicationStatus: a.status,
-          allocatedHostelId: mr?.allocatedHostelId ?? null,
-          allocatedHostelName: mr?.allocatedHostelId ? hostelNameMap.get(mr.allocatedHostelId) || null : null,
-          preferences: prefs.map((p) => ({ hostelId: p.hostelId, hostelName: p.hostel?.name || '' })),
-        };
-      });
+    const challanByAppId = new Map<number, Challan>();
+    for (const c of closeReadiness.challans) {
+      if (c.applicationId) challanByAppId.set(c.applicationId, c);
+    }
+
+    // Pool filter for this round:
+    // Only NEW applicants (not existing residents) who are in this round's merit_results OR in this round's pool status
+    const poolStatus = currentRound.roundNumber === 1 ? ApplicationStatus.UnderProcess : ApplicationStatus.Waitlisted;
+    const confirmedResidentIds = new Set(
+      (await AppDataSource.getRepository(Allocation).find({ where: { isActive: true, isDeleted: false, status: 'Confirmed' }, select: ['studentId'] })).map((a) => a.studentId)
+    );
+
+    const participatingApps = allApps.filter((a) => {
+      if (meritMap.has(a.applicationId)) return true;
+      if (allocByAppId.has(a.applicationId)) return true;
+      if (a.status === poolStatus && !confirmedResidentIds.has(a.studentId)) {
+        return true;
+      }
+      return false;
+    });
+
+    let rows = participatingApps.map((a) => {
+      const mr = meritMap.get(a.applicationId);
+      const st = a.student;
+      const alloc = allocByAppId.get(a.applicationId);
+      const photo = photoMap.get(a.studentId);
+      const prefs = (a.preferences || []).slice().sort((x, y) => x.preferenceOrder - y.preferenceOrder);
+      const allocHostelId = alloc?.bed?.room?.floor?.block?.hostelId ?? mr?.allocatedHostelId ?? null;
+      const allocHostelName =
+        alloc?.bed?.room?.floor?.block?.hostel?.name ||
+        (allocHostelId ? hostelNameMap.get(allocHostelId) || null : null);
+
+      return {
+        applicationId: a.applicationId,
+        studentId: a.studentId,
+        studentName: `${st?.user?.firstName || ''} ${st?.user?.lastName || ''}`.trim(),
+        rollNumber: st?.registrationNumber || '',
+        cnic: st?.cnic || '',
+        gender: st?.gender || '',
+        department: st?.universityRecord?.department?.name || '',
+        academicYear: a.academicYear,
+        district: st?.district?.name || '',
+        category: (st as any)?.admissionCategory || 'Merit',
+        hasPhoto: Boolean(photo),
+        photoVersion: photo?.updatedAt ? new Date(photo.updatedAt).getTime() : 0,
+        meritScore: mr?.meritScore !== null && mr?.meritScore !== undefined ? Number(mr.meritScore) : null,
+        rank: mr?.rank ?? null,
+        districtRank: mr?.districtRank ?? null,
+        waitlistRank: mr?.waitlistRank ?? null,
+        eligible: mr ? mr.eligible : a.status !== ApplicationStatus.Ineligible,
+        ineligibleReason: mr?.ineligibleReason || null,
+        applicationStatus: a.status,
+        allocatedHostelId: allocHostelId,
+        allocatedHostelName: allocHostelName,
+        roomNumber: alloc?.bed?.room?.roomNumber || null,
+        bedLabel: alloc?.bed?.bedLabel || null,
+        preferences: prefs.map((p) => ({ hostelId: p.hostelId, hostelName: p.hostel?.name || '' })),
+      };
+    });
 
     if (filters?.gender && filters.gender !== 'all') {
       rows = rows.filter((r) => r.gender.toLowerCase() === filters.gender!.toLowerCase());
     }
     if (filters?.department && filters.department !== 'all') {
-      rows = rows.filter((r) => r.department.toLowerCase() === filters.department!.toLowerCase());
+      rows = rows.filter((r) => r.department.toLowerCase().includes(filters.department!.toLowerCase()));
     }
     if (filters?.district && filters.district !== 'all') {
-      rows = rows.filter((r) => r.district.toLowerCase() === filters.district!.toLowerCase());
+      rows = rows.filter((r) => r.district.toLowerCase().includes(filters.district!.toLowerCase()));
     }
     if (filters?.hostelId) {
       rows = rows.filter(
@@ -932,23 +1238,66 @@ export class AllocationEngineService {
     if (filters?.status && filters.status !== 'all') {
       rows = rows.filter((r) => r.applicationStatus === filters.status);
     }
+    if (filters?.search && filters.search.trim()) {
+      const q = filters.search.trim().toLowerCase();
+      rows = rows.filter(
+        (r) =>
+          r.studentName.toLowerCase().includes(q) ||
+          r.rollNumber.toLowerCase().includes(q) ||
+          r.cnic.toLowerCase().includes(q)
+      );
+    }
 
     rows.sort((a, b) => (a.rank ?? 999999) - (b.rank ?? 999999));
     const eligibleRows = rows.filter((r) => r.eligible && r.applicationStatus !== ApplicationStatus.Ineligible);
     const excludedRows = rows.filter((r) => !r.eligible || r.applicationStatus === ApplicationStatus.Ineligible);
 
+    // Fee tracking rows for this round's allocations
+    const now = new Date();
+    const feeTracking = roundAllocs.map((alloc) => {
+      const app = allApps.find((a) => a.applicationId === alloc.applicationId);
+      const st = app?.student;
+      const photo = photoMap.get(alloc.studentId);
+      const ch = challanByAppId.get(alloc.applicationId);
+      const deadlinePassed = Boolean(alloc.deadlineAt && now > new Date(alloc.deadlineAt));
+
+      let feeState: 'Verified' | 'Pending Verification' | 'Overdue' | 'Unpaid' | 'Expired' = 'Unpaid';
+      if (ch?.status === 'Verified' || alloc.status === 'Confirmed') feeState = 'Verified';
+      else if (ch?.status === 'SlipSubmitted') feeState = 'Pending Verification';
+      else if (ch?.status === 'Expired' || alloc.status === 'Expired') feeState = 'Expired';
+      else if (deadlinePassed) feeState = 'Overdue';
+
+      return {
+        applicationId: alloc.applicationId,
+        studentId: alloc.studentId,
+        studentName: `${st?.user?.firstName || ''} ${st?.user?.lastName || ''}`.trim() || 'Student',
+        rollNumber: st?.registrationNumber || '',
+        district: st?.district?.name || '',
+        hasPhoto: Boolean(photo),
+        photoVersion: photo?.updatedAt ? new Date(photo.updatedAt).getTime() : 0,
+        hostelName: alloc.bed?.room?.floor?.block?.hostel?.name || '—',
+        roomNumber: alloc.bed?.room?.roomNumber || '—',
+        bedLabel: alloc.bed?.bedLabel || '—',
+        challanNumber: ch?.challanNumber || '—',
+        amount: ch?.amount ?? null,
+        deadlineAt: alloc.deadlineAt,
+        feeState,
+      };
+    });
+
     const summary = {
-      underProcess: apps.filter((a) => a.status === ApplicationStatus.UnderProcess).length,
-      eligible: merits.filter((m) => m.eligible).length,
-      seats: availableSeats,
-      allocated: apps.filter(
-        (a) =>
-          a.status === ApplicationStatus.RoomAllocatedFeePending ||
-          a.status === ApplicationStatus.FinalFeeVerificationPending ||
-          a.status === ApplicationStatus.ResidentActive
-      ).length,
-      waitlisted: apps.filter((a) => a.status === ApplicationStatus.Waitlisted).length,
+      pool: participatingApps.length,
+      eligible: merits.length > 0 ? merits.filter((m) => m.eligible).length : participatingApps.length,
       excluded: excludedRows.length,
+      vacantSeats: seatStats.total,
+      totalSeats: seatStats.totalCapacity,
+      allocated: roundAllocs.length,
+      waitlisted: eligibleRows.filter((r) => r.applicationStatus === ApplicationStatus.Waitlisted).length,
+      feesVerified: feeTracking.filter((f) => f.feeState === 'Verified').length,
+      feesPending: feeTracking.filter((f) => f.feeState === 'Pending Verification').length,
+      overdue: feeTracking.filter((f) => f.feeState === 'Overdue').length,
+      released: currentRound.summaryJson?.released ?? 0,
+      vacantSeatsNow: currentRound.summaryJson?.vacantSeatsNow ?? seatStats.total,
     };
 
     const quotaUsage = hostels
@@ -960,7 +1309,58 @@ export class AllocationEngineService {
       })
       .filter((x) => x.quota > 0 || x.used > 0);
 
-    return { academicYear, summary, rows: eligibleRows, excluded: excludedRows, quotaUsage };
+    const activePub = await AppDataSource.getRepository(PublishedMeritList).findOne({
+      where: { roundId: currentRound.roundId, isActive: true },
+      order: { version: 'DESC' },
+    });
+
+    return {
+      academicYear,
+      serverNow: now.toISOString(),
+      rounds: rounds.map((r) => ({
+        roundId: r.roundId,
+        roundNumber: r.roundNumber,
+        status: r.status,
+        eligibilityRunAt: r.eligibilityRunAt,
+        meritGeneratedAt: r.meritGeneratedAt,
+        allocatedAt: r.allocatedAt,
+        deadlineAt: r.deadlineAt,
+        closedAt: r.closedAt,
+        summaryJson: r.summaryJson,
+      })),
+      currentRound: {
+        roundId: currentRound.roundId,
+        roundNumber: currentRound.roundNumber,
+        status: currentRound.status,
+        eligibilityRunAt: currentRound.eligibilityRunAt,
+        meritGeneratedAt: currentRound.meritGeneratedAt,
+        allocatedAt: currentRound.allocatedAt,
+        deadlineAt: currentRound.deadlineAt,
+        closedAt: currentRound.closedAt,
+        summaryJson: currentRound.summaryJson,
+      },
+      publishedInfo: activePub
+        ? {
+            publishId: activePub.publishId,
+            version: activePub.version,
+            isActive: activePub.isActive,
+            maskCnic: activePub.maskCnic,
+            publishedAt: activePub.publishedAt,
+            needsRepublish: activePub.needsRepublish,
+          }
+        : null,
+      documentsPendingCount,
+      canCloseInfo: {
+        canClose: closeReadiness.canClose,
+        reason: closeReadiness.reason,
+        pendingSlipsCount: closeReadiness.pendingSlipsCount,
+      },
+      summary,
+      rows: eligibleRows,
+      excluded: excludedRows,
+      feeTracking,
+      quotaUsage,
+    };
   }
 
   // ── STEP E: Rule Compliance Check ──────────────────────────────────────────
@@ -1063,7 +1463,7 @@ export class AllocationEngineService {
     };
   }
 
-  // ── STEP G: Admin Extend Deadline & Re-queue Expired ───────────────────────
+  // ── Admin Extend Deadline & Re-queue Expired (for Applications modal) ──────
   static async extendAllocationDeadline(
     applicationId: number,
     days: number,

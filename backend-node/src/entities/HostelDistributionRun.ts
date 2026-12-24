@@ -16,6 +16,9 @@ export class HostelDistributionRun {
   @Column({ name: 'AcademicYear', type: 'varchar', length: 20 })
   academicYear!: string;
 
+  @Column({ name: 'RoundNumber', type: 'int', default: 1 })
+  roundNumber!: number;
+
   @Column({ name: 'Capacity', type: 'int', default: 0 })
   capacity!: number;
 

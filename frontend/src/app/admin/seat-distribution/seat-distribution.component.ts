@@ -20,6 +20,14 @@ import { AdminService } from '../../core/admin/admin.service';
           </p>
         </div>
         <div class="header-actions">
+          <div class="round-sel-wrap" *ngIf="rounds().length > 0">
+            <label for="sd-round-select">Round:</label>
+            <select id="sd-round-select" [ngModel]="selectedRoundNumber()" (ngModelChange)="onRoundChange($event)">
+              <option *ngFor="let r of rounds()" [ngValue]="r.roundNumber">
+                Round {{ r.roundNumber }} ({{ r.status }})
+              </option>
+            </select>
+          </div>
           <button
             type="button"
             class="btn-gold"
@@ -270,7 +278,9 @@ import { AdminService } from '../../core/admin/admin.service';
     .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
     .page-title { margin: 0; font-size: 1.55rem; font-weight: 800; color: #013828; }
     .page-subtitle { margin: 0.2rem 0 0; color: #54656f; font-size: 0.9rem; }
-    .header-actions { display: flex; gap: 0.55rem; flex-wrap: wrap; }
+    .header-actions { display: flex; gap: 0.55rem; flex-wrap: wrap; align-items: center; }
+    .round-sel-wrap { display: flex; align-items: center; gap: 0.45rem; font-size: 0.86rem; font-weight: 700; color: #013828; }
+    .round-sel-wrap select { padding: 0.44rem 0.7rem; border: 1.5px solid #015C3A; border-radius: 8px; font-weight: 700; color: #013828; background: #fff; }
     .btn-primary { background: #015C3A; color: #fff; border: none; border-radius: 8px; padding: 0.52rem 1rem; font-weight: 700; cursor: pointer; }
     .btn-gold { background: #D4AF37; color: #013828; border: none; border-radius: 8px; padding: 0.52rem 1rem; font-weight: 800; cursor: pointer; }
     .btn-outline { background: #fff; color: #015C3A; border: 1.5px solid #015C3A; border-radius: 8px; padding: 0.48rem 0.95rem; font-weight: 700; cursor: pointer; }
@@ -338,6 +348,8 @@ export class SeatDistributionComponent implements OnInit {
   private snack = inject(MatSnackBar);
 
   readonly academicYear = signal('2025-2026');
+  readonly rounds = signal<any[]>([]);
+  readonly selectedRoundNumber = signal<number | undefined>(undefined);
   readonly summary = signal<any>(null);
   readonly hostels = signal<any[]>([]);
   readonly selectedHostelId = signal<number | null>(null);
@@ -365,11 +377,13 @@ export class SeatDistributionComponent implements OnInit {
   loadAll() {
     this.loading.set(true);
     this.admin
-      .getSeatDistributionSummary()
+      .getSeatDistributionSummary(undefined, this.selectedRoundNumber())
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: (res) => {
           this.academicYear.set(res.academicYear || '2025-2026');
+          this.rounds.set(res.rounds || []);
+          if (res.roundNumber) this.selectedRoundNumber.set(res.roundNumber);
           this.summary.set(res);
           const list = res.hostels || [];
           this.hostels.set(list);
@@ -390,9 +404,14 @@ export class SeatDistributionComponent implements OnInit {
       });
   }
 
+  onRoundChange(roundNo: number) {
+    this.selectedRoundNumber.set(roundNo);
+    this.loadAll();
+  }
+
   selectHostel(hostelId: number) {
     this.selectedHostelId.set(hostelId);
-    this.admin.getSeatDistributionPreview(hostelId, this.academicYear()).subscribe({
+    this.admin.getSeatDistributionPreview(hostelId, this.academicYear(), this.selectedRoundNumber()).subscribe({
       next: (res) => this.preview.set(res),
       error: (err) => {
         this.snack.open(err?.error?.message || 'Failed to load hostel quota preview', 'Close', { duration: 4000 });
@@ -419,8 +438,8 @@ export class SeatDistributionComponent implements OnInit {
     if (!mode) return;
     const payload =
       mode === 'all'
-        ? { all: true, academicYear: this.academicYear() }
-        : { hostelId: this.selectedHostelId() || undefined, academicYear: this.academicYear() };
+        ? { all: true, academicYear: this.academicYear(), roundNumber: this.selectedRoundNumber() }
+        : { hostelId: this.selectedHostelId() || undefined, academicYear: this.academicYear(), roundNumber: this.selectedRoundNumber() };
 
     this.acting.set(true);
     this.admin

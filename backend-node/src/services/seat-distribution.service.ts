@@ -3,6 +3,7 @@ import { ApplicationStatus } from '../domain/application-status';
 import { AcademicYear } from '../entities/AcademicYear';
 import { AdminSettings } from '../entities/AdminSettings';
 import { Allocation } from '../entities/Allocation';
+import { AllocationRound } from '../entities/AllocationRound';
 import { Application } from '../entities/Application';
 import { AuditLog } from '../entities/AuditLog';
 import { Bed } from '../entities/Bed';
@@ -38,21 +39,52 @@ export class SeatDistributionService {
     return active?.label || '2025-2026';
   }
 
-  private static async getHostelCapacity(hostelId: number): Promise<number> {
-    return AppDataSource.getRepository(Bed)
+  private static async resolveRounds(academicYear: string, requestedRound?: number) {
+    const roundRepo = AppDataSource.getRepository(AllocationRound);
+    let rounds = await roundRepo.find({
+      where: { academicYear },
+      order: { roundNumber: 'ASC' },
+    });
+    if (rounds.length === 0) {
+      const r1 = await roundRepo.save(
+        roundRepo.create({ academicYear, roundNumber: 1, status: 'EligibilityPending' })
+      );
+      rounds = [r1];
+    }
+    const target = requestedRound
+      ? rounds.find((r) => r.roundNumber === requestedRound) || rounds[rounds.length - 1]
+      : rounds[rounds.length - 1];
+    return { rounds, round: target, roundNumber: target.roundNumber };
+  }
+
+  private static async getHostelCapacity(hostelId: number, roundNumber: number): Promise<number> {
+    const qb = AppDataSource.getRepository(Bed)
       .createQueryBuilder('b')
       .innerJoin('b.room', 'r')
       .innerJoin('r.floor', 'f')
       .innerJoin('f.block', 'bl')
       .where('bl.hostelId = :hostelId', { hostelId })
       .andWhere('b.isDeleted = 0 AND b.isActive = 1')
-      .andWhere('r.isDeleted = 0 AND r.isActive = 1')
-      .andWhere("b.status NOT IN ('Maintenance', 'Occupied')")
-      .getCount();
+      .andWhere('r.isDeleted = 0 AND r.isActive = 1');
+
+    if (roundNumber > 1) {
+      qb.andWhere("b.status = 'Available'");
+    } else {
+      qb.andWhere("b.status NOT IN ('Maintenance', 'Occupied')");
+    }
+    return qb.getCount();
   }
 
-  private static async isHostelLocked(hostelId: number, academicYear: string): Promise<boolean> {
-    const allocCount = await AppDataSource.getRepository(Allocation)
+  private static async isHostelLocked(
+    hostelId: number,
+    academicYear: string,
+    round: AllocationRound
+  ): Promise<boolean> {
+    if (round.status === 'Allocated' || round.status === 'Closed') {
+      return true;
+    }
+
+    const allocQb = AppDataSource.getRepository(Allocation)
       .createQueryBuilder('a')
       .innerJoin('a.application', 'app')
       .innerJoin('a.bed', 'b')
@@ -62,20 +94,25 @@ export class SeatDistributionService {
       .where('bl.hostelId = :hostelId', { hostelId })
       .andWhere('app.academicYear = :academicYear', { academicYear })
       .andWhere('a.isActive = 1 AND a.isDeleted = 0')
-      .getCount();
-    if (allocCount > 0) return true;
+      .andWhere('a.roundId = :rid', { rid: round.roundId });
+    if ((await allocQb.getCount()) > 0) return true;
 
     const usedQuota = await AppDataSource.getRepository(HostelDistrictQuota)
       .createQueryBuilder('q')
-      .where('q.hostelId = :hostelId AND q.academicYear = :academicYear', { hostelId, academicYear })
+      .where('q.hostelId = :hostelId AND q.academicYear = :academicYear AND q.roundNumber = :rn', {
+        hostelId,
+        academicYear,
+        rn: round.roundNumber,
+      })
       .andWhere('q.seatsAllocated > 0')
       .getCount();
     return usedQuota > 0;
   }
 
-  private static async computeHostelData(hostel: Hostel, academicYear: string) {
+  private static async computeHostelData(hostel: Hostel, academicYear: string, round: AllocationRound) {
+    const roundNumber = round.roundNumber;
     const [capacity, apps, savedQuotas, latestRun, locked, allDistricts] = await Promise.all([
-      this.getHostelCapacity(hostel.hostelId),
+      this.getHostelCapacity(hostel.hostelId, roundNumber),
       AppDataSource.getRepository(Application)
         .createQueryBuilder('app')
         .innerJoinAndSelect('app.preferences', 'pref', 'pref.hostelId = :hostelId', { hostelId: hostel.hostelId })
@@ -84,13 +121,13 @@ export class SeatDistributionService {
         .where('app.academicYear = :academicYear', { academicYear })
         .getMany(),
       AppDataSource.getRepository(HostelDistrictQuota).find({
-        where: { hostelId: hostel.hostelId, academicYear },
+        where: { hostelId: hostel.hostelId, academicYear, roundNumber },
       }),
       AppDataSource.getRepository(HostelDistributionRun).findOne({
-        where: { hostelId: hostel.hostelId, academicYear },
+        where: { hostelId: hostel.hostelId, academicYear, roundNumber },
         order: { runId: 'DESC' },
       }),
-      this.isHostelLocked(hostel.hostelId, academicYear),
+      this.isHostelLocked(hostel.hostelId, academicYear, round),
       AppDataSource.getRepository(District).find({ order: { name: 'ASC' } }),
     ]);
 
@@ -120,18 +157,30 @@ export class SeatDistributionService {
       const bucket = ensureBucket(resolvedDist.districtId, resolvedDist.districtName);
       const evalRes = await EligibilityService.evaluate(app.studentId, hostel.hostelId);
 
-      if (SUBMITTED_NOT_VERIFIED_STATUSES.has(app.status)) {
-        bucket.submitted++;
-      } else if (COUNTED_STATUSES.has(app.status)) {
-        bucket.submitted++;
-        if (evalRes.eligible) {
-          bucket.counted++;
-        } else {
+      if (roundNumber === 1) {
+        if (SUBMITTED_NOT_VERIFIED_STATUSES.has(app.status)) {
+          bucket.submitted++;
+        } else if (COUNTED_STATUSES.has(app.status)) {
+          bucket.submitted++;
+          if (evalRes.eligible) {
+            bucket.counted++;
+          } else {
+            bucket.blocked++;
+          }
+        } else if (app.status === ApplicationStatus.Ineligible) {
+          bucket.submitted++;
           bucket.blocked++;
         }
-      } else if (app.status === ApplicationStatus.Ineligible) {
-        bucket.submitted++;
-        bucket.blocked++;
+      } else {
+        // Round N (N >= 2): pool = Waitlisted applicants who pass rules and list this hostel
+        if (app.status === ApplicationStatus.Waitlisted) {
+          bucket.submitted++;
+          if (evalRes.eligible) {
+            bucket.counted++;
+          } else {
+            bucket.blocked++;
+          }
+        }
       }
     }
 
@@ -222,9 +271,10 @@ export class SeatDistributionService {
     };
   }
 
-  /** GET /api/admin/seat-distribution/summary?academicYear= */
-  static async getSummary(requestedYear?: string) {
+  /** GET /api/admin/seat-distribution/summary?academicYear=&roundNumber= */
+  static async getSummary(requestedYear?: string, requestedRound?: number) {
     const academicYear = await this.getCycleLabel(requestedYear);
+    const { rounds, round, roundNumber } = await this.resolveRounds(academicYear, requestedRound);
     const [hostels, allApps, settings] = await Promise.all([
       AppDataSource.getRepository(Hostel).find({
         where: { isActive: true, isDeleted: false },
@@ -239,7 +289,7 @@ export class SeatDistributionService {
 
     const hostelSummaries = [];
     for (const h of hostels) {
-      const data = await this.computeHostelData(h, academicYear);
+      const data = await this.computeHostelData(h, academicYear, round);
       hostelSummaries.push({
         hostelId: data.hostelId,
         name: data.hostelName,
@@ -254,34 +304,51 @@ export class SeatDistributionService {
       });
     }
 
-    // Cycle-wide unique application counts
+    // Cycle/round-wide unique application counts
     let feeVerifiedCounted = 0;
     let blockedByRule = 0;
     for (const app of allApps) {
-      if (app.status === ApplicationStatus.Ineligible) {
-        blockedByRule++;
-        continue;
-      }
-      if (COUNTED_STATUSES.has(app.status)) {
-        const prefs = app.preferences || [];
-        let anyElig = false;
-        for (const p of prefs) {
-          if (await EligibilityService.checkEligibility(app.studentId, p.hostelId)) {
-            anyElig = true;
-            break;
-          }
+      if (roundNumber === 1) {
+        if (app.status === ApplicationStatus.Ineligible) {
+          blockedByRule++;
+          continue;
         }
-        if (anyElig) feeVerifiedCounted++;
-        else blockedByRule++;
+        if (COUNTED_STATUSES.has(app.status)) {
+          const prefs = app.preferences || [];
+          let anyElig = false;
+          for (const p of prefs) {
+            if (await EligibilityService.checkEligibility(app.studentId, p.hostelId)) {
+              anyElig = true;
+              break;
+            }
+          }
+          if (anyElig) feeVerifiedCounted++;
+          else blockedByRule++;
+        }
+      } else {
+        if (app.status === ApplicationStatus.Waitlisted) {
+          const prefs = app.preferences || [];
+          let anyElig = false;
+          for (const p of prefs) {
+            if (await EligibilityService.checkEligibility(app.studentId, p.hostelId)) {
+              anyElig = true;
+              break;
+            }
+          }
+          if (anyElig) feeVerifiedCounted++;
+          else blockedByRule++;
+        }
       }
     }
 
     return {
       academicYear,
+      roundNumber,
+      rounds: rounds.map((r) => ({ roundId: r.roundId, roundNumber: r.roundNumber, status: r.status })),
       allocationOpen: settings?.allocationOpen ?? true,
       applicationDeadline: settings?.allocationDeadline ? settings.allocationDeadline.toISOString() : null,
       totals: {
-        submitted: allApps.length,
+        submitted: roundNumber === 1 ? allApps.length : allApps.filter((a) => a.status === ApplicationStatus.Waitlisted).length,
         feeVerifiedCounted,
         blockedByRule,
         hostelsDistributed: hostelSummaries.filter((h) => h.status !== 'Not distributed').length,
@@ -291,9 +358,10 @@ export class SeatDistributionService {
     };
   }
 
-  /** GET /api/admin/seat-distribution/preview?hostelId= */
-  static async getPreview(hostelId: number, requestedYear?: string) {
+  /** GET /api/admin/seat-distribution/preview?hostelId=&roundNumber= */
+  static async getPreview(hostelId: number, requestedYear?: string, requestedRound?: number) {
     const academicYear = await this.getCycleLabel(requestedYear);
+    const { round, roundNumber } = await this.resolveRounds(academicYear, requestedRound);
     const hostel = await AppDataSource.getRepository(Hostel).findOne({
       where: { hostelId, isDeleted: false },
     });
@@ -301,12 +369,13 @@ export class SeatDistributionService {
       throw { status: 404, message: 'Hostel not found.' };
     }
     const [data, settings] = await Promise.all([
-      this.computeHostelData(hostel, academicYear),
+      this.computeHostelData(hostel, academicYear, round),
       AppDataSource.getRepository(AdminSettings).findOne({ where: {} }),
     ]);
 
     return {
       ...data,
+      roundNumber,
       allocationOpen: settings?.allocationOpen ?? true,
       applicationDeadline: settings?.allocationDeadline ? settings.allocationDeadline.toISOString() : null,
     };
@@ -314,10 +383,11 @@ export class SeatDistributionService {
 
   /** POST /api/admin/seat-distribution/distribute */
   static async distribute(
-    body: { hostelId?: number; all?: boolean; academicYear?: string },
+    body: { hostelId?: number; all?: boolean; academicYear?: string; roundNumber?: number },
     actor: DistributionActor
   ) {
     const academicYear = await this.getCycleLabel(body.academicYear);
+    const { round, roundNumber } = await this.resolveRounds(academicYear, body.roundNumber);
     const hostelRepo = AppDataSource.getRepository(Hostel);
 
     let targets: Hostel[] = [];
@@ -335,7 +405,7 @@ export class SeatDistributionService {
     const skippedLocked: string[] = [];
 
     for (const h of targets) {
-      const locked = await this.isHostelLocked(h.hostelId, academicYear);
+      const locked = await this.isHostelLocked(h.hostelId, academicYear, round);
       if (locked) {
         if (!body.all) {
           throw { status: 409, message: 'Seats are locked because allocation has started.' };
@@ -344,7 +414,7 @@ export class SeatDistributionService {
         continue;
       }
 
-      const data = await this.computeHostelData(h, academicYear);
+      const data = await this.computeHostelData(h, academicYear, round);
       const now = new Date();
 
       await AppDataSource.transaction(async (manager) => {
@@ -352,13 +422,14 @@ export class SeatDistributionService {
         const runRepo = manager.getRepository(HostelDistributionRun);
         const auditRepo = manager.getRepository(AuditLog);
 
-        await qRepo.delete({ hostelId: h.hostelId, academicYear });
+        await qRepo.delete({ hostelId: h.hostelId, academicYear, roundNumber });
 
         for (const r of data.calc.rows) {
           await qRepo.save(
             qRepo.create({
               hostelId: h.hostelId,
               academicYear,
+              roundNumber,
               districtId: r.districtId,
               district: r.districtName,
               applicantCount: r.applicantCount,
@@ -378,6 +449,7 @@ export class SeatDistributionService {
           runRepo.create({
             hostelId: h.hostelId,
             academicYear,
+            roundNumber,
             capacity: data.capacity,
             totalApplicants: data.totalApplicants,
             openPoolSeats: data.calc.openPoolSeats,
@@ -388,12 +460,13 @@ export class SeatDistributionService {
         await auditRepo.save(
           auditRepo.create({
             tableName: 'hostel_district_quotas',
-            recordId: `${h.hostelId}:${academicYear}`,
+            recordId: `${h.hostelId}:${academicYear}:R${roundNumber}`,
             action: 'INSERT',
             newValues: {
               hostelId: h.hostelId,
               hostelName: h.name,
               academicYear,
+              roundNumber,
               capacity: data.capacity,
               totalApplicants: data.totalApplicants,
               openPoolSeats: data.calc.openPoolSeats,
@@ -405,11 +478,12 @@ export class SeatDistributionService {
         );
       });
 
-      distributed.push(await this.getPreview(h.hostelId, academicYear));
+      distributed.push(await this.getPreview(h.hostelId, academicYear, roundNumber));
     }
 
     return {
       academicYear,
+      roundNumber,
       distributedCount: distributed.length,
       skippedLocked,
       results: distributed,

@@ -65,9 +65,11 @@ router.put('/settings', AdminController.updateSettings);
 router.post('/merit/run-eligibility', AdminController.runEligibilityCheck);
 router.post('/merit/generate', AdminController.generateMeritList);
 router.post('/merit/allocate', AdminController.allocateRooms);
-router.post('/merit/second-round', AdminController.startSecondRound);
 router.get('/merit/results', AdminController.getMeritResults);
-router.post('/merit/expire-overdue', AdminController.expireOverdueAllocations);
+router.get('/merit/rounds/:roundId/pdf', AdminController.downloadMeritRoundPdf);
+router.get('/merit/rounds/:roundId/publish-preview', AdminController.getPublishPreview);
+router.post('/merit/rounds/:roundId/publish', AdminController.publishMeritRound);
+router.post('/merit/rounds/:roundId/unpublish', AdminController.unpublishMeritRound);
 router.get('/allocation/compliance-check', AdminController.runComplianceCheck);
 
 router.get('/seat-distribution/summary', AdminController.getSeatDistributionSummary);

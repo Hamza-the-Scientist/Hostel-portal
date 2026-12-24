@@ -4,6 +4,7 @@ import path from 'path';
 import { AppDataSource } from '../config/database';
 import { Resident } from '../entities/Resident';
 import { StudentDocument } from '../entities/StudentDocument';
+import { PublishedMeritService } from '../services/published-merit.service';
 import { UPLOAD_ROOT } from '../services/student-documents.service';
 
 const router = Router();
@@ -100,6 +101,53 @@ router.get('/resident-verify/:token', verifyRateLimit, async (req: Request, res:
       status: valid ? 'Active Resident' : 'Checked Out / Inactive',
       photoThumb,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Rate limiter for public merit-lists API: 60 requests / minute / IP
+const MERIT_RATE_MAX = 60;
+const meritIpHits = new Map<string, number[]>();
+
+function meritRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const recent = (meritIpHits.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (recent.length >= MERIT_RATE_MAX) {
+    res.status(429).json({ message: 'Too many requests. Please try again in a minute.' });
+    return;
+  }
+  recent.push(now);
+  meritIpHits.set(ip, recent);
+  next();
+}
+
+router.get('/merit-lists', meritRateLimit, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await PublishedMeritService.getPublicLists());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/merit-lists/:roundNumber', meritRateLimit, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const roundNumber = parseInt(req.params.roundNumber, 10);
+    if (isNaN(roundNumber) || roundNumber < 1) {
+      res.status(404).json({ message: 'Published merit list not found.' });
+      return;
+    }
+    res.json(
+      await PublishedMeritService.getPublicRoundEntries(roundNumber, {
+        page: req.query.page ? parseInt(String(req.query.page), 10) : 1,
+        pageSize: req.query.pageSize ? parseInt(String(req.query.pageSize), 10) : 25,
+        hostel: typeof req.query.hostel === 'string' ? req.query.hostel : undefined,
+        department: typeof req.query.department === 'string' ? req.query.department : undefined,
+        status: typeof req.query.status === 'string' ? req.query.status : undefined,
+        q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      })
+    );
   } catch (err) {
     next(err);
   }

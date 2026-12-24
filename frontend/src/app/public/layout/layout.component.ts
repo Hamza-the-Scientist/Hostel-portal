@@ -1,6 +1,8 @@
-import { Component } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterModule } from '@angular/router';
+import { NavigationEnd, Router, RouterModule } from '@angular/router';
+import { filter } from 'rxjs/operators';
+import { PublicService } from '../public.service';
 
 @Component({
   selector: 'app-public-layout',
@@ -109,4 +111,20 @@ import { RouterModule } from '@angular/router';
     }
   `]
 })
-export class LayoutComponent { }
+export class LayoutComponent implements OnInit {
+  private publicSvc = inject(PublicService);
+  private router = inject(Router);
+  readonly hasPublishedMerit = signal(false);
+
+  ngOnInit() {
+    this.checkPublished();
+    this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => this.checkPublished());
+  }
+
+  private checkPublished() {
+    this.publicSvc.getPublishedMeritLists().subscribe({
+      next: (res) => this.hasPublishedMerit.set((res?.lists || []).length > 0),
+      error: () => this.hasPublishedMerit.set(false),
+    });
+  }
+}

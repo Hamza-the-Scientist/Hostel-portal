@@ -1510,7 +1510,6 @@ export class StudentService {
     body: { transactionRef?: string; depositDate?: string },
     file: Express.Multer.File
   ) {
-    await AllocationEngineService.expireOverdueAllocations();
     const { challan, student, verifiedInfo } = await this.getOwnedChallanOrThrow(userId, challanId);
 
     if (challan.status === 'SlipSubmitted' || challan.status === 'Verified') {
@@ -1534,7 +1533,10 @@ export class StudentService {
       }
     } else if (challan.type === 'FinalAllocationFee') {
       if (challan.dueAt && nowCheck > new Date(challan.dueAt)) {
-        throw { status: 400, message: 'Your allocation payment deadline has expired.' };
+        throw {
+          status: 400,
+          message: 'Payment window closed. Your allocation will be released when the round closes.',
+        };
       }
     }
 

@@ -35,6 +35,8 @@ backend/**/obj/
 # ---------- Uploads (private student documents) ----------
 uploads/
 backend-node/uploads/
+backend-node/backups/
+backend-node/demo-docs/
 
 # ---------- IDE ----------
 .vs/

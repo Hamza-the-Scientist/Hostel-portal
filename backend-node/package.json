@@ -7,7 +7,9 @@
     "build": "tsc",
     "dev": "ts-node-dev --respawn --transpile-only src/app.ts",
     "start": "node dist/app.js",
-    "seed": "ts-node src/seeders/seed.ts"
+    "seed": "ts-node src/seeders/seed.ts",
+    "seed:demo": "ts-node src/seeders/demo-seed.ts",
+    "demo:pdf": "ts-node src/scripts/generate-demo-pdf.ts"
   },
   "dependencies": {
     "@types/multer": "^2.3.0",

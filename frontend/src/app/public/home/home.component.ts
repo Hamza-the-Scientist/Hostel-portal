@@ -910,6 +910,23 @@ export interface InfoSlide {
       .rev-arrow.left { left: 5px; }
       .rev-arrow.right { right: 5px; }
     }
+    .merit-home-section { max-width: 1200px; margin: 3rem auto 1rem; padding: 0 1.5rem; }
+    .merit-cards-stack { display: flex; flex-direction: column; gap: 1.5rem; margin-top: 1.5rem; }
+    .merit-round-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 1.35rem; box-shadow: 0 4px 14px rgba(1, 56, 40, 0.06); }
+    .mr-card-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .mr-card-title { margin: 0; font-size: 1.2rem; font-weight: 800; color: #013828; }
+    .mr-chips { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.35rem; }
+    .mr-chip { font-size: 0.78rem; font-weight: 700; padding: 0.2rem 0.65rem; border-radius: 999px; background: #f1f5f9; color: #334155; }
+    .mr-chip.green { background: #dcfce7; color: #166534; }
+    .mr-chip.amber { background: #fef3c7; color: #92400e; }
+    .btn-view-full { background: #015C3A; color: #fff; text-decoration: none; padding: 0.55rem 1.05rem; border-radius: 8px; font-weight: 700; font-size: 0.88rem; }
+    .mr-table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; }
+    .mr-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    .mr-table th { background: linear-gradient(135deg, #013828, #015C3A); color: #D4AF37; text-align: left; padding: 0.6rem 0.75rem; font-weight: 700; }
+    .mr-table td { padding: 0.55rem 0.75rem; border-bottom: 1px solid #f1f5f9; color: #1e293b; }
+    .mr-badge { padding: 0.16rem 0.52rem; border-radius: 999px; font-size: 0.73rem; font-weight: 700; }
+    .mr-badge.green { background: #dcfce7; color: #166534; }
+    .mr-badge.amber { background: #fef3c7; color: #92400e; }
   `]
 })
 export class HomeComponent implements OnInit, OnDestroy {
@@ -1024,6 +1041,7 @@ export class HomeComponent implements OnInit, OnDestroy {
 
   currentInfoSlideIndex = 0;
   private infoSlideTimer: any = null;
+  publishedLists: any[] = [];
 
   ngOnInit() {
     this.startHeroAutoSlide();
@@ -1045,6 +1063,14 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.publicService.getRandomReviews(10).subscribe({
       next: (data) => this.randomReviews = data,
       error: (err) => console.error('Failed to load random reviews', err)
+    });
+
+    this.publicService.getPublishedMeritLists().subscribe({
+      next: (res) => {
+        this.publishedLists = res?.lists || [];
+        this.cdr.detectChanges();
+      },
+      error: () => { this.publishedLists = []; }
     });
   }
 

@@ -289,3 +289,61 @@
     </a>
   </div>
 </section>
+
+<!-- Published Hostel Merit List Section (only visible when at least one list is published) -->
+<section class="merit-home-section" *ngIf="publishedLists.length > 0">
+  <div class="section-header-wrap">
+    <span class="section-badge">OFFICIAL ALLOTMENT NOTICE</span>
+    <h2 class="section-heading">Hostel Merit List</h2>
+    <p class="section-subheading">
+      Published allocation and waitlist notices for the current academic session.
+    </p>
+  </div>
+
+  <div class="merit-cards-stack">
+    <div class="merit-round-card" *ngFor="let pl of publishedLists">
+      <div class="mr-card-head">
+        <div>
+          <h3 class="mr-card-title">Round {{ pl.roundNumber }} &ndash; published {{ pl.publishedAt | date:'mediumDate' }}</h3>
+          <div class="mr-chips">
+            <span class="mr-chip green">Allocated: {{ pl.counts?.allocated || 0 }}</span>
+            <span class="mr-chip amber">Waitlisted: {{ pl.counts?.waitlisted || 0 }}</span>
+            <span class="mr-chip">{{ pl.academicYear }}</span>
+          </div>
+        </div>
+        <a [routerLink]="['/merit-list']" [queryParams]="{ round: pl.roundNumber }" class="btn-view-full">
+          View Full List &rarr;
+        </a>
+      </div>
+
+      <div class="mr-table-wrap" *ngIf="pl.previewRows?.length > 0">
+        <table class="mr-table">
+          <thead>
+            <tr>
+              <th>Sr</th>
+              <th>CNIC</th>
+              <th>Department</th>
+              <th>Hostel</th>
+              <th>Room</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let r of pl.previewRows">
+              <td>{{ r.sr }}</td>
+              <td style="font-family: monospace;">{{ r.cnic }}</td>
+              <td>{{ r.department }}</td>
+              <td style="font-weight: 700;">{{ r.hostel }}</td>
+              <td>{{ r.room }}</td>
+              <td>
+                <span class="mr-badge" [class.green]="r.status === 'Allocated'" [class.amber]="r.status === 'Waitlisted'">
+                  {{ r.status === 'Waitlisted' && r.waitlistNo ? ('Waitlisted #' + r.waitlistNo) : r.status }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>

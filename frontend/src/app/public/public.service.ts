@@ -896,4 +896,14 @@ export class PublicService {
     }
     return of(shuffled.slice(0, count));
   }
+
+  getPublishedMeritLists(): Observable<any> {
+    return this.http.get<any>(`${environment.apiUrl}/public/merit-lists`).pipe(
+      catchError(() => of({ lists: [] }))
+    );
+  }
+
+  getPublishedMeritRound(roundNumber: number, params: Record<string, string> = {}): Observable<any> {
+    return this.http.get<any>(`${environment.apiUrl}/public/merit-lists/${roundNumber}`, { params });
+  }
 }

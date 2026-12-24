@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { AdminActor, AdminService } from '../services/admin.service';
 import { AllocationEngineService } from '../services/allocation-engine.service';
+import { MeritPdfService } from '../services/merit-pdf.service';
+import { PublishedMeritService } from '../services/published-merit.service';
 import { SeatDistributionService } from '../services/seat-distribution.service';
 
 const adminService = new AdminService();
@@ -477,12 +479,16 @@ export class AdminController {
   static async runEligibilityCheck(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const actor = actorFromReq(req);
+      const roundNumber = req.body?.roundNumber ? parseInt(String(req.body.roundNumber), 10) : undefined;
       res.json(
-        await AllocationEngineService.runEligibilityCheck({
-          userId: actor.userId,
-          name: actor.email || 'Admin',
-          ipAddress: actor.ipAddress,
-        })
+        await AllocationEngineService.runEligibilityCheck(
+          {
+            userId: actor.userId,
+            name: actor.email || 'Admin',
+            ipAddress: actor.ipAddress,
+          },
+          roundNumber
+        )
       );
     } catch (error) {
       next(error);
@@ -492,12 +498,16 @@ export class AdminController {
   static async generateMeritList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const actor = actorFromReq(req);
+      const roundNumber = req.body?.roundNumber ? parseInt(String(req.body.roundNumber), 10) : undefined;
       res.json(
-        await AllocationEngineService.generateMeritList({
-          userId: actor.userId,
-          name: actor.email || 'Admin',
-          ipAddress: actor.ipAddress,
-        })
+        await AllocationEngineService.generateMeritList(
+          {
+            userId: actor.userId,
+            name: actor.email || 'Admin',
+            ipAddress: actor.ipAddress,
+          },
+          roundNumber
+        )
       );
     } catch (error) {
       next(error);
@@ -507,26 +517,11 @@ export class AdminController {
   static async allocateRooms(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const actor = actorFromReq(req);
-      const dryRun = req.query.dryRun === 'true' || req.body?.dryRun === true;
+      const roundNumber = req.body?.roundNumber ? parseInt(String(req.body.roundNumber), 10) : undefined;
       res.json(
         await AllocationEngineService.allocateRooms(
-          { round: 'first', dryRun },
-          { userId: actor.userId, name: actor.email || 'Admin', ipAddress: actor.ipAddress }
-        )
-      );
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async startSecondRound(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const actor = actorFromReq(req);
-      const dryRun = req.query.dryRun === 'true' || req.body?.dryRun === true;
-      res.json(
-        await AllocationEngineService.allocateRooms(
-          { round: 'second', dryRun },
-          { userId: actor.userId, name: actor.email || 'Admin', ipAddress: actor.ipAddress }
+          { userId: actor.userId, name: actor.email || 'Admin', ipAddress: actor.ipAddress },
+          roundNumber
         )
       );
     } catch (error) {
@@ -538,11 +533,13 @@ export class AdminController {
     try {
       res.json(
         await AllocationEngineService.getMeritOverview({
+          roundNumber: req.query.roundNumber ? parseInt(String(req.query.roundNumber), 10) : undefined,
           gender: req.query.gender as string | undefined,
           department: req.query.department as string | undefined,
           district: req.query.district as string | undefined,
           hostelId: req.query.hostelId ? parseInt(req.query.hostelId as string, 10) : undefined,
           status: req.query.status as string | undefined,
+          search: req.query.search as string | undefined,
         })
       );
     } catch (error) {
@@ -550,9 +547,55 @@ export class AdminController {
     }
   }
 
-  static async expireOverdueAllocations(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  static async downloadMeritRoundPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      res.json(await AllocationEngineService.expireOverdueAllocations());
+      const roundId = parseInt(req.params.roundId, 10);
+      if (isNaN(roundId)) {
+        res.status(400).json({ message: 'Invalid roundId' });
+        return;
+      }
+      const format = req.query.format === 'public' ? 'public' : 'full';
+      const actor = actorFromReq(req);
+      const adminName = `${actor.firstName || ''} ${actor.lastName || ''}`.trim() || actor.email || 'Admin';
+      const { buffer, filename } = await MeritPdfService.generatePdf(roundId, format, adminName);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getPublishPreview(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roundId = parseInt(req.params.roundId, 10);
+      if (isNaN(roundId)) { res.status(400).json({ message: 'Invalid roundId' }); return; }
+      const maskCnic = req.query.maskCnic !== 'false';
+      res.json(await PublishedMeritService.getPublishPreview(roundId, maskCnic));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async publishMeritRound(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roundId = parseInt(req.params.roundId, 10);
+      if (isNaN(roundId)) { res.status(400).json({ message: 'Invalid roundId' }); return; }
+      const maskCnic = req.body?.maskCnic !== false;
+      const actor = actorFromReq(req);
+      res.json(await PublishedMeritService.publishRound(roundId, maskCnic, { userId: actor.userId, ipAddress: actor.ipAddress }));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async unpublishMeritRound(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roundId = parseInt(req.params.roundId, 10);
+      if (isNaN(roundId)) { res.status(400).json({ message: 'Invalid roundId' }); return; }
+      const actor = actorFromReq(req);
+      res.json(await PublishedMeritService.unpublishRound(roundId, { userId: actor.userId, ipAddress: actor.ipAddress }));
     } catch (error) {
       next(error);
     }
@@ -606,7 +649,8 @@ export class AdminController {
   static async getSeatDistributionSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const academicYear = typeof req.query.academicYear === 'string' ? req.query.academicYear : undefined;
-      res.json(await SeatDistributionService.getSummary(academicYear));
+      const roundNumber = req.query.roundNumber ? parseInt(String(req.query.roundNumber), 10) : undefined;
+      res.json(await SeatDistributionService.getSummary(academicYear, roundNumber));
     } catch (error) {
       next(error);
     }
@@ -620,7 +664,8 @@ export class AdminController {
         return;
       }
       const academicYear = typeof req.query.academicYear === 'string' ? req.query.academicYear : undefined;
-      res.json(await SeatDistributionService.getPreview(hostelId, academicYear));
+      const roundNumber = req.query.roundNumber ? parseInt(String(req.query.roundNumber), 10) : undefined;
+      res.json(await SeatDistributionService.getPreview(hostelId, academicYear, roundNumber));
     } catch (error) {
       next(error);
     }
@@ -634,6 +679,7 @@ export class AdminController {
           hostelId: req.body?.hostelId ? parseInt(String(req.body.hostelId), 10) : undefined,
           all: Boolean(req.body?.all),
           academicYear: typeof req.body?.academicYear === 'string' ? req.body.academicYear : undefined,
+          roundNumber: req.body?.roundNumber ? parseInt(String(req.body.roundNumber), 10) : undefined,
         },
         { userId: actor.userId, ipAddress: actor.ipAddress }
       );
