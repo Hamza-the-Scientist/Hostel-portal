@@ -115,16 +115,19 @@ function mapBadgeColorToClass(status: string): string {
             <div class="detail-item"><span class="label">Confirmed At</span><span class="value">{{ d.confirmedAt ? (d.confirmedAt | date:'medium') : 'Not yet confirmed' }}</span></div>
           </div>
 
-          <!-- Ordered Hostel Preferences -->
-          <div class="section-title">Hostel Preferences</div>
-          <div class="prefs-list" *ngIf="d.preferences.length > 0; else noPrefsTpl">
-            <div class="pref-chip" *ngFor="let p of d.preferences">
-              <span class="pref-order">#{{ p.preferenceOrder }}</span>
-              <span>{{ p.hostelName }}</span>
+          <!-- Hostels this student is eligible for -->
+          <div class="section-title">Hostels this student is eligible for</div>
+          <div class="prefs-list" *ngIf="(d.eligibleHostels?.length || 0) > 0; else noEligHostelsTpl">
+            <div class="pref-chip" *ngFor="let eh of d.eligibleHostels">
+              <span class="status-badge" [class.badge-success]="eh.eligible" [class.badge-danger]="!eh.eligible">
+                {{ eh.eligible ? 'Eligible' : 'Blocked' }}
+              </span>
+              <strong>{{ eh.hostelName }}</strong>
+              <span *ngIf="!eh.eligible" style="color:#991b1b; font-size:0.78rem;">({{ eh.reason }})</span>
             </div>
           </div>
-          <ng-template #noPrefsTpl>
-            <div class="muted-note">No hostel preferences recorded.</div>
+          <ng-template #noEligHostelsTpl>
+            <div class="muted-note">No same-gender hostels found.</div>
           </ng-template>
 
           <!-- Document Review (UnderProcess / DocumentRejected) -->

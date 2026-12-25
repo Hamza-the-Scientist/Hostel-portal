@@ -29,7 +29,6 @@ router.put('/application/preferences', requireRole('Student'), StudentController
 router.post('/application/confirm', requireRole('Student'), StudentController.confirmApplication);
 router.get('/notifications', requireRole('Student'), StudentController.getNotifications);
 router.put('/notifications/:id/read', requireRole('Student'), StudentController.markNotificationRead);
-router.get('/merit-result', requireRole('Student'), StudentController.getMeritResult);
 router.get('/challans', requireRole('Student'), StudentController.getChallans);
 router.get('/challans/:id/pdf', requireRole('Student'), StudentController.getChallanPdf);
 router.get('/challans/:id/receipt', requireRole('Student'), StudentController.getChallanReceiptPdf);

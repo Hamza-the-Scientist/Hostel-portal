@@ -1,9 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { AdminActor, AdminService } from '../services/admin.service';
 import { AllocationEngineService } from '../services/allocation-engine.service';
+import { CycleResetService, ResetMode } from '../services/cycle-reset.service';
 import { MeritPdfService } from '../services/merit-pdf.service';
 import { PublishedMeritService } from '../services/published-merit.service';
 import { SeatDistributionService } from '../services/seat-distribution.service';
+import { isDemoResetEnabled } from '../utils/allocation-lock';
 
 const adminService = new AdminService();
 
@@ -684,6 +686,39 @@ export class AdminController {
         { userId: actor.userId, ipAddress: actor.ipAddress }
       );
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getAdminConfig(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json({ demoResetEnabled: isDemoResetEnabled() });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async previewCycleReset(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const mode: ResetMode = req.query.mode === 'new_applicants_all' ? 'new_applicants_all' : 'merit_only';
+      res.json(await CycleResetService.preview(mode));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async executeCycleReset(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = actorFromReq(req);
+      const mode: ResetMode = req.body?.mode === 'new_applicants_all' ? 'new_applicants_all' : 'merit_only';
+      const confirmText = typeof req.body?.confirmText === 'string' ? req.body.confirmText : '';
+      res.json(
+        await CycleResetService.executeReset(
+          { mode, confirmText },
+          { userId: actor.userId, ipAddress: actor.ipAddress }
+        )
+      );
     } catch (error) {
       next(error);
     }

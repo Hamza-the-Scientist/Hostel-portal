@@ -24,6 +24,11 @@ export interface JourneyResponseDto {
   statusLabel: string;
   badgeColor: BadgeColor;
   ineligibleReason?: string | null;
+  eligibility?: {
+    eligible: boolean;
+    noHostelForGender: boolean;
+    reasons: string[];
+  };
   profile: {
     complete: boolean;
     missing: string[];
@@ -35,6 +40,7 @@ export interface JourneyResponseDto {
     statusLabel: string;
     submittedAt: string | null;
     confirmedAt: string | null;
+    waitlistRank?: number | null;
     allocation?: {
       allocationId: number;
       status: string;
@@ -45,7 +51,6 @@ export interface JourneyResponseDto {
       deadlineAt: string | null;
       cardToken: string | null;
     } | null;
-    preferences: JourneyPreferenceDto[];
   } | null;
   steps: JourneyStepDto[];
   nextAction: { label: string; route: string } | null;
@@ -90,18 +95,8 @@ export class StudentJourneyService {
     );
   }
 
-  getEligibleHostels(): Observable<EligibleHostelsResponseDto> {
-    return this.http.get<EligibleHostelsResponseDto>(`${this.base}/eligible-hostels`);
-  }
-
-  submitApplication(hostelIds: number[]): Observable<JourneyResponseDto> {
-    return this.http.post<JourneyResponseDto>(`${this.base}/application`, { hostelIds }).pipe(
-      tap((j) => this.journey.set(j))
-    );
-  }
-
-  updatePreferences(hostelIds: number[]): Observable<JourneyResponseDto> {
-    return this.http.put<JourneyResponseDto>(`${this.base}/application/preferences`, { hostelIds }).pipe(
+  submitApplication(): Observable<JourneyResponseDto> {
+    return this.http.post<JourneyResponseDto>(`${this.base}/application`, {}).pipe(
       tap((j) => this.journey.set(j))
     );
   }

@@ -623,15 +623,12 @@ async function main() {
     };
     const { student } = await upsertStudentBase(safeSeed, { isResident: false, createForm: true, createDocs: true });
 
-    for (const h of prefHostels) {
-      const ev = await EligibilityService.evaluate(student.studentId, h.hostelId);
-      if (!ev.eligible) {
-        throw new Error(`Applicant seed ${a.rollNumber} violates active rules for ${h.name}: ${ev.reasons.join('; ')}`);
-      }
+    const candidateHostels = await EligibilityService.getCandidateHostels(student.studentId);
+    if (candidateHostels.length === 0) {
+      throw new Error(`Applicant seed ${a.rollNumber} has no eligible candidate hostels.`);
     }
 
     const appRepo = AppDataSource.getRepository(Application);
-    const prefRepo = AppDataSource.getRepository(ApplicationHostelPreference);
     const histRepo = AppDataSource.getRepository(ApplicationStatusHistory);
 
     let app = await appRepo.findOne({ where: { studentId: student.studentId, academicYear } });
@@ -648,16 +645,6 @@ async function main() {
           confirmedSnapshot: { rollNumber: a.rollNumber, district: a.district, cpn: a.cpn },
         })
       );
-
-      for (let idx = 0; idx < prefHostels.length; idx++) {
-        await prefRepo.save(
-          prefRepo.create({
-            applicationId: app.applicationId,
-            hostelId: prefHostels[idx].hostelId,
-            preferenceOrder: idx + 1,
-          })
-        );
-      }
 
       await histRepo.save(
         histRepo.create({
@@ -728,12 +715,18 @@ async function main() {
     }
   }
 
-  // ── SEATS: EXACTLY 8 MALE + 8 FEMALE AVAILABLE FRESH BEDS ──────────────────
-  console.log('Configuring exact fresh-allocation beds (8 Male + 8 Female)...');
+  // ── SEATS: EXACTLY 8 MALE + 8 FEMALE AVAILABLE FRESH BEDS & ALLOCATION ORDER ──
+  console.log('Configuring exact fresh-allocation beds (8 Male + 8 Female) & allocationOrder...');
   const maleH1 = hostelByName.get('allama iqbal hostel')!;
   const maleH2 = hostelByName.get('lal shahbaz hostel')!;
   const femH1 = hostelByName.get('marvi girls hostel')!;
   const femH2 = hostelByName.get('undergraduate (u.g) girls hostel')!;
+
+  const hRepo = AppDataSource.getRepository(Hostel);
+  await hRepo.update({ hostelId: maleH1.hostelId }, { allocationOrder: 1 });
+  await hRepo.update({ hostelId: maleH2.hostelId }, { allocationOrder: 2 });
+  await hRepo.update({ hostelId: femH1.hostelId }, { allocationOrder: 1 });
+  await hRepo.update({ hostelId: femH2.hostelId }, { allocationOrder: 2 });
 
   await setExactAvailableBeds('Male', [
     { hostel: maleH1, targetCount: 5 },

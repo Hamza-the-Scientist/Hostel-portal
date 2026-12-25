@@ -65,21 +65,6 @@ export class StudentController {
     }
   }
 
-  // New endpoint: Get merit result (e.g., CGPA and semester) for the logged-in student
-  static async getMeritResult(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const userId = req.user?.userId;
-      if (!userId) {
-        res.status(401).json({ message: 'Unauthorized' });
-        return;
-      }
-      const merit = await studentService.getMeritResult(userId);
-      res.json(merit);
-    } catch (error) {
-      next(error);
-    }
-  }
-
   static async getChallans(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = req.user?.userId;

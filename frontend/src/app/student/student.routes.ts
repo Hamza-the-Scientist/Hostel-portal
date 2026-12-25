@@ -36,8 +36,8 @@ export const STUDENT_ROUTES: Routes = [
       },
       {
         path: 'merit-result',
-        loadComponent: () =>
-          import('./merit-result/merit-result.component').then((m) => m.MeritResultComponent),
+        redirectTo: 'dashboard',
+        pathMatch: 'full',
       },
       {
         path: 'challans',

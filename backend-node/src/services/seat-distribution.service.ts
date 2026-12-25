@@ -13,6 +13,7 @@ import { HostelDistributionRun } from '../entities/HostelDistributionRun';
 import { HostelDistrictQuota } from '../entities/HostelDistrictQuota';
 import { EligibilityService } from './eligibility.service';
 import { calculateDistrictQuotas } from './seat-distribution-formula';
+import { withAllocationLock } from '../utils/allocation-lock';
 
 const COUNTED_STATUSES = new Set<string>([
   ApplicationStatus.UnderProcess,
@@ -115,10 +116,10 @@ export class SeatDistributionService {
       this.getHostelCapacity(hostel.hostelId, roundNumber),
       AppDataSource.getRepository(Application)
         .createQueryBuilder('app')
-        .innerJoinAndSelect('app.preferences', 'pref', 'pref.hostelId = :hostelId', { hostelId: hostel.hostelId })
         .innerJoinAndSelect('app.student', 'st')
         .leftJoinAndSelect('st.district', 'dist')
         .where('app.academicYear = :academicYear', { academicYear })
+        .andWhere('LOWER(TRIM(st.gender)) = LOWER(TRIM(:hGender))', { hGender: hostel.gender })
         .getMany(),
       AppDataSource.getRepository(HostelDistrictQuota).find({
         where: { hostelId: hostel.hostelId, academicYear, roundNumber },
@@ -278,11 +279,10 @@ export class SeatDistributionService {
     const [hostels, allApps, settings] = await Promise.all([
       AppDataSource.getRepository(Hostel).find({
         where: { isActive: true, isDeleted: false },
-        order: { name: 'ASC' },
+        order: { allocationOrder: 'ASC', hostelId: 'ASC' },
       }),
       AppDataSource.getRepository(Application).find({
         where: { academicYear },
-        relations: ['preferences'],
       }),
       AppDataSource.getRepository(AdminSettings).findOne({ where: {} }),
     ]);
@@ -314,28 +314,14 @@ export class SeatDistributionService {
           continue;
         }
         if (COUNTED_STATUSES.has(app.status)) {
-          const prefs = app.preferences || [];
-          let anyElig = false;
-          for (const p of prefs) {
-            if (await EligibilityService.checkEligibility(app.studentId, p.hostelId)) {
-              anyElig = true;
-              break;
-            }
-          }
-          if (anyElig) feeVerifiedCounted++;
+          const cands = await EligibilityService.getCandidateHostels(app.studentId);
+          if (cands.length > 0) feeVerifiedCounted++;
           else blockedByRule++;
         }
       } else {
         if (app.status === ApplicationStatus.Waitlisted) {
-          const prefs = app.preferences || [];
-          let anyElig = false;
-          for (const p of prefs) {
-            if (await EligibilityService.checkEligibility(app.studentId, p.hostelId)) {
-              anyElig = true;
-              break;
-            }
-          }
-          if (anyElig) feeVerifiedCounted++;
+          const cands = await EligibilityService.getCandidateHostels(app.studentId);
+          if (cands.length > 0) feeVerifiedCounted++;
           else blockedByRule++;
         }
       }
@@ -383,6 +369,13 @@ export class SeatDistributionService {
 
   /** POST /api/admin/seat-distribution/distribute */
   static async distribute(
+    body: { hostelId?: number; all?: boolean; academicYear?: string; roundNumber?: number },
+    actor: DistributionActor
+  ) {
+    return withAllocationLock(() => this.distributeUnlocked(body, actor));
+  }
+
+  private static async distributeUnlocked(
     body: { hostelId?: number; all?: boolean; academicYear?: string; roundNumber?: number },
     actor: DistributionActor
   ) {

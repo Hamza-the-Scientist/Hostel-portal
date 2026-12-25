@@ -72,6 +72,10 @@ router.post('/merit/rounds/:roundId/publish', AdminController.publishMeritRound)
 router.post('/merit/rounds/:roundId/unpublish', AdminController.unpublishMeritRound);
 router.get('/allocation/compliance-check', AdminController.runComplianceCheck);
 
+router.get('/config', AdminController.getAdminConfig);
+router.get('/merit/reset/preview', AdminController.previewCycleReset);
+router.post('/merit/reset', AdminController.executeCycleReset);
+
 router.get('/seat-distribution/summary', AdminController.getSeatDistributionSummary);
 router.get('/seat-distribution/preview', AdminController.getSeatDistributionPreview);
 router.post('/seat-distribution/distribute', AdminController.distributeSeats);

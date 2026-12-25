@@ -406,6 +406,98 @@ export class EligibilityService {
     return this.evaluateAllHostels(studentId);
   }
 
+  /**
+   * Pure candidate-hostel filter & sorter (used by getCandidateHostels and unit tests).
+   * Filters to same gender, orders by allocationOrder ASC then hostelId ASC,
+   * keeping only hostels where evaluateRulesSync() returns eligible: true.
+   */
+  static filterCandidateHostelsSync(params: {
+    student: EvalStudentInput;
+    hostels: Array<EvalHostelInput & { allocationOrder?: number }>;
+    districtRules: EvalDistrictRuleInput[];
+    categoryRules: EvalCategoryRuleInput[];
+    legacyRules?: Array<Pick<EligibilityRule, 'ruleType' | 'mode' | 'values' | 'isActive'> & { hostelId?: number | null }>;
+  }): {
+    sameGenderCount: number;
+    candidates: Array<EvalHostelInput & { allocationOrder: number }>;
+    reasons: string[];
+  } {
+    const { student, hostels, districtRules, categoryRules, legacyRules = [] } = params;
+    const sameGender = hostels
+      .filter((h) => (h.gender || '').trim().toLowerCase() === (student.gender || '').trim().toLowerCase())
+      .map((h) => ({ ...h, allocationOrder: Number(h.allocationOrder ?? h.hostelId) }))
+      .sort((a, b) => a.allocationOrder - b.allocationOrder || a.hostelId - b.hostelId);
+
+    const candidates: Array<EvalHostelInput & { allocationOrder: number }> = [];
+    const reasons: string[] = [];
+
+    for (const h of sameGender) {
+      const hLegacy = legacyRules.filter((lr) => lr.hostelId === h.hostelId);
+      const ev = evaluateRulesSync({
+        student,
+        hostel: { hostelId: h.hostelId, name: h.name, gender: h.gender },
+        districtRules,
+        categoryRules,
+        legacyRules: hLegacy,
+      });
+      if (ev.eligible) {
+        candidates.push(h);
+      } else {
+        for (const r of ev.reasons) {
+          if (!reasons.includes(r)) reasons.push(r);
+        }
+      }
+    }
+
+    return { sameGenderCount: sameGender.length, candidates, reasons };
+  }
+
+  /**
+   * Single shared function used everywhere:
+   * Active hostels with the same gender as the student, ordered by allocationOrder ASC then hostelId ASC,
+   * keeping only those where EligibilityService.evaluate(student, hostel).eligible is true.
+   */
+  static async getCandidateHostelsDetailed(studentId: number): Promise<{
+    sameGenderCount: number;
+    candidates: Hostel[];
+    reasons: string[];
+  }> {
+    const [studentInput, hostels, districtRules, categoryRules, allLegacyRules] = await Promise.all([
+      this.buildEvalStudentInput(studentId),
+      AppDataSource.getRepository(Hostel).find({
+        where: { isActive: true, isDeleted: false },
+        order: { allocationOrder: 'ASC', hostelId: 'ASC' },
+      }),
+      AppDataSource.getRepository(DistrictRule).find({ where: { isActive: true } }),
+      AppDataSource.getRepository(CategoryRule).find({ where: { isActive: true } }),
+      AppDataSource.getRepository(EligibilityRule).find({ where: { isActive: true } }),
+    ]);
+
+    if (!studentInput) {
+      return { sameGenderCount: 0, candidates: [], reasons: ['Student profile not found.'] };
+    }
+
+    const res = this.filterCandidateHostelsSync({
+      student: studentInput,
+      hostels,
+      districtRules,
+      categoryRules,
+      legacyRules: allLegacyRules,
+    });
+
+    const hostelMap = new Map(hostels.map((h) => [h.hostelId, h]));
+    return {
+      sameGenderCount: res.sameGenderCount,
+      candidates: res.candidates.map((c) => hostelMap.get(c.hostelId)!).filter(Boolean),
+      reasons: res.reasons,
+    };
+  }
+
+  static async getCandidateHostels(studentId: number): Promise<Hostel[]> {
+    const res = await this.getCandidateHostelsDetailed(studentId);
+    return res.candidates;
+  }
+
   static async getDistricts(): Promise<string[]> {
     const districts = await AppDataSource.getRepository(District).find({ order: { name: 'ASC' } });
     return districts.map((d) => d.name);

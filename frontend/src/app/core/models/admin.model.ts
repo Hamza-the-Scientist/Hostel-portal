@@ -401,6 +401,7 @@ export interface ApplicationDetailDto {
     province: string;
   };
   preferences: ApplicationPreferenceDto[];
+  eligibleHostels?: Array<{ hostelId: number; hostelName: string; eligible: boolean; reason: string }>;
   processingFee: {
     feeId: number | null;
     amount: number;

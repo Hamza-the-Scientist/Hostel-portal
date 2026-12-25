@@ -582,4 +582,13 @@ export async function ensureSchema(): Promise<void> {
       KEY \`IDX_pme_cnic\` (\`Cnic\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+
+  // ── Hostels.AllocationOrder migration ───────────────────────────────────
+  const hOrderCol: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Hostels' AND COLUMN_NAME = 'AllocationOrder'`
+  );
+  if (hOrderCol.length === 0) {
+    await AppDataSource.query(`ALTER TABLE \`Hostels\` ADD COLUMN \`AllocationOrder\` INT NOT NULL DEFAULT 0`);
+    await AppDataSource.query(`UPDATE \`Hostels\` SET \`AllocationOrder\` = \`HostelId\` WHERE \`AllocationOrder\` = 0`);
+  }
 }

@@ -113,6 +113,16 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
             >
               Unpublish
             </button>
+
+            <button
+              *ngIf="demoResetEnabled()"
+              type="button"
+              class="btn-danger-outline"
+              [disabled]="acting()"
+              (click)="openResetModal()"
+            >
+              Reset
+            </button>
           </div>
           <div class="pub-meta-row" *ngIf="publishedInfo() as pi">
             <span class="pub-badge">Published v{{ pi.version }} on {{ pi.publishedAt | date:'mediumDate' }}</span>
@@ -269,7 +279,6 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
                 <th>Dept / District</th>
                 <th>Category</th>
                 <th>CPN</th>
-                <th>Preferences</th>
                 <th>Allocated Hostel / Room</th>
                 <th>Status</th>
               </tr>
@@ -308,11 +317,6 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
                 <td>
                   <span *ngIf="r.meritScore !== null" class="bold">{{ r.meritScore | number:'1.2-2' }}</span>
                   <span *ngIf="r.meritScore === null" class="warn-txt">CPN missing</span>
-                </td>
-                <td class="sub">
-                  <span *ngFor="let p of r.preferences; let last = last">
-                    {{ p.hostelName }}<span *ngIf="!last"> &rarr; </span>
-                  </span>
                 </td>
                 <td>
                   <div *ngIf="r.allocatedHostelName" class="bold green-txt">{{ r.allocatedHostelName }}</div>
@@ -503,6 +507,86 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
           </div>
         </div>
       </div>
+
+      <!-- Cycle Reset Modal -->
+      <div class="modal-backdrop" *ngIf="resetModalOpen()">
+        <div class="modal-card modal-wide">
+          <h3>Reset merit list and new-student allocation</h3>
+          <p class="pub-warn-box">
+            &#9888; This resets the current admission cycle ({{ academicYear() }}) so the merit &amp; allocation demo can be re-run cleanly.
+          </p>
+
+          <div class="reset-modes">
+            <label class="mode-option">
+              <input type="radio" name="resetMode" value="merit_only" [(ngModel)]="resetMode" (change)="loadResetPreview()" />
+              <div>
+                <strong>Merit &amp; allocation only</strong>
+                <div class="sub">Keeps verified Rs. 100 applications &amp; challans; reverts them to Under Process, removes allocations/quotas/rounds, and frees beds.</div>
+              </div>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="resetMode" value="new_applicants_all" [(ngModel)]="resetMode" (change)="loadResetPreview()" />
+              <div>
+                <strong>New applicants, everything</strong>
+                <div class="sub">Does everything above plus deletes scoped Fresh applications &amp; Rs. 100 challans so students return to Ready to Apply.</div>
+              </div>
+            </label>
+          </div>
+
+          <div class="sub" *ngIf="resetPreviewLoading()">Calculating reset impact...</div>
+
+          <div class="table-wrapper" *ngIf="!resetPreviewLoading() && resetPreview() as rp">
+            <table class="sd-table">
+              <thead>
+                <tr><th>Item</th><th>Count</th><th>Item</th><th>Count</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Applications Reverted</td><td class="bold">{{ rp.applicationsReverted }}</td>
+                  <td>Applications Deleted</td><td class="bold">{{ rp.applicationsDeleted }}</td>
+                </tr>
+                <tr>
+                  <td>Allocations Removed</td><td class="bold">{{ rp.allocationsRemoved }}</td>
+                  <td>Cycle Residents Removed</td><td class="bold">{{ rp.cycleResidentsRemoved }}</td>
+                </tr>
+                <tr>
+                  <td>Challans Removed</td><td class="bold">{{ rp.challansRemoved }}</td>
+                  <td>Slip Files Removed</td><td class="bold">{{ rp.slipFilesRemoved }}</td>
+                </tr>
+                <tr>
+                  <td>Beds Freed</td><td class="bold">{{ rp.bedsFreed }}</td>
+                  <td>Merit / Quota Rows</td><td class="bold">{{ rp.meritRowsRemoved }} / {{ rp.quotaRowsRemoved }}</td>
+                </tr>
+                <tr>
+                  <td>Rounds / Published Lists</td><td class="bold">{{ rp.roundsRemoved }} / {{ rp.publishedListsRemoved }}</td>
+                  <td>Notifications Removed</td><td class="bold">{{ rp.notificationsRemoved }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="safe-box">
+            <strong>Kept safe:</strong> User accounts, student profiles, SUH-1 forms, uploaded student documents, legacy residents, hostels/rooms/beds, eligibility &amp; district/category rules, AdminSettings, and AuditLogs.
+          </div>
+
+          <div class="reset-confirm-field">
+            <label for="reset-confirm-input">Type <code>RESET</code> to confirm</label>
+            <input id="reset-confirm-input" type="text" [(ngModel)]="resetConfirmText" placeholder="RESET" />
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn-outline" [disabled]="acting()" (click)="resetModalOpen.set(false)">Cancel</button>
+            <button
+              type="button"
+              class="btn-danger"
+              [disabled]="acting() || resetPreviewLoading() || !resetPreview() || resetConfirmText !== 'RESET'"
+              (click)="confirmReset()"
+            >
+              {{ acting() ? 'Resetting...' : 'Reset Cycle' }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
   styles: [`
@@ -520,6 +604,13 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
     .btn-gold { background: #D4AF37; color: #013828; border: none; border-radius: 8px; padding: 0.5rem 0.95rem; font-weight: 800; cursor: pointer; }
     .btn-outline { background: #fff; color: #015C3A; border: 1.5px solid #015C3A; border-radius: 8px; padding: 0.45rem 0.9rem; font-weight: 700; cursor: pointer; text-decoration: none; }
     .btn-outline.sm { padding: 0.3rem 0.7rem; font-size: 0.8rem; }
+    .btn-danger-outline { background: #fff; color: #b91c1c; border: 1.5px solid #dc2626; border-radius: 8px; padding: 0.45rem 0.9rem; font-weight: 700; cursor: pointer; }
+    .btn-danger { background: #dc2626; color: #fff; border: none; border-radius: 8px; padding: 0.5rem 1rem; font-weight: 700; cursor: pointer; }
+    .reset-modes { display: flex; flex-direction: column; gap: 0.55rem; }
+    .mode-option { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.65rem 0.8rem; border: 1px solid #cbd5e1; border-radius: 10px; cursor: pointer; }
+    .safe-box { background: #f0fdf4; border: 1px solid #86efac; color: #166534; border-radius: 8px; padding: 0.65rem 0.85rem; font-size: 0.83rem; }
+    .reset-confirm-field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.86rem; font-weight: 700; color: #0f172a; }
+    .reset-confirm-field input { padding: 0.5rem 0.75rem; border: 1.5px solid #cbd5e1; border-radius: 8px; font-weight: 700; }
     .btn-disabled-pub { background: #e2e8f0; color: #64748b; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.45rem 0.9rem; font-weight: 700; cursor: not-allowed; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
 
@@ -635,6 +726,12 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
   readonly needsSeatDistribution = signal(false);
   readonly countdownText = signal('');
   readonly confirmState = signal<{ key: 'eligibility' | 'merit' | 'allocate'; title: string; message: string } | null>(null);
+  readonly demoResetEnabled = signal(false);
+  readonly resetModalOpen = signal(false);
+  readonly resetPreviewLoading = signal(false);
+  readonly resetPreview = signal<any>(null);
+  resetMode: 'merit_only' | 'new_applicants_all' = 'merit_only';
+  resetConfirmText = '';
 
   filters = { hostelId: '', district: '', gender: 'all', status: 'all', search: '' };
   private timerHandle: any = null;
@@ -660,6 +757,10 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit() {
+    this.admin.getAdminConfig().subscribe({
+      next: (cfg) => this.demoResetEnabled.set(Boolean(cfg?.demoResetEnabled)),
+      error: () => this.demoResetEnabled.set(false),
+    });
     this.loadHostels();
     this.loadResults();
     this.checkCompliance();
@@ -942,6 +1043,47 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
         error: (err) => {
           this.confirmUnpublishOpen.set(false);
           this.snack.open(err?.error?.message || 'Unpublish failed', 'Close', { duration: 4000 });
+        },
+      });
+  }
+
+  openResetModal() {
+    this.resetMode = 'merit_only';
+    this.resetConfirmText = '';
+    this.resetModalOpen.set(true);
+    this.loadResetPreview();
+  }
+
+  loadResetPreview() {
+    this.resetPreviewLoading.set(true);
+    this.admin
+      .previewCycleReset(this.resetMode)
+      .pipe(finalize(() => this.resetPreviewLoading.set(false)))
+      .subscribe({
+        next: (res) => this.resetPreview.set(res),
+        error: (err) => {
+          this.resetPreview.set(null);
+          this.snack.open(err?.error?.message || 'Failed to load reset preview', 'Close', { duration: 4000 });
+        },
+      });
+  }
+
+  confirmReset() {
+    this.acting.set(true);
+    this.admin
+      .executeCycleReset(this.resetMode, this.resetConfirmText)
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.resetModalOpen.set(false);
+          const appCount = this.resetMode === 'merit_only' ? `${res.applicationsReverted} applications back to Under Process` : `${res.applicationsDeleted} applications deleted`;
+          this.snack.open(`${appCount}, ${res.allocationsRemoved} allocations removed, ${res.bedsFreed} beds freed`, 'Close', { duration: 5000 });
+          this.selectedRoundNumber.set(1);
+          this.loadResults();
+          this.checkCompliance();
+        },
+        error: (err) => {
+          this.snack.open(err?.error?.message || 'Reset failed', 'Close', { duration: 5000 });
         },
       });
   }

@@ -7,6 +7,7 @@ import { AuditLog } from '../entities/AuditLog';
 import { MeritResult } from '../entities/MeritResult';
 import { PublishedMeritEntry } from '../entities/PublishedMeritEntry';
 import { PublishedMeritList } from '../entities/PublishedMeritList';
+import { withAllocationLock } from '../utils/allocation-lock';
 
 export interface PublicMeritRowDto {
   sr: number;
@@ -160,6 +161,14 @@ export class PublishedMeritService {
     maskCnic: boolean,
     actor: { userId: number; ipAddress?: string }
   ) {
+    return withAllocationLock(() => this.publishRoundUnlocked(roundId, maskCnic, actor));
+  }
+
+  private static async publishRoundUnlocked(
+    roundId: number,
+    maskCnic: boolean,
+    actor: { userId: number; ipAddress?: string }
+  ) {
     const round = await AppDataSource.getRepository(AllocationRound).findOne({ where: { roundId } });
     if (!round) throw { status: 404, message: 'Allocation round not found.' };
     if (round.status !== 'Allocated' && round.status !== 'Closed') {
@@ -247,6 +256,13 @@ export class PublishedMeritService {
   }
 
   static async unpublishRound(
+    roundId: number,
+    actor: { userId: number; ipAddress?: string }
+  ) {
+    return withAllocationLock(() => this.unpublishRoundUnlocked(roundId, actor));
+  }
+
+  private static async unpublishRoundUnlocked(
     roundId: number,
     actor: { userId: number; ipAddress?: string }
   ) {

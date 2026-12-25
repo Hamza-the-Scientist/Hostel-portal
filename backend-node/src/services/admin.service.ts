@@ -424,6 +424,7 @@ export class AdminService {
         wardenName: h.warden || '',
         wardenPhone: h.wardenPhone || '',
         wardenEmail: h.wardenEmail || '',
+        allocationOrder: h.allocationOrder ?? h.hostelId,
         totalRooms,
         allotedRooms,
         availableRooms,
@@ -446,6 +447,7 @@ export class AdminService {
     wardenName?: string;
     wardenPhone?: string;
     wardenEmail?: string;
+    allocationOrder?: number;
     totalRooms?: number;
     amenities?: string[];
     images?: string[];
@@ -491,6 +493,7 @@ export class AdminService {
         warden: (body.wardenName || '').trim() || null,
         wardenPhone: (body.wardenPhone || '').trim() || null,
         wardenEmail: cleanEmail || null,
+        allocationOrder: body.allocationOrder !== undefined ? Math.max(1, Math.floor(Number(body.allocationOrder) || 1)) : 1,
         totalCapacity: desiredRooms,
         isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
         isDeleted: false,
@@ -558,6 +561,7 @@ export class AdminService {
       wardenName?: string;
       wardenPhone?: string;
       wardenEmail?: string;
+      allocationOrder?: number;
       amenities?: string[];
       images?: string[];
       isActive?: boolean;
@@ -636,6 +640,10 @@ export class AdminService {
       if (body.wardenName !== undefined) hostel.warden = (body.wardenName || '').trim() || null;
       if (body.wardenPhone !== undefined) hostel.wardenPhone = (body.wardenPhone || '').trim() || null;
       if (body.wardenEmail !== undefined) hostel.wardenEmail = cleanEmail || null;
+      if (body.allocationOrder !== undefined) {
+        const ord = Math.floor(Number(body.allocationOrder));
+        if (!isNaN(ord) && ord >= 1) hostel.allocationOrder = ord;
+      }
 
       // Sync totalRooms with actual Rooms + Beds tables
       const currentRooms = await rRepo
@@ -1508,11 +1516,22 @@ export class AdminService {
       throw { status: 404, message: 'Application not found' };
     }
 
-    const [fee, history, settings] = await Promise.all([
+    const [fee, history, settings, evalAll] = await Promise.all([
       this.feeRepo.findOne({ where: { applicationId } }),
       this.historyRepo.find({ where: { applicationId }, order: { createdAt: 'DESC' } }),
       this.getOrCreateSettings(),
+      EligibilityService.evaluateAllHostels(app.studentId),
     ]);
+
+    const sGender = (app.student?.gender || '').trim().toLowerCase();
+    const eligibleHostels = (evalAll.hostels || [])
+      .filter((h: any) => (h.gender || '').trim().toLowerCase() === sGender)
+      .map((h: any) => ({
+        hostelId: h.hostelId,
+        hostelName: h.name,
+        eligible: Boolean(h.eligible),
+        reason: h.eligible ? 'Eligible' : (h.reasons?.[0] || h.eligibilityReason || 'Not eligible'),
+      }));
 
     const preferences = (app.preferences || [])
       .slice()
@@ -1563,6 +1582,7 @@ export class AdminService {
         province: app.student?.district?.province || 'Sindh',
       },
       preferences,
+      eligibleHostels,
       processingFee: fee
         ? {
             feeId: fee.feeId,

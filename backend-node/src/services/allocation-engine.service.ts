@@ -21,6 +21,7 @@ import { StudentDocument } from '../entities/StudentDocument';
 import { transition } from './application-transition.service';
 import { EligibilityService } from './eligibility.service';
 import { universityVerificationService } from './university-verification.service';
+import { withAllocationLock } from '../utils/allocation-lock';
 
 export interface EngineActor {
   userId: number;
@@ -261,6 +262,10 @@ export class AllocationEngineService {
 
   // ── STAGE 1 & STAGE 4: Run Eligibility Check (Pre-Allocation OR Post-Deadline Close) ──
   static async runEligibilityCheck(actor: EngineActor, requestedRoundNumber?: number) {
+    return withAllocationLock(() => this.runEligibilityCheckUnlocked(actor, requestedRoundNumber));
+  }
+
+  private static async runEligibilityCheckUnlocked(actor: EngineActor, requestedRoundNumber?: number) {
     const academicYear = await this.getCurrentCycleLabel();
     const { currentRound } = await this.getOrEnsureRounds(academicYear, requestedRoundNumber);
 
@@ -442,18 +447,9 @@ export class AllocationEngineService {
       await mrRepo.delete({ academicYear, roundNumber: currentRound.roundNumber });
 
       for (const app of poolApps) {
-        const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
-        let anyElig = false;
-        const reasons: string[] = [];
-
-        for (const p of prefs) {
-          const ev = await EligibilityService.evaluate(app.studentId, p.hostelId);
-          if (ev.eligible) {
-            anyElig = true;
-          } else {
-            reasons.push(...ev.reasons);
-          }
-        }
+        const cand = await EligibilityService.getCandidateHostelsDetailed(app.studentId);
+        const anyElig = cand.candidates.length > 0;
+        const reasons = cand.reasons;
 
         if (anyElig) {
           eligibleCount++;
@@ -539,6 +535,10 @@ export class AllocationEngineService {
 
   // ── STAGE 2: Generate Merit List ───────────────────────────────────────────
   static async generateMeritList(actor: EngineActor, requestedRoundNumber?: number) {
+    return withAllocationLock(() => this.generateMeritListUnlocked(actor, requestedRoundNumber));
+  }
+
+  private static async generateMeritListUnlocked(actor: EngineActor, requestedRoundNumber?: number) {
     const academicYear = await this.getCurrentCycleLabel();
     const { currentRound } = await this.getOrEnsureRounds(academicYear, requestedRoundNumber);
 
@@ -603,19 +603,10 @@ export class AllocationEngineService {
 
       let eligible = false;
       let ineligibleReason: string | null = null;
-      const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
-      const collectedReasons: string[] = [];
-      for (const p of prefs) {
-        const evalRes = await EligibilityService.evaluate(app.studentId, p.hostelId);
-        if (evalRes.eligible) {
-          eligible = true;
-          break;
-        } else {
-          collectedReasons.push(...evalRes.reasons);
-        }
-      }
+      const cand = await EligibilityService.getCandidateHostelsDetailed(app.studentId);
+      eligible = cand.candidates.length > 0;
       if (!eligible) {
-        ineligibleReason = collectedReasons[0] || 'Not eligible for any selected hostel';
+        ineligibleReason = cand.reasons[0] || 'Not eligible for any active hostel';
       } else if (cpn === null) {
         eligible = false;
         ineligibleReason = 'CPN missing';
@@ -725,6 +716,10 @@ export class AllocationEngineService {
 
   // ── STAGE 3: Allocate Rooms ────────────────────────────────────────────────
   static async allocateRooms(actor: EngineActor, requestedRoundNumber?: number): Promise<AllocationRunSummary> {
+    return withAllocationLock(() => this.allocateRoomsUnlocked(actor, requestedRoundNumber));
+  }
+
+  private static async allocateRoomsUnlocked(actor: EngineActor, requestedRoundNumber?: number): Promise<AllocationRunSummary> {
     const academicYear = await this.getCurrentCycleLabel();
     const { currentRound } = await this.getOrEnsureRounds(academicYear, requestedRoundNumber);
 
@@ -858,9 +853,9 @@ export class AllocationEngineService {
       const neededHostelIds = new Set<number>();
       for (const app of orderedApps) {
         if (allocatedStudentIds.has(app.studentId)) continue;
-        for (const pref of app.preferences || []) {
-          const ev = await EligibilityService.evaluate(app.studentId, pref.hostelId);
-          if (ev.eligible) neededHostelIds.add(pref.hostelId);
+        const cands = await EligibilityService.getCandidateHostels(app.studentId);
+        for (const h of cands) {
+          neededHostelIds.add(h.hostelId);
         }
       }
       for (const hid of neededHostelIds) {
@@ -959,23 +954,20 @@ export class AllocationEngineService {
         );
       };
 
-      // Pass 1: District quotas + initial open pool
+      // Pass 1: District quotas + initial open pool (walk getCandidateHostels in allocationOrder)
       const pass2Apps: Application[] = [];
       for (const app of orderedApps) {
         if (allocatedStudentIds.has(app.studentId)) continue;
 
-        const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
+        const candidateHostels = await EligibilityService.getCandidateHostels(app.studentId);
         const resolvedDist = await EligibilityService.resolveStudentDistrict(app.student);
         const distId = resolvedDist?.districtId ?? null;
         let matchedBed: Bed | null = null;
         let matchedHostelId: number | null = null;
         let usedQuotaRow: HostelDistrictQuota | null = null;
 
-        for (const pref of prefs) {
-          const hid = pref.hostelId;
-          const ev = await EligibilityService.evaluate(app.studentId, hid);
-          if (!ev.eligible) continue;
-
+        for (const ch of candidateHostels) {
+          const hid = ch.hostelId;
           const availList = availableBedsByHostel.get(hid) || [];
           if (availList.length === 0) continue;
 
@@ -1018,15 +1010,12 @@ export class AllocationEngineService {
       for (const app of pass2Apps) {
         if (allocatedStudentIds.has(app.studentId)) continue;
 
-        const prefs = (app.preferences || []).slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder);
+        const candidateHostels = await EligibilityService.getCandidateHostels(app.studentId);
         let matchedBed: Bed | null = null;
         let matchedHostelId: number | null = null;
 
-        for (const pref of prefs) {
-          const hid = pref.hostelId;
-          const ev = await EligibilityService.evaluate(app.studentId, hid);
-          if (!ev.eligible) continue;
-
+        for (const ch of candidateHostels) {
+          const hid = ch.hostelId;
           const availList = availableBedsByHostel.get(hid) || [];
           if (availList.length === 0) continue;
 
@@ -1399,10 +1388,13 @@ export class AllocationEngineService {
     for (const alloc of activeAllocs) {
       const hid = alloc.bed?.room?.floor?.block?.hostelId;
       const hName = alloc.bed?.room?.floor?.block?.hostel?.name || `Hostel #${hid}`;
+      const hGender = (alloc.bed?.room?.floor?.block?.hostel?.gender || '').trim().toLowerCase();
+      const sGender = (alloc.student?.gender || '').trim().toLowerCase();
       if (!hid || !alloc.studentId) continue;
       checkedCount++;
       const res = await EligibilityService.evaluate(alloc.studentId, hid);
-      if (!res.eligible) {
+      const genderMismatch = hGender !== sGender;
+      if (!res.eligible || genderMismatch) {
         violations.push({
           studentId: alloc.studentId,
           studentName: `${alloc.student?.user?.firstName || ''} ${alloc.student?.user?.lastName || ''}`.trim() || 'Student',
@@ -1410,7 +1402,9 @@ export class AllocationEngineService {
           hostelId: hid,
           hostel: hName,
           source: 'Allocation',
-          reason: res.reasons[0] || 'Ineligible under current rules',
+          reason: genderMismatch
+            ? `Gender mismatch (${alloc.student?.gender} student in ${alloc.bed?.room?.floor?.block?.hostel?.gender} hostel)`
+            : res.reasons[0] || 'Ineligible under current rules',
         });
       }
     }
@@ -1421,8 +1415,6 @@ export class AllocationEngineService {
         .createQueryBuilder('app')
         .leftJoinAndSelect('app.student', 'st')
         .leftJoinAndSelect('st.user', 'u')
-        .leftJoinAndSelect('app.preferences', 'prefs')
-        .leftJoinAndSelect('prefs.hostel', 'h')
         .where('app.applicationId IN (:...appIds)', { appIds })
         .getMany();
       const appMap = new Map(meritApps.map((a) => [a.applicationId, a]));
@@ -1431,26 +1423,16 @@ export class AllocationEngineService {
         const app = appMap.get(mr.applicationId);
         if (!app) continue;
         checkedCount++;
-        const prefs = app.preferences || [];
-        let anyOk = false;
-        const reasons: string[] = [];
-        for (const p of prefs) {
-          const res = await EligibilityService.evaluate(app.studentId, p.hostelId);
-          if (res.eligible) {
-            anyOk = true;
-            break;
-          }
-          reasons.push(...res.reasons);
-        }
-        if (!anyOk && prefs.length > 0) {
+        const cand = await EligibilityService.getCandidateHostelsDetailed(app.studentId);
+        if (cand.candidates.length === 0) {
           violations.push({
             studentId: app.studentId,
             studentName: `${app.student?.user?.firstName || ''} ${app.student?.user?.lastName || ''}`.trim() || 'Student',
             rollNumber: app.student?.registrationNumber || '',
-            hostelId: prefs[0].hostelId,
-            hostel: prefs[0].hostel?.name || `Hostel #${prefs[0].hostelId}`,
+            hostelId: 0,
+            hostel: 'No eligible hostel',
             source: 'MeritList',
-            reason: reasons[0] || 'Ineligible under current rules',
+            reason: cand.reasons[0] || 'Ineligible under current rules',
           });
         }
       }

@@ -23,6 +23,9 @@ export class Hostel {
   @Column({ name: 'TotalCapacity', type: 'int', default: 0 })
   totalCapacity!: number;
 
+  @Column({ name: 'AllocationOrder', type: 'int', default: 1 })
+  allocationOrder!: number;
+
   @Column({ name: 'Address', type: 'text', nullable: true })
   address!: string | null;
 

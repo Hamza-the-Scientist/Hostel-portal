@@ -5,7 +5,7 @@ import { CommonModule, DecimalPipe } from '@angular/common';
 import { forkJoin, of, catchError } from 'rxjs';
 import { ResidencyService, StudentResidencyDto } from '../residency.service';
 import { ApplicationWorkflowService, ApplicationDto } from '../application-workflow.service';
-import { MeritService, MeritResultDto } from '../merit-result/merit.service';
+import { StudentProfileDto, StudentProfileService } from '../student-profile.service';
 import { AuthService } from '../../core/auth.service';
 import { ResidentDashboardComponent } from './resident-dashboard/resident-dashboard.component';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
@@ -22,7 +22,7 @@ import { StudentJourneyService } from '../student-journey.service';
 export class DashboardComponent implements OnInit {
   private residencyService = inject(ResidencyService);
   private applicationService = inject(ApplicationWorkflowService);
-  private meritService = inject(MeritService);
+  private profileService = inject(StudentProfileService);
   private authService = inject(AuthService);
   readonly journeyService = inject(StudentJourneyService);
 
@@ -31,7 +31,7 @@ export class DashboardComponent implements OnInit {
 
   readonly residency = signal<StudentResidencyDto | null>(null);
   readonly application = signal<ApplicationDto | null>(null);
-  readonly meritResult = signal<MeritResultDto | null>(null);
+  readonly studentProfile = signal<StudentProfileDto | null>(null);
 
   // Time aware greeting
   readonly greetingTime = computed(() => {
@@ -53,7 +53,7 @@ export class DashboardComponent implements OnInit {
   readonly cardAppStatus = computed(() => {
     const res = this.residency();
     const app = this.application();
-    const merit = this.meritResult();
+    const j = this.journeyService.journey();
 
     if (res?.isExistingResident) {
       return {
@@ -64,12 +64,21 @@ export class DashboardComponent implements OnInit {
       };
     }
 
-    if (merit?.allocationStatus === 'Allocated') {
+    if (j?.application?.allocation?.hostelName) {
       return {
         title: 'Application Status',
-        value: 'Room Allocated',
-        sub: merit.allocatedHostel || 'Allocation confirmed',
+        value: j.statusLabel || 'Room Allocated',
+        sub: j.application.allocation.hostelName,
         badgeClass: 'badge-success'
+      };
+    }
+
+    if (j?.statusLabel && j.application) {
+      return {
+        title: 'Application Status',
+        value: j.statusLabel,
+        sub: j.application.submittedAt ? `Submitted on ${new Date(j.application.submittedAt).toLocaleDateString()}` : 'In progress',
+        badgeClass: 'badge-info'
       };
     }
 
@@ -85,7 +94,7 @@ export class DashboardComponent implements OnInit {
     return {
       title: 'Application Status',
       value: 'Not Applied',
-      sub: 'Start application wizard below',
+      sub: 'Start application below',
       badgeClass: 'badge-warning'
     };
   });
@@ -93,8 +102,7 @@ export class DashboardComponent implements OnInit {
   // Card 2: Current Hostel
   readonly cardHostel = computed(() => {
     const res = this.residency();
-    const merit = this.meritResult();
-    const app = this.application();
+    const j = this.journeyService.journey();
 
     if (res?.isExistingResident) {
       return {
@@ -104,34 +112,25 @@ export class DashboardComponent implements OnInit {
       };
     }
 
-    if (merit?.allocatedHostel) {
+    if (j?.application?.allocation?.hostelName) {
       return {
         title: 'Allocated Hostel',
-        value: merit.allocatedHostel,
-        sub: 'Merit allocation'
-      };
-    }
-
-    if (app?.preferences && app.preferences.length > 0) {
-      const topPref = app.preferences[0]?.name;
-      return {
-        title: 'Hostel Preference',
-        value: topPref || 'Pending',
-        sub: '1st Choice Selected'
+        value: j.application.allocation.hostelName,
+        sub: 'System-allotted by merit & quota'
       };
     }
 
     return {
       title: 'Current Hostel',
       value: 'None Assigned',
-      sub: 'Application required'
+      sub: 'Allotted automatically after merit'
     };
   });
 
   // Card 3: Current Room
   readonly cardRoom = computed(() => {
     const res = this.residency();
-    const merit = this.meritResult();
+    const j = this.journeyService.journey();
 
     if (res?.isExistingResident) {
       return {
@@ -141,11 +140,11 @@ export class DashboardComponent implements OnInit {
       };
     }
 
-    if (merit?.allocatedRoom) {
+    if (j?.application?.allocation?.roomNumber) {
       return {
         title: 'Allocated Room',
-        value: `Room ${merit.allocatedRoom}`,
-        sub: merit.allocatedBed || 'Bed assigned'
+        value: `Room ${j.application.allocation.roomNumber}`,
+        sub: j.application.allocation.bedLabel || 'Bed assigned'
       };
     }
 
@@ -156,32 +155,32 @@ export class DashboardComponent implements OnInit {
     };
   });
 
-  // Card 4: Merit / CPN
+  // Card 4: CPN (Verified Record Only)
   readonly cardMerit = computed(() => {
-    const merit = this.meritResult();
+    const prof = this.studentProfile();
+    const cpn = prof?.verifiedInfo?.cpn;
 
-    if (merit) {
-      const rankText = merit.meritRank ? `#${merit.meritRank} Rank` : 'Scored';
+    if (cpn !== null && cpn !== undefined) {
       return {
-        title: 'Merit / CPN',
-        value: `CPN: ${merit.cpn.toFixed(1)}`,
-        sub: `${rankText} (${merit.allocationStatus || 'Processed'})`
+        title: 'CPN',
+        value: Number(cpn).toFixed(2),
+        sub: 'Verified University Record'
       };
     }
 
     return {
-      title: 'Merit / CPN',
-      value: 'Pending Run',
-      sub: 'Merit engine pending'
+      title: 'CPN',
+      value: '—',
+      sub: 'Verified University Record'
     };
   });
 
   readonly applicationSteps = [
     { title: 'Verify Identity', desc: 'Confirm your university registration and CNIC details.' },
-    { title: 'Check Eligibility', desc: 'System checks CGPA, semester, and district criteria.' },
-    { title: 'Pay Processing Fee', desc: 'Generate and pay a one-time processing fee challan.' },
-    { title: 'Select Preferences', desc: 'Rank your preferred hostels in order of priority.' },
-    { title: 'Submit & Wait', desc: 'Merit list is generated. Top candidates are allocated rooms.' },
+    { title: 'Complete SUH-1 Profile', desc: 'Fill in your form and upload required documents.' },
+    { title: 'Submit Application', desc: 'Submit once; hostels are allotted automatically by merit & quota.' },
+    { title: 'Pay Processing Fee', desc: 'Download and pay the Rs. 100 processing fee challan.' },
+    { title: 'Merit & Allotment', desc: 'Top eligible candidates are allotted rooms automatically.' },
   ];
 
   ngOnInit(): void {
@@ -195,12 +194,12 @@ export class DashboardComponent implements OnInit {
     forkJoin({
       residency: this.residencyService.getResidencyStatus().pipe(catchError(() => of(null))),
       application: this.applicationService.getActiveApplication().pipe(catchError(() => of(null))),
-      merit: this.meritService.getMeritResult().pipe(catchError(() => of(null)))
+      profile: this.profileService.getProfile().pipe(catchError(() => of(null)))
     }).subscribe({
-      next: ({ residency, application, merit }) => {
+      next: ({ residency, application, profile }) => {
         if (residency) this.residency.set(residency);
         if (application) this.application.set(application);
-        if (merit) this.meritResult.set(merit);
+        if (profile) this.studentProfile.set(profile);
         this.loading.set(false);
       },
       error: (err) => {

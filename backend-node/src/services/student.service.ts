@@ -27,6 +27,7 @@ import { Allocation } from '../entities/Allocation';
 import { generateChallanPdfBuffer, generateReceiptPdfBuffer } from './challan-pdf.service';
 import { generateResidentCardPdfBuffer } from './resident-card-pdf.service';
 import { Hostel } from '../entities/Hostel';
+import { MeritResult } from '../entities/MeritResult';
 import { UPLOAD_ROOT } from './student-documents.service';
 import {
   StudentDocumentsService,
@@ -889,11 +890,26 @@ export class StudentService {
       ineligibleReason = latestInelig?.reason || 'Your application does not meet current hostel eligibility rules.';
     }
 
+    const cand = await EligibilityService.getCandidateHostelsDetailed(student.studentId);
+    let waitlistRank: number | null = null;
+    if (app && app.status === ApplicationStatus.Waitlisted) {
+      const latestMr = await AppDataSource.getRepository(MeritResult).findOne({
+        where: { applicationId: app.applicationId, academicYear },
+        order: { meritResultId: 'DESC' },
+      });
+      waitlistRank = latestMr?.waitlistRank ?? null;
+    }
+
     return {
       statusKey: meta.key,
       statusLabel: meta.label,
       badgeColor: meta.badgeColor,
       ineligibleReason,
+      eligibility: {
+        eligible: cand.candidates.length > 0,
+        noHostelForGender: cand.sameGenderCount === 0,
+        reasons: cand.candidates.length === 0 ? cand.reasons : [],
+      },
       profile: profileCheck,
       application: app
         ? {
@@ -903,8 +919,8 @@ export class StudentService {
             statusLabel: getStatusMeta(app.status).label,
             submittedAt: app.submittedAt,
             confirmedAt: app.confirmedAt,
+            waitlistRank,
             allocation: activeAllocation,
-            preferences: sortedPrefs,
           }
         : null,
       steps,
@@ -935,8 +951,8 @@ export class StudentService {
     return EligibilityService.getEligibleHostelsForStudent(student.studentId);
   }
 
-  /** POST /api/students/application — Step 2 submit preferences as PendingConfirmation */
-  async submitApplication(userId: number, body: { hostelIds?: number[] }) {
+  /** POST /api/students/application — Submit application without hostel preferences (system auto-allots by merit & quota) */
+  async submitApplication(userId: number, _body: Record<string, any>) {
     const { student } = await this.loadStudentContext(userId);
     const profileCheck = await this.isProfileComplete(student.studentId);
     if (!profileCheck.complete) {
@@ -968,32 +984,23 @@ export class StudentService {
       throw { status: 409, message: 'You already have an application for this admission cycle.' };
     }
 
-    const rawIds = Array.isArray(body?.hostelIds) ? body.hostelIds : [];
-    const hostelIds = Array.from(new Set(rawIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)));
-    if (hostelIds.length === 0) {
-      throw { status: 400, message: 'Please select at least one eligible hostel.' };
+    // Evaluate against ALL active hostels of the student's gender (ignore any preferences in body)
+    const cand = await EligibilityService.getCandidateHostelsDetailed(student.studentId);
+    if (cand.sameGenderCount === 0) {
+      throw { status: 409, message: 'No active hostel is available for your gender.' };
     }
-
-    const allReasons: string[] = [];
-    for (const hId of hostelIds) {
-      const evalRes = await EligibilityService.evaluate(student.studentId, hId);
-      if (!evalRes.eligible) {
-        allReasons.push(...evalRes.reasons);
-      }
-    }
-    if (allReasons.length > 0) {
-      const uniqueReasons = Array.from(new Set(allReasons));
+    if (cand.candidates.length === 0) {
+      const uniqueReasons = Array.from(new Set(cand.reasons));
       throw {
         status: 403,
         code: 'NOT_ELIGIBLE',
-        message: uniqueReasons[0],
+        message: uniqueReasons[0] || 'You are not eligible for hostel accommodation.',
         reasons: uniqueReasons,
       };
     }
 
     await AppDataSource.transaction(async (manager) => {
       const aRepo = manager.getRepository(Application);
-      const pRepo = manager.getRepository(ApplicationHostelPreference);
       const hRepo = manager.getRepository(ApplicationStatusHistory);
       const nRepo = manager.getRepository(Notification);
 
@@ -1006,15 +1013,6 @@ export class StudentService {
       });
       await aRepo.save(app);
 
-      const prefs = hostelIds.map((hId, idx) =>
-        pRepo.create({
-          applicationId: app.applicationId,
-          hostelId: hId,
-          preferenceOrder: idx + 1,
-        })
-      );
-      await pRepo.save(prefs);
-
       const label = getStatusMeta(ApplicationStatus.PendingConfirmation).label;
       await hRepo.save(
         hRepo.create({
@@ -1023,7 +1021,7 @@ export class StudentService {
           adminName: `${student.user?.firstName || ''} ${student.user?.lastName || ''}`.trim() || 'Student',
           oldStatus: null,
           newStatus: ApplicationStatus.PendingConfirmation,
-          reason: 'Hostel preferences submitted; awaiting details confirmation.',
+          reason: 'Application submitted; awaiting details confirmation.',
         })
       );
 
@@ -1184,26 +1182,21 @@ export class StudentService {
       return this.getJourney(userId); // Idempotent
     }
 
-    // Re-check eligibility before issuing Rs. 100 challan
-    const ineligibleReasons: string[] = [];
-    for (const p of app.preferences || []) {
-      const evalRes = await EligibilityService.evaluate(student.studentId, p.hostelId);
-      if (!evalRes.eligible) {
-        ineligibleReasons.push(...evalRes.reasons);
-      }
-    }
-    if (ineligibleReasons.length > 0) {
-      const uniqueReasons = Array.from(new Set(ineligibleReasons));
+    // Re-check eligibility against candidate hostels before issuing Rs. 100 challan
+    const cand = await EligibilityService.getCandidateHostelsDetailed(student.studentId);
+    if (cand.sameGenderCount === 0 || cand.candidates.length === 0) {
+      const uniqueReasons = Array.from(new Set(cand.reasons));
+      const reason = uniqueReasons[0] || 'You are not eligible for hostel accommodation.';
       await transition(
         app.applicationId,
         ApplicationStatus.Ineligible,
         { userId, role: 'System', name: 'Eligibility Check' },
-        uniqueReasons[0]
+        reason
       );
       throw {
         status: 403,
         code: 'NOT_ELIGIBLE',
-        message: uniqueReasons[0],
+        message: reason,
         reasons: uniqueReasons,
       };
     }
@@ -1219,14 +1212,6 @@ export class StudentService {
       verifiedInfo,
       hostelForm: formRow,
       documents: docs.map((d) => ({ type: d.type, originalName: d.originalName, reviewStatus: d.reviewStatus })),
-      preferences: (app.preferences || [])
-        .slice()
-        .sort((a, b) => a.preferenceOrder - b.preferenceOrder)
-        .map((p) => ({
-          preferenceOrder: p.preferenceOrder,
-          hostelId: p.hostelId,
-          hostelName: p.hostel?.name || `Hostel #${p.hostelId}`,
-        })),
     };
 
     await AppDataSource.transaction(async (manager) => {
@@ -1294,22 +1279,6 @@ export class StudentService {
       throw { status: 404, message: 'Application not found.' };
     }
     return application;
-  }
-
-  // New method: compute merit result (CGPA & semester)
-  async getMeritResult(userId: number) {
-    const student = await this.studentRepo.findOne({
-      where: { userId },
-      relations: ['universityRecord'],
-    });
-    if (!student) {
-      throw { status: 404, message: 'Student not found.' };
-    }
-    const record = student.universityRecord;
-    return {
-      cgpa: record?.cgpa ?? 0.0,
-      semester: record?.semester ?? 1,
-    };
   }
 
   /** Helper: verify challan belongs to student */

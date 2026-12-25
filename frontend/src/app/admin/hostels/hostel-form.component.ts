@@ -71,6 +71,13 @@ interface FacilityTile {
           </div>
 
           <div class="form-group">
+            <label for="allocationOrder">Allocation Order <span class="required">*</span></label>
+            <input id="allocationOrder" type="number" formControlName="allocationOrder" min="1" placeholder="e.g. 1">
+            <span class="muted-helper" style="font-size:0.78rem; color:#64748b;">Lower number = assigned first during automatic merit-based room allocation.</span>
+            <span class="error-hint" *ngIf="form.get('allocationOrder')?.touched && form.get('allocationOrder')?.invalid">Allocation order must be at least 1</span>
+          </div>
+
+          <div class="form-group">
             <label for="hostelDescription">Description</label>
             <textarea id="hostelDescription" formControlName="description" rows="3" placeholder="Brief overview of hostel facilities, history, environment..."></textarea>
           </div>
@@ -802,6 +809,7 @@ export class HostelFormComponent implements OnInit {
     gender: ['Male', Validators.required],
     address: ['', Validators.required],
     totalRooms: [50, [Validators.required, Validators.min(1), Validators.pattern(/^\d+$/)]],
+    allocationOrder: [1, [Validators.required, Validators.min(1), Validators.pattern(/^\d+$/)]],
     description: [''],
     eligibilityRequirement: [''],
     wardenName: [''],
@@ -821,6 +829,7 @@ export class HostelFormComponent implements OnInit {
         gender: this.data.gender,
         address: this.data.address,
         totalRooms: this.data.totalRooms && this.data.totalRooms > 0 ? this.data.totalRooms : 1,
+        allocationOrder: (this.data as any).allocationOrder ?? this.data.hostelId ?? 1,
         description: this.data.description || '',
         eligibilityRequirement: this.data.eligibilityRequirement || '',
         wardenName: this.data.wardenName || '',

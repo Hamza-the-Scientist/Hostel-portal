@@ -180,12 +180,12 @@ async function main() {
   doc.fillColor('#013828').font('Helvetica-Bold').fontSize(12).text(s3, 36, y);
   y += 18;
   const appCols = [
-    { label: 'CNIC', x: 36, w: 105 },
-    { label: 'Password', x: 141, w: 80 },
-    { label: 'Name', x: 221, w: 125 },
-    { label: 'District', x: 346, w: 85 },
-    { label: 'CPN', x: 431, w: 50 },
-    { label: 'Preferences', x: 481, w: 325 },
+    { label: 'CNIC', x: 36, w: 120 },
+    { label: 'Password', x: 156, w: 95 },
+    { label: 'Name', x: 251, w: 175 },
+    { label: 'District', x: 426, w: 125 },
+    { label: 'Category', x: 551, w: 125 },
+    { label: 'CPN', x: 676, w: 130 },
   ];
   y = drawTableHeader(doc, appCols, y);
   DEMO_APPLICANTS.forEach((a, idx) => {
@@ -193,12 +193,12 @@ async function main() {
     if (y === 44) y = drawTableHeader(doc, appCols, y);
     if (idx % 2 === 1) doc.rect(36, y, 770, 18).fill('#F8FAFC');
     doc.fillColor('#0F172A').font('Helvetica').fontSize(7.8);
-    doc.text(a.cnic, 40, y + 5, { width: 97 });
-    doc.text(STUDENT_DEMO_PASSWORD, 145, y + 5, { width: 72 });
-    doc.text(`${a.firstName} ${a.lastName} (${a.gender[0]})`, 225, y + 5, { width: 117 });
-    doc.text(a.district, 350, y + 5, { width: 77 });
-    doc.text(a.cpn.toFixed(2), 435, y + 5, { width: 42 });
-    doc.text(a.preferredHostels.join(' > '), 485, y + 5, { width: 317, ellipsis: true });
+    doc.text(a.cnic, 40, y + 5, { width: 112 });
+    doc.text(STUDENT_DEMO_PASSWORD, 160, y + 5, { width: 87 });
+    doc.text(`${a.firstName} ${a.lastName} (${a.gender[0]})`, 255, y + 5, { width: 167 });
+    doc.text(a.district, 430, y + 5, { width: 117 });
+    doc.text(a.admissionCategory, 555, y + 5, { width: 117 });
+    doc.text(a.cpn.toFixed(2), 680, y + 5, { width: 122 });
     y += 18;
   });
   y += 16;

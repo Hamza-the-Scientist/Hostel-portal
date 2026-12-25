@@ -245,6 +245,15 @@ export class AdminService {
   unpublishMeritRound(roundId: number): Observable<any> {
     return this.http.post<any>(`${this.base}/merit/rounds/${roundId}/unpublish`, {});
   }
+  getAdminConfig(): Observable<{ demoResetEnabled: boolean }> {
+    return this.http.get<{ demoResetEnabled: boolean }>(`${this.base}/config`);
+  }
+  previewCycleReset(mode: 'merit_only' | 'new_applicants_all'): Observable<any> {
+    return this.http.get<any>(`${this.base}/merit/reset/preview`, { params: { mode } });
+  }
+  executeCycleReset(mode: 'merit_only' | 'new_applicants_all', confirmText: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/reset`, { mode, confirmText });
+  }
   runComplianceCheck(): Observable<any> {
     return this.http.get<any>(`${this.base}/allocation/compliance-check`);
   }
