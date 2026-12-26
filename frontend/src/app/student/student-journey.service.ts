@@ -57,6 +57,8 @@ export interface JourneyResponseDto {
   sidebarLocks: {
     hostelApplication: { locked: boolean; reason: string | null };
     myHostel: { locked: boolean; reason: string | null };
+    roomChange?: { locked: boolean; reason: string | null };
+    complaints?: { locked: boolean; reason: string | null };
   };
   serverNow: string;
 }

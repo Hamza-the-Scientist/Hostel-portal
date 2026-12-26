@@ -28,6 +28,8 @@ import { generateChallanPdfBuffer, generateReceiptPdfBuffer } from './challan-pd
 import { generateResidentCardPdfBuffer } from './resident-card-pdf.service';
 import { Hostel } from '../entities/Hostel';
 import { MeritResult } from '../entities/MeritResult';
+import { RoomChangeRequest } from '../entities/RoomChangeRequest';
+import { Complaint } from '../entities/Complaint';
 import { UPLOAD_ROOT } from './student-documents.service';
 import {
   StudentDocumentsService,
@@ -696,25 +698,65 @@ export class StudentService {
   }
 
   // New method: fetch active residency for a student
+  /** Single source of truth: true ONLY when Residents.isCurrentResident = 1 belongs to a Confirmed active Allocation */
+  async isCurrentResident(studentId: number): Promise<Resident | null> {
+    return AppDataSource.getRepository(Resident)
+      .createQueryBuilder('r')
+      .innerJoinAndSelect('r.allocation', 'alloc')
+      .leftJoinAndSelect('alloc.bed', 'bed')
+      .leftJoinAndSelect('bed.room', 'room')
+      .leftJoinAndSelect('room.floor', 'floor')
+      .leftJoinAndSelect('floor.block', 'block')
+      .leftJoinAndSelect('block.hostel', 'hostel')
+      .where('alloc.studentId = :sid', { sid: studentId })
+      .andWhere('r.isCurrentResident = 1')
+      .andWhere("alloc.status = 'Confirmed'")
+      .andWhere('alloc.isActive = 1 AND alloc.isDeleted = 0')
+      .orderBy('r.residentId', 'DESC')
+      .getOne();
+  }
+
   async getResidency(userId: number) {
     const student = await this.studentRepo.findOne({ where: { userId } });
     if (!student) {
       throw { status: 404, message: 'Student not found.' };
     }
-    const residentRepo = AppDataSource.getRepository(Resident);
-    const resident = await residentRepo
-      .createQueryBuilder('r')
-      .leftJoinAndSelect('r.allocation', 'alloc')
-      .leftJoinAndSelect('alloc.student', 'student')
-      .where('alloc.studentId = :studentId AND r.isCurrentResident = :cur', {
-        studentId: student.studentId,
-        cur: true,
-      })
-      .getOne();
+    const resident = await this.isCurrentResident(student.studentId);
     if (!resident) {
-      throw { status: 404, message: 'No active residency found.' };
+      return {
+        isExistingResident: false,
+        residentId: null,
+        residencyStatus: 'Not Assigned',
+        hostelName: null,
+        blockName: null,
+        roomNumber: null,
+        bedLabel: null,
+        checkInDate: null,
+        annualFeeStatus: 'N/A',
+        canRequestRoomChange: false,
+        allowFreshApplication: true,
+      };
     }
-    return resident;
+
+    const bed = resident.allocation?.bed;
+    const room = bed?.room;
+    const floor = room?.floor;
+    const block = floor?.block;
+    const hostel = block?.hostel;
+
+    return {
+      isExistingResident: true,
+      residentId: resident.residentId,
+      residencyStatus: 'Active',
+      hostelName: hostel?.name || null,
+      blockName: block?.blockName || null,
+      roomNumber: room?.roomNumber || null,
+      bedLabel: bed?.bedLabel || null,
+      checkInDate: resident.checkInDate ? String(resident.checkInDate) : null,
+      annualFeeStatus: 'Paid',
+      canRequestRoomChange: true,
+      allowFreshApplication: false,
+    };
   }
 
   /** GET /api/students/journey */
@@ -723,11 +765,7 @@ export class StudentService {
     const [{ academicYear }, profileCheck, activeResident] = await Promise.all([
       this.getCurrentCycleLabel(),
       this.isProfileComplete(student.studentId),
-      AppDataSource.getRepository(Resident)
-        .createQueryBuilder('r')
-        .leftJoin('r.allocation', 'alloc')
-        .where('alloc.studentId = :sid AND r.isCurrentResident = :cur', { sid: student.studentId, cur: true })
-        .getOne(),
+      this.isCurrentResident(student.studentId),
     ]);
 
     const appRepo = AppDataSource.getRepository(Application);
@@ -939,6 +977,14 @@ export class StudentService {
             !activeResident && app?.status !== ApplicationStatus.ResidentActive
               ? 'Available once your hostel room allocation is active.'
               : null,
+        },
+        roomChange: {
+          locked: !activeResident,
+          reason: !activeResident ? 'Available after you become a hostel resident' : null,
+        },
+        complaints: {
+          locked: !activeResident,
+          reason: !activeResident ? 'Available after you become a hostel resident' : null,
         },
       },
       serverNow: new Date().toISOString(),
@@ -1860,5 +1906,107 @@ export class StudentService {
         challans: challansRes.challans,
       },
     };
+  }
+
+  // ── Room Change Requests (Resident-only) ──────────────────────────────────
+  private async requireCurrentResident(userId: number): Promise<Resident> {
+    const student = await this.studentRepo.findOne({ where: { userId } });
+    if (!student) {
+      throw { status: 404, message: 'Student not found.' };
+    }
+    const resident = await this.isCurrentResident(student.studentId);
+    if (!resident) {
+      throw {
+        status: 403,
+        code: 'NOT_RESIDENT',
+        message: 'Room change and complaints are available only to hostel residents.',
+      };
+    }
+    return resident;
+  }
+
+  async getRoomChangeRequests(userId: number) {
+    const resident = await this.requireCurrentResident(userId);
+    const repo = AppDataSource.getRepository(RoomChangeRequest);
+    const rows = await repo.find({
+      where: { residentId: resident.residentId },
+      order: { createdAt: 'DESC' },
+    });
+    const bed = resident.allocation?.bed;
+    const room = bed?.room;
+    const block = room?.floor?.block;
+    const hostel = block?.hostel;
+    const currentLocation = [hostel?.name, block?.blockName, room?.roomNumber ? `Room ${room.roomNumber}` : null]
+      .filter(Boolean)
+      .join(' — ');
+
+    return rows.map((r) => ({
+      requestId: r.requestId,
+      residentId: r.residentId,
+      currentHostelRoom: currentLocation || 'Current Room',
+      requestedRoomId: r.requestedRoomId,
+      reason: r.reason || '',
+      status: r.status,
+      createdAt: r.createdAt,
+    }));
+  }
+
+  async createRoomChangeRequest(userId: number, body: { reason?: string; preferredBlock?: string; additionalDetails?: string; requestedRoomId?: number }) {
+    const resident = await this.requireCurrentResident(userId);
+    const reasonText = (body?.reason || '').trim();
+    if (!reasonText) {
+      throw { status: 400, code: 'VALIDATION_ERROR', message: 'Reason is required for a room change request.' };
+    }
+    const extra = [
+      body?.preferredBlock ? `Preferred Block: ${body.preferredBlock.trim()}` : '',
+      body?.additionalDetails ? body.additionalDetails.trim() : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    const fullReason = extra ? `${reasonText} (${extra})` : reasonText;
+
+    const repo = AppDataSource.getRepository(RoomChangeRequest);
+    const entity = repo.create({
+      residentId: resident.residentId,
+      requestedRoomId: body?.requestedRoomId ? Number(body.requestedRoomId) : null,
+      reason: fullReason.slice(0, 1000),
+      status: 'Pending',
+    });
+    const saved = await repo.save(entity);
+    return {
+      requestId: saved.requestId,
+      residentId: saved.residentId,
+      reason: saved.reason,
+      status: saved.status,
+      createdAt: saved.createdAt,
+    };
+  }
+
+  // ── Complaints (Resident-only) ────────────────────────────────────────────
+  async getComplaints(userId: number) {
+    const resident = await this.requireCurrentResident(userId);
+    const repo = AppDataSource.getRepository(Complaint);
+    return repo.find({
+      where: { residentId: resident.residentId, isDeleted: false },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async createComplaint(userId: number, body: { category?: string; description?: string }) {
+    const resident = await this.requireCurrentResident(userId);
+    const category = (body?.category || '').trim() || 'General';
+    const description = (body?.description || '').trim();
+    if (!description) {
+      throw { status: 400, code: 'VALIDATION_ERROR', message: 'Complaint description is required.' };
+    }
+    const repo = AppDataSource.getRepository(Complaint);
+    const entity = repo.create({
+      residentId: resident.residentId,
+      category: category.slice(0, 20),
+      description: description.slice(0, 2000),
+      status: 'Open',
+      isDeleted: false,
+    });
+    return repo.save(entity);
   }
 }

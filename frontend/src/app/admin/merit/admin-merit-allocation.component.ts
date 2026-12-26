@@ -315,8 +315,8 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
                 </td>
                 <td>{{ r.category }}</td>
                 <td>
-                  <span *ngIf="r.meritScore !== null" class="bold">{{ r.meritScore | number:'1.2-2' }}</span>
-                  <span *ngIf="r.meritScore === null" class="warn-txt">CPN missing</span>
+                  <span *ngIf="(r.cpn ?? r.meritScore) !== null && (r.cpn ?? r.meritScore) !== undefined" class="bold">{{ (r.cpn ?? r.meritScore) | number:'1.2-2' }}</span>
+                  <span *ngIf="(r.cpn ?? r.meritScore) === null || (r.cpn ?? r.meritScore) === undefined" class="warn-txt">CPN missing</span>
                 </td>
                 <td>
                   <div *ngIf="r.allocatedHostelName" class="bold green-txt">{{ r.allocatedHostelName }}</div>
@@ -369,7 +369,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
                   <div>{{ r.district || '&mdash;' }}</div>
                   <div class="sub">{{ r.department || '&mdash;' }}</div>
                 </td>
-                <td>{{ r.meritScore !== null ? (r.meritScore | number:'1.2-2') : 'CPN missing' }}</td>
+                <td>{{ (r.cpn ?? r.meritScore) !== null && (r.cpn ?? r.meritScore) !== undefined ? ((r.cpn ?? r.meritScore) | number:'1.2-2') : 'CPN missing' }}</td>
                 <td><span class="badge badge-red">{{ r.applicationStatus }}</span></td>
                 <td class="warn-txt">{{ r.ineligibleReason || 'Ineligible' }}</td>
               </tr>

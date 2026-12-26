@@ -1088,6 +1088,40 @@ export class AllocationEngineService {
   }
 
   // ── STEP E: Round Overview & Tabs Data ─────────────────────────────────────
+  /**
+   * Shared CPN resolver: reads from verified UniversityStudentRecord.cpn,
+   * falling back to SimulatedUniversityRecords via UniversityVerificationService.
+   */
+  static async getStudentCpn(studentId: number): Promise<number | null> {
+    const st = await AppDataSource.getRepository(Student).findOne({
+      where: { studentId },
+      relations: ['universityRecord'],
+    });
+    if (!st) return null;
+    const map = await this.getStudentCpnMap([st]);
+    return map.get(studentId) ?? null;
+  }
+
+  static async getStudentCpnMap(students: Student[]): Promise<Map<number, number | null>> {
+    const result = new Map<number, number | null>();
+    for (const st of students) {
+      let rawCpn: unknown = st?.universityRecord?.cpn ?? null;
+      if (rawCpn === null || rawCpn === undefined) {
+        const rec = await universityVerificationService.findByCnicOrRoll(
+          st.cnic,
+          st.registrationNumber
+        );
+        rawCpn = rec?.cpn ?? null;
+      }
+      const cpn =
+        rawCpn !== null && rawCpn !== undefined && !isNaN(Number(rawCpn))
+          ? Number(rawCpn)
+          : null;
+      result.set(st.studentId, cpn);
+    }
+    return result;
+  }
+
   static async getMeritOverview(filters?: {
     roundNumber?: number;
     gender?: string;
@@ -1169,6 +1203,10 @@ export class AllocationEngineService {
       return false;
     });
 
+    const cpnMap = await this.getStudentCpnMap(
+      participatingApps.map((a) => a.student).filter((s): s is Student => Boolean(s))
+    );
+
     let rows = participatingApps.map((a) => {
       const mr = meritMap.get(a.applicationId);
       const st = a.student;
@@ -1179,6 +1217,9 @@ export class AllocationEngineService {
       const allocHostelName =
         alloc?.bed?.room?.floor?.block?.hostel?.name ||
         (allocHostelId ? hostelNameMap.get(allocHostelId) || null : null);
+      const resolvedCpn =
+        cpnMap.get(a.studentId) ??
+        (mr?.meritScore !== null && mr?.meritScore !== undefined ? Number(mr.meritScore) : null);
 
       return {
         applicationId: a.applicationId,
@@ -1193,6 +1234,7 @@ export class AllocationEngineService {
         category: (st as any)?.admissionCategory || 'Merit',
         hasPhoto: Boolean(photo),
         photoVersion: photo?.updatedAt ? new Date(photo.updatedAt).getTime() : 0,
+        cpn: resolvedCpn,
         meritScore: mr?.meritScore !== null && mr?.meritScore !== undefined ? Number(mr.meritScore) : null,
         rank: mr?.rank ?? null,
         districtRank: mr?.districtRank ?? null,

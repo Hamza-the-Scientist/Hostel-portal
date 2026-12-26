@@ -1,7 +1,8 @@
-import { Component, inject } from '@angular/core';
+import { Component, ElementRef, ViewChild, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
+import { finalize, timeout } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 
 @Component({
@@ -23,7 +24,8 @@ import { AuthService } from '../../core/auth.service';
     .btn-submit { width: 100%; padding: 0.8rem; background: var(--color-primary); color: white; border: none; border-radius: var(--radius-btn); font-size: 1rem; font-weight: 700; cursor: pointer; transition: background 0.2s ease; margin-top: 0.25rem; box-shadow: var(--shadow-sm); }
     .btn-submit:hover:not(:disabled) { background: var(--color-primary-dark); }
     .btn-submit:disabled { background: #94A3B8; cursor: not-allowed; }
-    .server-error { color: #dc3545; text-align: center; margin-bottom: 0.85rem; font-weight: 600; font-size: 0.9rem; }
+    .server-error { display: flex; align-items: flex-start; gap: 0.55rem; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: var(--radius-btn); padding: 0.75rem 0.9rem; margin-bottom: 1rem; font-weight: 600; font-size: 0.9rem; line-height: 1.4; }
+    .server-error:focus { outline: 2px solid #b91c1c; outline-offset: 2px; }
     .auth-subtext { text-align: center; margin-top: 1.25rem; font-size: 0.9rem; color: var(--color-text-muted); }
     .auth-subtext p { color: var(--color-text-muted); margin: 0.35rem 0; font-weight: 500; }
     .auth-subtext a { color: var(--color-primary); font-weight: 700; text-decoration: underline; }
@@ -34,6 +36,8 @@ export class StudentLoginComponent {
   private fb = inject(FormBuilder);
   private authService = inject(AuthService);
   private router = inject(Router);
+
+  @ViewChild('errorAlert') errorAlert?: ElementRef<HTMLDivElement>;
 
   showPassword = false;
 
@@ -46,22 +50,36 @@ export class StudentLoginComponent {
   isLoading = false;
 
   onSubmit() {
-    if (this.loginForm.invalid) return;
+    if (this.loginForm.invalid || this.isLoading) return;
 
     this.serverError = '';
     this.isLoading = true;
 
+    const cleanCnic = (this.loginForm.value.cnic || '').replace(/\D/g, '');
+
     this.authService.loginStudent({
-      cnic: this.loginForm.value.cnic!,
+      cnic: cleanCnic,
       password: this.loginForm.value.password!
-    }).subscribe({
-      next: () => {
+    }).pipe(
+      timeout(15000),
+      finalize(() => {
         this.isLoading = false;
+      })
+    ).subscribe({
+      next: () => {
         this.router.navigate(['/student/dashboard']);
       },
       error: (err) => {
-        this.serverError = err.error?.message || 'Login failed. Please check your credentials.';
-        this.isLoading = false;
+        this.loginForm.patchValue({ password: '' });
+        this.loginForm.get('password')?.markAsUntouched();
+
+        if (err?.name === 'TimeoutError' || err?.status === 0) {
+          this.serverError = 'Cannot reach the server. Please try again.';
+        } else {
+          this.serverError = err?.error?.message || 'Invalid CNIC or password.';
+        }
+
+        setTimeout(() => this.errorAlert?.nativeElement?.focus(), 0);
       }
     });
   }

@@ -1,7 +1,8 @@
-import { Component, inject } from '@angular/core';
+import { Component, ElementRef, ViewChild, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
+import { finalize, timeout } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 
 @Component({
@@ -78,16 +79,21 @@ import { AuthService } from '../../core/auth.service';
     .btn-submit:hover:not(:disabled) { background: var(--color-primary-dark); }
     .btn-submit:disabled { background: #9e9e9e; cursor: not-allowed; }
     .server-error {
-      background: #ffebee;
-      color: #c62828;
-      padding: 0.85rem;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.6rem;
+      background: #fef2f2;
+      color: #b91c1c;
+      padding: 0.85rem 1rem;
       border-radius: 6px;
-      text-align: center;
       margin-bottom: 1.5rem;
-      font-weight: 500;
+      font-weight: 600;
       font-size: 0.9rem;
-      border: 1px solid #ffcdd2;
+      border: 1px solid #fecaca;
+      line-height: 1.45;
     }
+    .server-error:focus { outline: 2px solid #b91c1c; outline-offset: 2px; }
+    .server-error a { color: #015C3A; font-weight: 700; text-decoration: underline; margin-left: 0.35rem; }
     .login-link { text-align: center; margin-top: 1.5rem; font-size: 0.95rem; color: var(--color-text-muted); font-weight: 500; }
     .login-link a { color: var(--color-primary); font-weight: 700; text-decoration: underline; }
     .login-link a:hover { color: var(--color-primary-dark); }
@@ -97,6 +103,8 @@ export class RegisterComponent {
   private fb = inject(FormBuilder);
   private authService = inject(AuthService);
   private router = inject(Router);
+
+  @ViewChild('errorAlert') errorAlert?: ElementRef<HTMLDivElement>;
 
   showPassword = false;
 
@@ -109,12 +117,14 @@ export class RegisterComponent {
   });
 
   serverError = '';
+  showSignInLink = false;
   isLoading = false;
 
   onSubmit() {
-    if (this.registerForm.invalid) return;
+    if (this.registerForm.invalid || this.isLoading) return;
 
     this.serverError = '';
+    this.showSignInLink = false;
     this.isLoading = true;
 
     const data = this.registerForm.value;
@@ -122,28 +132,52 @@ export class RegisterComponent {
     this.authService.registerStudent({
       firstName: '', // Handled server-side via verification
       lastName: '',  // Handled server-side via verification
-      email: data.email!,
+      email: (data.email || '').trim(),
       password: data.password!,
-      phoneNumber: data.phoneNumber!,
-      registrationNumber: data.registrationNumber!,
-      cnic: data.cnic!,
+      phoneNumber: (data.phoneNumber || '').trim(),
+      registrationNumber: (data.registrationNumber || '').trim().toUpperCase().replace(/\s+/g, ' '),
+      cnic: (data.cnic || '').replace(/\D/g, ''),
       gender: 0,
       dateOfBirth: '2000-01-01'
-    }).subscribe({
+    }).pipe(
+      timeout(15000),
+      finalize(() => {
+        this.isLoading = false;
+      })
+    ).subscribe({
       next: () => {
         this.router.navigate(['/student/profile']);
       },
       error: (err) => {
-        this.isLoading = false;
-        if (err.error?.errors) {
+        this.registerForm.patchValue({ password: '' });
+        this.registerForm.get('password')?.markAsUntouched();
+
+        if (err?.name === 'TimeoutError' || err?.status === 0) {
+          this.serverError = 'Cannot reach the server. Please try again.';
+        } else if (err?.error?.errors) {
           const messages: string[] = [];
-          for (const key of Object.keys(err.error.errors)) {
-            messages.push(...err.error.errors[key]);
+          if (Array.isArray(err.error.errors)) {
+            for (const item of err.error.errors) {
+              if (item?.msg) messages.push(item.msg);
+              else if (typeof item === 'string') messages.push(item);
+            }
+          } else {
+            for (const key of Object.keys(err.error.errors)) {
+              const val = err.error.errors[key];
+              if (Array.isArray(val)) messages.push(...val);
+              else if (typeof val === 'string') messages.push(val);
+            }
           }
-          this.serverError = messages.join(' ');
+          this.serverError = messages.join(' ') || err?.error?.message || 'Validation failed.';
         } else {
-          this.serverError = err.error?.message || 'Verification or registration failed. Please check your CNIC and Roll Number.';
+          this.serverError = err?.error?.message || 'Verification or registration failed. Please check your CNIC and Roll Number.';
         }
+
+        if (err?.status === 409 && (err?.error?.code === 'ALREADY_REGISTERED' || this.serverError.toLowerCase().includes('already registered'))) {
+          this.showSignInLink = true;
+        }
+
+        setTimeout(() => this.errorAlert?.nativeElement?.focus(), 0);
       }
     });
   }

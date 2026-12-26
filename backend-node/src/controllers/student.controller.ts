@@ -297,4 +297,44 @@ export class StudentController {
       next(error);
     }
   }
+
+  static async getRoomChangeRequests(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getRoomChangeRequests(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async createRoomChangeRequest(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.status(201).json(await studentService.createRoomChangeRequest(userId, req.body));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getComplaints(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getComplaints(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async createComplaint(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.status(201).json(await studentService.createComplaint(userId, req.body));
+    } catch (error) {
+      next(error);
+    }
+  }
 }

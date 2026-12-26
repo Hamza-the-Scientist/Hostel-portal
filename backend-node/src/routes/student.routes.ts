@@ -36,5 +36,9 @@ router.post('/challans/:id/slip', requireRole('Student'), upload.single('file'),
 router.get('/challans/:id/slip/file', requireRole('Student'), StudentController.getChallanSlipFile);
 router.get('/resident-card/pdf', requireRole('Student'), StudentController.getResidentCardPdf);
 router.get('/my-hostel', requireRole('Student'), StudentController.getMyHostel);
+router.get('/room-changes', requireRole('Student'), StudentController.getRoomChangeRequests);
+router.post('/room-changes', requireRole('Student'), StudentController.createRoomChangeRequest);
+router.get('/complaints', requireRole('Student'), StudentController.getComplaints);
+router.post('/complaints', requireRole('Student'), StudentController.createComplaint);
 
 export default router;

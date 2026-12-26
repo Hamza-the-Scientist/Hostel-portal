@@ -591,4 +591,30 @@ export async function ensureSchema(): Promise<void> {
     await AppDataSource.query(`ALTER TABLE \`Hostels\` ADD COLUMN \`AllocationOrder\` INT NOT NULL DEFAULT 0`);
     await AppDataSource.query(`UPDATE \`Hostels\` SET \`AllocationOrder\` = \`HostelId\` WHERE \`AllocationOrder\` = 0`);
   }
+
+  // ── UNIQUE constraints for registration integrity ────────────────────────
+  const ensureUniqueIndex = async (table: string, indexName: string, column: string) => {
+    const existing: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+      `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+      [table, indexName]
+    );
+    if (existing.length > 0) return;
+
+    const dups: Array<{ cnt: number }> = await AppDataSource.query(
+      `SELECT COUNT(*) AS cnt FROM (SELECT \`${column}\` FROM \`${table}\` GROUP BY \`${column}\` HAVING COUNT(*) > 1) t`
+    );
+    if (Number(dups[0]?.cnt || 0) === 0) {
+      try {
+        await AppDataSource.query(`ALTER TABLE \`${table}\` ADD UNIQUE INDEX \`${indexName}\` (\`${column}\`)`);
+      } catch (err) {
+        console.warn(`[ensureSchema] Could not add ${indexName} on ${table}.${column}:`, (err as any)?.message);
+      }
+    } else {
+      console.warn(`[ensureSchema] Skipping ${indexName} on ${table}.${column}: duplicate values exist.`);
+    }
+  };
+
+  await ensureUniqueIndex('Students', 'UQ_Students_Cnic', 'Cnic');
+  await ensureUniqueIndex('Students', 'UQ_Students_RegistrationNumber', 'RegistrationNumber');
+  await ensureUniqueIndex('Users', 'UQ_Users_Email', 'Email');
 }

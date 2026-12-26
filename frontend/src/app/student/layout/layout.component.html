@@ -82,15 +82,25 @@
       </a>
 
       <!-- 5. Room Change -->
-      <a class="sidebar__link" routerLink="/student/room-change" routerLinkActive="sidebar__link--active"
-        (click)="closeMobileMenu()" id="nav-room-change">
+      <a class="sidebar__link"
+        [class.sidebar__link--locked]="journey()?.sidebarLocks?.roomChange?.locked ?? !isResident()"
+        [attr.title]="(journey()?.sidebarLocks?.roomChange?.locked ?? !isResident()) ? (journey()?.sidebarLocks?.roomChange?.reason || 'Available after you become a hostel resident') : 'Room Change'"
+        [routerLink]="(journey()?.sidebarLocks?.roomChange?.locked ?? !isResident()) ? null : '/student/room-change'"
+        routerLinkActive="sidebar__link--active"
+        (click)="(journey()?.sidebarLocks?.roomChange?.locked ?? !isResident()) ? onLockedClick($event, journey()?.sidebarLocks?.roomChange?.reason || 'Available after you become a hostel resident') : closeMobileMenu()"
+        id="nav-room-change">
         <span class="sidebar__icon">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="23 4 23 10 17 10"></polyline>
             <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
           </svg>
         </span>
-        <span class="sidebar__label">Room Change</span>
+        <span class="sidebar__label">
+          Room Change
+          @if (journey()?.sidebarLocks?.roomChange?.locked ?? !isResident()) {
+            <span aria-hidden="true" style="margin-left:6px;">&#128274;</span>
+          }
+        </span>
       </a>
 
       <!-- 6. Challans -->
@@ -118,8 +128,14 @@
       </a>
 
       <!-- 8. Complaints -->
-      <a class="sidebar__link" routerLink="/student/complaints" routerLinkActive="sidebar__link--active"
-        (click)="closeMobileMenu()" id="nav-complaints">
+      <!-- 8. Complaints -->
+      <a class="sidebar__link"
+        [class.sidebar__link--locked]="journey()?.sidebarLocks?.complaints?.locked ?? !isResident()"
+        [attr.title]="(journey()?.sidebarLocks?.complaints?.locked ?? !isResident()) ? (journey()?.sidebarLocks?.complaints?.reason || 'Available after you become a hostel resident') : 'Complaints'"
+        [routerLink]="(journey()?.sidebarLocks?.complaints?.locked ?? !isResident()) ? null : '/student/complaints'"
+        routerLinkActive="sidebar__link--active"
+        (click)="(journey()?.sidebarLocks?.complaints?.locked ?? !isResident()) ? onLockedClick($event, journey()?.sidebarLocks?.complaints?.reason || 'Available after you become a hostel resident') : closeMobileMenu()"
+        id="nav-complaints">
         <span class="sidebar__icon">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -127,7 +143,12 @@
             <line x1="16" y1="17" x2="8" y2="17"></line>
           </svg>
         </span>
-        <span class="sidebar__label">Complaints</span>
+        <span class="sidebar__label">
+          Complaints
+          @if (journey()?.sidebarLocks?.complaints?.locked ?? !isResident()) {
+            <span aria-hidden="true" style="margin-left:6px;">&#128274;</span>
+          }
+        </span>
       </a>
 
       <!-- 9. Feedback -->

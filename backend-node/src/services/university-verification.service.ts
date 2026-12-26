@@ -24,6 +24,14 @@ export interface VerifiedUniversityStudent {
   profilePictureUrl: string | null;
 }
 
+export function normalizeCnic(cnic: string): string {
+  return (cnic || '').replace(/\D/g, '');
+}
+
+export function normalizeRollNumber(roll: string): string {
+  return (roll || '').trim().toUpperCase().replace(/\s+/g, ' ');
+}
+
 /**
  * UniversityVerificationService abstraction.
  * ALL access to official University of Sindh student records goes through this interface.
@@ -36,23 +44,69 @@ export interface VerifiedUniversityStudent {
  */
 export interface UniversityVerificationService {
   findByCnicOrRoll(cnic: string, rollNumber?: string): Promise<VerifiedUniversityStudent | null>;
+  findByCnicAndRoll(cnic: string, rollNumber: string): Promise<VerifiedUniversityStudent | null>;
+}
+
+function mapRecord(rec: SimulatedUniversityRecord): VerifiedUniversityStudent {
+  const category: AdmissionCategory =
+    rec.admissionCategory === 'SelfFinance' || rec.admissionCategory === 'Evening'
+      ? rec.admissionCategory
+      : 'Merit';
+
+  return {
+    fullName: rec.fullName,
+    rollNumber: normalizeRollNumber(rec.rollNumber),
+    cnic: normalizeCnic(rec.cnic),
+    fatherName: rec.fatherName,
+    address: rec.address,
+    department: rec.departmentName,
+    academicProgram: rec.programName,
+    degreeType: rec.degreeType,
+    academicYear: rec.academicYear || '2025-2026',
+    currentSemester: Number(rec.semester) || 1,
+    cgpa: Number(rec.cgpa) || 0,
+    cpn: Number(rec.cpn) || 0,
+    district: rec.districtName,
+    province: rec.province || 'Sindh',
+    gender: rec.gender,
+    dateOfBirth: rec.dateOfBirth,
+    admissionCategory: category,
+    profilePictureUrl: rec.profilePictureUrl || null,
+  };
 }
 
 export class SimulatedUniversityVerificationService implements UniversityVerificationService {
   private simRepo = AppDataSource.getRepository(SimulatedUniversityRecord);
 
+  async findByCnicAndRoll(cnic: string, rollNumber: string): Promise<VerifiedUniversityStudent | null> {
+    const cleanCnic = normalizeCnic(cnic);
+    const cleanRoll = normalizeRollNumber(rollNumber);
+    if (!cleanCnic || !cleanRoll) return null;
+
+    const rec = await this.simRepo
+      .createQueryBuilder('sim')
+      .where("REPLACE(REPLACE(sim.cnic, '-', ''), ' ', '') = :cnic", { cnic: cleanCnic })
+      .andWhere('UPPER(TRIM(sim.rollNumber)) = :roll', { roll: cleanRoll })
+      .getOne();
+
+    return rec ? mapRecord(rec) : null;
+  }
+
   async findByCnicOrRoll(cnic: string, rollNumber?: string): Promise<VerifiedUniversityStudent | null> {
-    const cleanCnic = (cnic || '').replace(/-/g, '').trim();
-    const cleanRoll = (rollNumber || '').trim();
+    const cleanCnic = normalizeCnic(cnic);
+    const cleanRoll = normalizeRollNumber(rollNumber || '');
 
     let rec: SimulatedUniversityRecord | null = null;
     if (cleanCnic && cleanRoll) {
-      rec = await this.simRepo.findOne({
-        where: [
-          { cnic: cleanCnic, rollNumber: cleanRoll },
-          { cnic: cleanCnic },
-          { rollNumber: cleanRoll },
-        ],
+      rec = await this.findByCnicAndRoll(cleanCnic, cleanRoll).then(async (exact) => {
+        if (exact) {
+          return this.simRepo
+            .createQueryBuilder('sim')
+            .where("REPLACE(REPLACE(sim.cnic, '-', ''), ' ', '') = :cnic", { cnic: cleanCnic })
+            .andWhere('UPPER(TRIM(sim.rollNumber)) = :roll', { roll: cleanRoll })
+            .getOne();
+        }
+        return this.simRepo.findOne({ where: [{ cnic: cleanCnic }, { rollNumber: cleanRoll }] });
       });
     } else if (cleanCnic) {
       rec = await this.simRepo.findOne({ where: { cnic: cleanCnic } });
@@ -60,33 +114,7 @@ export class SimulatedUniversityVerificationService implements UniversityVerific
       rec = await this.simRepo.findOne({ where: { rollNumber: cleanRoll } });
     }
 
-    if (!rec) return null;
-
-    const category: AdmissionCategory =
-      rec.admissionCategory === 'SelfFinance' || rec.admissionCategory === 'Evening'
-        ? rec.admissionCategory
-        : 'Merit';
-
-    return {
-      fullName: rec.fullName,
-      rollNumber: rec.rollNumber,
-      cnic: rec.cnic,
-      fatherName: rec.fatherName,
-      address: rec.address,
-      department: rec.departmentName,
-      academicProgram: rec.programName,
-      degreeType: rec.degreeType,
-      academicYear: rec.academicYear || '2025-2026',
-      currentSemester: Number(rec.semester) || 1,
-      cgpa: Number(rec.cgpa) || 0,
-      cpn: Number(rec.cpn) || 0,
-      district: rec.districtName,
-      province: rec.province || 'Sindh',
-      gender: rec.gender,
-      dateOfBirth: rec.dateOfBirth,
-      admissionCategory: category,
-      profilePictureUrl: rec.profilePictureUrl || null,
-    };
+    return rec ? mapRecord(rec) : null;
   }
 }
 

@@ -1,5 +1,29 @@
 // student/student.routes.ts
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { CanActivateFn, Router, Routes } from '@angular/router';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { catchError, map, of } from 'rxjs';
+import { ResidencyService } from './residency.service';
+
+export const residentOnlyGuard: CanActivateFn = () => {
+  const residencyService = inject(ResidencyService);
+  const router = inject(Router);
+  const snack = inject(MatSnackBar);
+
+  return residencyService.getResidencyStatus().pipe(
+    map((res) => {
+      if (res?.isExistingResident) {
+        return true;
+      }
+      snack.open('Available after you become a hostel resident.', 'OK', { duration: 3500 });
+      return router.createUrlTree(['/student/dashboard']);
+    }),
+    catchError(() => {
+      snack.open('Available after you become a hostel resident.', 'OK', { duration: 3500 });
+      return of(router.createUrlTree(['/student/dashboard']));
+    })
+  );
+};
 
 export const STUDENT_ROUTES: Routes = [
   {
@@ -31,6 +55,7 @@ export const STUDENT_ROUTES: Routes = [
       },
       {
         path: 'room-change',
+        canActivate: [residentOnlyGuard],
         loadComponent: () =>
           import('./room-change/room-change.component').then((m) => m.RoomChangeComponent),
       },
@@ -51,6 +76,7 @@ export const STUDENT_ROUTES: Routes = [
       },
       {
         path: 'complaints',
+        canActivate: [residentOnlyGuard],
         loadComponent: () =>
           import('./views/complaints-view.component').then((m) => m.ComplaintsViewComponent),
       },
