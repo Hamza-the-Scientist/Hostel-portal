@@ -7,6 +7,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 @Component({
   selector: 'app-admin-merit-allocation',
@@ -20,6 +21,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
     MatButtonModule,
     MatSnackBarModule,
     StudentAvatarComponent,
+    ModalShellComponent,
   ],
   template: `
     <div class="merit-page">
@@ -437,156 +439,172 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
       </ng-container>
 
       <!-- Confirmation Modal -->
-      <div class="modal-backdrop" *ngIf="confirmState() as cs">
-        <div class="modal-card">
-          <h3>{{ cs.title }}</h3>
-          <p>{{ cs.message }}</p>
-          <div class="modal-actions">
-            <button type="button" class="btn-outline" [disabled]="acting()" (click)="confirmState.set(null)">Cancel</button>
-            <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmRun()">
-              {{ acting() ? 'Working...' : 'Confirm' }}
-            </button>
-          </div>
+      <app-modal-shell
+        *ngIf="confirmState() as cs"
+        [title]="cs.title"
+        size="confirm"
+        [closeOnBackdrop]="!acting()"
+        [closeOnEsc]="!acting()"
+        (closed)="confirmState.set(null)"
+      >
+        <p style="margin:0;">{{ cs.message }}</p>
+        <div modal-footer class="modal-actions">
+          <button type="button" class="btn-outline" [disabled]="acting()" (click)="confirmState.set(null)">Cancel</button>
+          <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmRun()">
+            {{ acting() ? 'Working...' : 'Confirm' }}
+          </button>
         </div>
-      </div>
+      </app-modal-shell>
 
       <!-- Publish Confirmation Modal -->
-      <div class="modal-backdrop" *ngIf="publishPreview() as pp">
-        <div class="modal-card modal-wide">
-          <h3>{{ publishedInfo()?.needsRepublish ? 'Republish' : 'Publish' }} Round {{ pp.roundNumber }} Merit List</h3>
-          <p>
-            Allocated: <strong>{{ pp.allocatedCount }}</strong> &bull;
-            Waitlisted: <strong>{{ pp.waitlistedCount }}</strong> &bull;
-            Total Public Rows: <strong>{{ pp.totalCount }}</strong>
-          </p>
-          <div class="pub-warn-box">
-            &#9888; This makes CNIC numbers visible on the public website. Never includes names, CPN, district, roll numbers, or bed labels.
-          </div>
-          <label class="mask-check">
-            <input type="checkbox" [(ngModel)]="maskCnicOption" (change)="refreshPublishPreview()" />
-            <span>Mask CNIC (recommended &mdash; shows <code>41304-*******-1</code> and blocks partial search)</span>
-          </label>
-          <div class="table-wrapper" *ngIf="pp.previewRows?.length > 0">
-            <table class="sd-table">
-              <thead>
-                <tr>
-                  <th>Sr</th><th>CNIC</th><th>Department</th><th>Hostel</th><th>Room</th><th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr *ngFor="let r of pp.previewRows">
-                  <td>{{ r.sr }}</td>
-                  <td style="font-family: monospace;">{{ r.cnic }}</td>
-                  <td>{{ r.department }}</td>
-                  <td>{{ r.hostel }}</td>
-                  <td>{{ r.room }}</td>
-                  <td>{{ r.status }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn-outline" [disabled]="acting()" (click)="publishPreview.set(null)">Cancel</button>
-            <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmPublish()">
-              {{ acting() ? 'Publishing...' : (publishedInfo()?.needsRepublish ? 'Republish List' : 'Publish List') }}
-            </button>
-          </div>
+      <app-modal-shell
+        *ngIf="publishPreview() as pp"
+        [title]="(publishedInfo()?.needsRepublish ? 'Republish' : 'Publish') + ' Round ' + pp.roundNumber + ' Merit List'"
+        size="detail"
+        [closeOnBackdrop]="!acting()"
+        [closeOnEsc]="!acting()"
+        (closed)="publishPreview.set(null)"
+      >
+        <p style="margin:0;">
+          Allocated: <strong>{{ pp.allocatedCount }}</strong> &bull;
+          Waitlisted: <strong>{{ pp.waitlistedCount }}</strong> &bull;
+          Total Public Rows: <strong>{{ pp.totalCount }}</strong>
+        </p>
+        <div class="pub-warn-box">
+          &#9888; This makes CNIC numbers visible on the public website. Never includes names, CPN, district, roll numbers, or bed labels.
         </div>
-      </div>
+        <label class="mask-check">
+          <input type="checkbox" [(ngModel)]="maskCnicOption" (change)="refreshPublishPreview()" />
+          <span>Mask CNIC (recommended &mdash; shows <code>41304-*******-1</code> and blocks partial search)</span>
+        </label>
+        <div class="table-wrapper" *ngIf="pp.previewRows?.length > 0">
+          <table class="sd-table">
+            <thead>
+              <tr>
+                <th>Sr</th><th>CNIC</th><th>Department</th><th>Hostel</th><th>Room</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let r of pp.previewRows">
+                <td>{{ r.sr }}</td>
+                <td style="font-family: monospace;">{{ r.cnic }}</td>
+                <td>{{ r.department }}</td>
+                <td>{{ r.hostel }}</td>
+                <td>{{ r.room }}</td>
+                <td>{{ r.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div modal-footer class="modal-actions">
+          <button type="button" class="btn-outline" [disabled]="acting()" (click)="publishPreview.set(null)">Cancel</button>
+          <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmPublish()">
+            {{ acting() ? 'Publishing...' : (publishedInfo()?.needsRepublish ? 'Republish List' : 'Publish List') }}
+          </button>
+        </div>
+      </app-modal-shell>
 
       <!-- Unpublish Confirmation Modal -->
-      <div class="modal-backdrop" *ngIf="confirmUnpublishOpen()">
-        <div class="modal-card">
-          <h3>Unpublish Round {{ currentRound()?.roundNumber }} Merit List</h3>
-          <p>This will immediately remove the merit list from the public website and home page.</p>
-          <div class="modal-actions">
-            <button type="button" class="btn-outline" [disabled]="acting()" (click)="confirmUnpublishOpen.set(false)">Cancel</button>
-            <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmUnpublish()">
-              {{ acting() ? 'Unpublishing...' : 'Unpublish' }}
-            </button>
-          </div>
+      <app-modal-shell
+        *ngIf="confirmUnpublishOpen()"
+        [title]="'Unpublish Round ' + (currentRound()?.roundNumber || '') + ' Merit List'"
+        size="confirm"
+        [closeOnBackdrop]="!acting()"
+        [closeOnEsc]="!acting()"
+        (closed)="confirmUnpublishOpen.set(false)"
+      >
+        <p style="margin:0;">This will immediately remove the merit list from the public website and home page.</p>
+        <div modal-footer class="modal-actions">
+          <button type="button" class="btn-outline" [disabled]="acting()" (click)="confirmUnpublishOpen.set(false)">Cancel</button>
+          <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmUnpublish()">
+            {{ acting() ? 'Unpublishing...' : 'Unpublish' }}
+          </button>
         </div>
-      </div>
+      </app-modal-shell>
 
       <!-- Cycle Reset Modal -->
-      <div class="modal-backdrop" *ngIf="resetModalOpen()">
-        <div class="modal-card modal-wide">
-          <h3>Reset merit list and new-student allocation</h3>
-          <p class="pub-warn-box">
-            &#9888; This resets the current admission cycle ({{ academicYear() }}) so the merit &amp; allocation demo can be re-run cleanly.
-          </p>
+      <app-modal-shell
+        *ngIf="resetModalOpen()"
+        title="Reset merit list and new-student allocation"
+        size="detail"
+        [closeOnBackdrop]="!acting()"
+        [closeOnEsc]="!acting()"
+        (closed)="resetModalOpen.set(false)"
+      >
+        <p class="pub-warn-box" style="margin:0;">
+          &#9888; This resets the current admission cycle ({{ academicYear() }}) so the merit &amp; allocation demo can be re-run cleanly.
+        </p>
 
-          <div class="reset-modes">
-            <label class="mode-option">
-              <input type="radio" name="resetMode" value="merit_only" [(ngModel)]="resetMode" (change)="loadResetPreview()" />
-              <div>
-                <strong>Merit &amp; allocation only</strong>
-                <div class="sub">Keeps verified Rs. 100 applications &amp; challans; reverts them to Under Process, removes allocations/quotas/rounds, and frees beds.</div>
-              </div>
-            </label>
-            <label class="mode-option">
-              <input type="radio" name="resetMode" value="new_applicants_all" [(ngModel)]="resetMode" (change)="loadResetPreview()" />
-              <div>
-                <strong>New applicants, everything</strong>
-                <div class="sub">Does everything above plus deletes scoped Fresh applications &amp; Rs. 100 challans so students return to Ready to Apply.</div>
-              </div>
-            </label>
-          </div>
-
-          <div class="sub" *ngIf="resetPreviewLoading()">Calculating reset impact...</div>
-
-          <div class="table-wrapper" *ngIf="!resetPreviewLoading() && resetPreview() as rp">
-            <table class="sd-table">
-              <thead>
-                <tr><th>Item</th><th>Count</th><th>Item</th><th>Count</th></tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Applications Reverted</td><td class="bold">{{ rp.applicationsReverted }}</td>
-                  <td>Applications Deleted</td><td class="bold">{{ rp.applicationsDeleted }}</td>
-                </tr>
-                <tr>
-                  <td>Allocations Removed</td><td class="bold">{{ rp.allocationsRemoved }}</td>
-                  <td>Cycle Residents Removed</td><td class="bold">{{ rp.cycleResidentsRemoved }}</td>
-                </tr>
-                <tr>
-                  <td>Challans Removed</td><td class="bold">{{ rp.challansRemoved }}</td>
-                  <td>Slip Files Removed</td><td class="bold">{{ rp.slipFilesRemoved }}</td>
-                </tr>
-                <tr>
-                  <td>Beds Freed</td><td class="bold">{{ rp.bedsFreed }}</td>
-                  <td>Merit / Quota Rows</td><td class="bold">{{ rp.meritRowsRemoved }} / {{ rp.quotaRowsRemoved }}</td>
-                </tr>
-                <tr>
-                  <td>Rounds / Published Lists</td><td class="bold">{{ rp.roundsRemoved }} / {{ rp.publishedListsRemoved }}</td>
-                  <td>Notifications Removed</td><td class="bold">{{ rp.notificationsRemoved }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="safe-box">
-            <strong>Kept safe:</strong> User accounts, student profiles, SUH-1 forms, uploaded student documents, legacy residents, hostels/rooms/beds, eligibility &amp; district/category rules, AdminSettings, and AuditLogs.
-          </div>
-
-          <div class="reset-confirm-field">
-            <label for="reset-confirm-input">Type <code>RESET</code> to confirm</label>
-            <input id="reset-confirm-input" type="text" [(ngModel)]="resetConfirmText" placeholder="RESET" />
-          </div>
-
-          <div class="modal-actions">
-            <button type="button" class="btn-outline" [disabled]="acting()" (click)="resetModalOpen.set(false)">Cancel</button>
-            <button
-              type="button"
-              class="btn-danger"
-              [disabled]="acting() || resetPreviewLoading() || !resetPreview() || resetConfirmText !== 'RESET'"
-              (click)="confirmReset()"
-            >
-              {{ acting() ? 'Resetting...' : 'Reset Cycle' }}
-            </button>
-          </div>
+        <div class="reset-modes">
+          <label class="mode-option">
+            <input type="radio" name="resetMode" value="merit_only" [(ngModel)]="resetMode" (change)="loadResetPreview()" />
+            <div>
+              <strong>Merit &amp; allocation only</strong>
+              <div class="sub">Keeps verified Rs. 100 applications &amp; challans; reverts them to Under Process, removes allocations/quotas/rounds, and frees beds.</div>
+            </div>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="resetMode" value="new_applicants_all" [(ngModel)]="resetMode" (change)="loadResetPreview()" />
+            <div>
+              <strong>New applicants, everything</strong>
+              <div class="sub">Does everything above plus deletes scoped Fresh applications &amp; Rs. 100 challans so students return to Ready to Apply.</div>
+            </div>
+          </label>
         </div>
-      </div>
+
+        <div class="sub" *ngIf="resetPreviewLoading()">Calculating reset impact...</div>
+
+        <div class="table-wrapper" *ngIf="!resetPreviewLoading() && resetPreview() as rp">
+          <table class="sd-table">
+            <thead>
+              <tr><th>Item</th><th>Count</th><th>Item</th><th>Count</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Applications Reverted</td><td class="bold">{{ rp.applicationsReverted }}</td>
+                <td>Applications Deleted</td><td class="bold">{{ rp.applicationsDeleted }}</td>
+              </tr>
+              <tr>
+                <td>Allocations Removed</td><td class="bold">{{ rp.allocationsRemoved }}</td>
+                <td>Cycle Residents Removed</td><td class="bold">{{ rp.cycleResidentsRemoved }}</td>
+              </tr>
+              <tr>
+                <td>Challans Removed</td><td class="bold">{{ rp.challansRemoved }}</td>
+                <td>Slip Files Removed</td><td class="bold">{{ rp.slipFilesRemoved }}</td>
+              </tr>
+              <tr>
+                <td>Beds Freed</td><td class="bold">{{ rp.bedsFreed }}</td>
+                <td>Merit / Quota Rows</td><td class="bold">{{ rp.meritRowsRemoved }} / {{ rp.quotaRowsRemoved }}</td>
+              </tr>
+              <tr>
+                <td>Rounds / Published Lists</td><td class="bold">{{ rp.roundsRemoved }} / {{ rp.publishedListsRemoved }}</td>
+                <td>Notifications Removed</td><td class="bold">{{ rp.notificationsRemoved }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="safe-box">
+          <strong>Kept safe:</strong> User accounts, student profiles, SUH-1 forms, uploaded student documents, legacy residents, hostels/rooms/beds, eligibility &amp; district/category rules, AdminSettings, and AuditLogs.
+        </div>
+
+        <div class="reset-confirm-field">
+          <label for="reset-confirm-input">Type <code>RESET</code> to confirm</label>
+          <input id="reset-confirm-input" type="text" [(ngModel)]="resetConfirmText" placeholder="RESET" />
+        </div>
+
+        <div modal-footer class="modal-actions">
+          <button type="button" class="btn-outline" [disabled]="acting()" (click)="resetModalOpen.set(false)">Cancel</button>
+          <button
+            type="button"
+            class="btn-danger"
+            [disabled]="acting() || resetPreviewLoading() || !resetPreview() || resetConfirmText !== 'RESET'"
+            (click)="confirmReset()"
+          >
+            {{ acting() ? 'Resetting...' : 'Reset Cycle' }}
+          </button>
+        </div>
+      </app-modal-shell>
     </div>
   `,
   styles: [`

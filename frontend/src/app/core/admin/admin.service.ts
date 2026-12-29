@@ -39,8 +39,10 @@ export class AdminService {
   getAllocationStatus(): Observable<AllocationStatusDto> {
     return this.http.get<AllocationStatusDto>(`${this.base}/allocation/status`);
   }
-  setAllocationStatus(open: boolean): Observable<void> {
-    return this.http.put<void>(`${this.base}/allocation/status`, { open });
+  setAllocationStatus(open: boolean, deadline?: string): Observable<AllocationStatusDto> {
+    const body: { open: boolean; deadline?: string } = { open };
+    if (deadline) body.deadline = deadline;
+    return this.http.put<AllocationStatusDto>(`${this.base}/allocation/status`, body);
   }
 
   // Hostels
@@ -279,7 +281,7 @@ export class AdminService {
   getSettings(): Observable<AdminSettingsDto> {
     return this.http.get<AdminSettingsDto>(`${this.base}/settings`);
   }
-  updateSettings(dto: AdminSettingsDto): Observable<AdminSettingsDto> {
+  updateSettings(dto: Partial<AdminSettingsDto>): Observable<AdminSettingsDto> {
     return this.http.put<AdminSettingsDto>(`${this.base}/settings`, dto);
   }
 }

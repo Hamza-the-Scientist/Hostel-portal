@@ -160,55 +160,52 @@
 
 <!-- ══ Payment Verification Modal ════════════════════════════════════════ -->
 @if (showPaymentModal()) {
-  <div class="modal-overlay" (click)="closePaymentModal()" id="payment-modal-overlay">
-    <div class="modal" (click)="$event.stopPropagation()" id="payment-modal">
-      <div class="modal__header">
-        <h3>Verify Annual Fee Payment</h3>
-        <button class="modal__close" (click)="closePaymentModal()" id="modal-close-btn">✕</button>
-      </div>
-      <div class="modal__body">
-        <div class="modal__challan-info">
-          <strong>Challan:</strong> {{ activeChallan()?.challanNumber }}&nbsp;&nbsp;
-          <strong>Amount:</strong> PKR {{ activeChallan()?.amount | number }}
-        </div>
-
-        <div class="form-group">
-          <label for="transaction-ref">Transaction Reference *</label>
-          <input id="transaction-ref" type="text" class="form-control"
-                 [(ngModel)]="paymentForm.transactionReference"
-                 placeholder="e.g. TXN2026XXXXXXXX" />
-        </div>
-
-        <div class="form-group">
-          <label for="payment-method">Payment Method *</label>
-          <select id="payment-method" class="form-control" [(ngModel)]="paymentForm.paymentMethod">
-            <option value="Bank Transfer">Bank Transfer</option>
-            <option value="Easy Paisa">Easy Paisa</option>
-            <option value="JazzCash">JazzCash</option>
-            <option value="HBL Online">HBL Online</option>
-            <option value="MCB Internet Banking">MCB Internet Banking</option>
-            <option value="UBL Omni">UBL Omni</option>
-          </select>
-        </div>
-
-        @if (paymentError()) {
-          <div class="modal__error">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 4px;">
-              <circle cx="12" cy="12" r="10"></circle>
-              <line x1="12" y1="8" x2="12" y2="12"></line>
-              <line x1="12" y1="16" x2="12.01" y2="16"></line>
-            </svg>
-            {{ paymentError() }}
-          </div>
-        }
-      </div>
-      <div class="modal__footer">
-        <button class="btn btn-outline" (click)="closePaymentModal()" id="cancel-payment-btn">Cancel</button>
-        <button class="btn btn-primary" (click)="submitPayment()" [disabled]="paymentLoading()"
-                id="submit-payment-btn">
-          @if (paymentLoading()) { Verifying... } @else { Confirm Payment }
-        </button>
-      </div>
+  <app-modal-shell
+    title="Verify Annual Fee Payment"
+    size="confirm"
+    (closed)="closePaymentModal()"
+  >
+    <div class="modal__challan-info">
+      <strong>Challan:</strong> {{ activeChallan()?.challanNumber }}&nbsp;&nbsp;
+      <strong>Amount:</strong> PKR {{ activeChallan()?.amount | number }}
     </div>
-  </div>
+
+    <div class="form-group">
+      <label for="transaction-ref">Transaction Reference *</label>
+      <input id="transaction-ref" type="text" class="form-control"
+             [(ngModel)]="paymentForm.transactionReference"
+             placeholder="e.g. TXN2026XXXXXXXX" />
+    </div>
+
+    <div class="form-group">
+      <label for="payment-method">Payment Method *</label>
+      <select id="payment-method" class="form-control" [(ngModel)]="paymentForm.paymentMethod">
+        <option value="Bank Transfer">Bank Transfer</option>
+        <option value="Easy Paisa">Easy Paisa</option>
+        <option value="JazzCash">JazzCash</option>
+        <option value="HBL Online">HBL Online</option>
+        <option value="MCB Internet Banking">MCB Internet Banking</option>
+        <option value="UBL Omni">UBL Omni</option>
+      </select>
+    </div>
+
+    @if (paymentError()) {
+      <div class="modal__error">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 4px;">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        {{ paymentError() }}
+      </div>
+    }
+
+    <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+      <button class="btn btn-outline" (click)="closePaymentModal()" id="cancel-payment-btn">Cancel</button>
+      <button class="btn btn-primary" (click)="submitPayment()" [disabled]="paymentLoading()"
+              id="submit-payment-btn">
+        @if (paymentLoading()) { Verifying... } @else { Confirm Payment }
+      </button>
+    </div>
+  </app-modal-shell>
 }

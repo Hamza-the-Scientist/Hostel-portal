@@ -33,7 +33,11 @@ export const ADMIN_ROUTES: Routes = [
       { path: 'payments', component: AdminPaymentsComponent },
       { path: 'room-changes', component: AdminRoomChangesComponent },
       { path: 'complaints', component: AdminComplaintsComponent },
-      { path: 'settings', component: AdminSettingsComponent }
+      {
+        path: 'settings',
+        component: AdminSettingsComponent,
+        canDeactivate: [(comp: AdminSettingsComponent) => comp.canDeactivate()]
+      }
     ]
   }
 ];

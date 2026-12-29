@@ -8,11 +8,12 @@ import { AdminService } from '../../../core/admin/admin.service';
 import { StudentDetailDto } from '../../../core/models/admin.model';
 import { StudentPhotoService } from '../../../core/student-photo.service';
 import { StudentAvatarComponent } from '../../../shared/student-avatar/student-avatar.component';
+import { ModalShellComponent } from '../../../shared/modal-shell/modal-shell.component';
 
 @Component({
   selector: 'app-student-details',
   standalone: true,
-  imports: [CommonModule, DatePipe, DecimalPipe, MatIconModule, MatButtonModule, StudentAvatarComponent],
+  imports: [CommonModule, DatePipe, DecimalPipe, MatIconModule, MatButtonModule, StudentAvatarComponent, ModalShellComponent],
   template: `
     <div class="sd-shell">
       <div class="loading-bar" *ngIf="loading()">
@@ -216,18 +217,22 @@ import { StudentAvatarComponent } from '../../../shared/student-avatar/student-a
       </ng-container>
 
       <!-- Lightbox -->
-      <div class="lightbox-backdrop" *ngIf="lightbox() as lb" (click)="closeLightbox()">
-        <div class="lightbox-box" (click)="$event.stopPropagation()">
-          <div class="lightbox-head">
-            <strong>{{ lb.label }}</strong>
-            <button type="button" class="btn-close-x" (click)="closeLightbox()">&times;</button>
-          </div>
-          <div class="lightbox-body">
-            <img *ngIf="!lb.isPdf" [src]="lb.url" [alt]="lb.label" />
-            <iframe *ngIf="lb.isPdf" [src]="lb.url" title="PDF Viewer"></iframe>
-          </div>
+      <app-modal-shell
+        *ngIf="lightbox() as lb"
+        [title]="lb.label"
+        subtitle="Document Preview"
+        size="detail"
+        [hasFooter]="true"
+        (closed)="closeLightbox()"
+      >
+        <div class="lightbox-body">
+          <img *ngIf="!lb.isPdf" [src]="lb.url" [alt]="lb.label" />
+          <iframe *ngIf="lb.isPdf" [src]="lb.url" title="PDF Viewer"></iframe>
         </div>
-      </div>
+        <div modal-footer>
+          <button type="button" class="btn-close-modal" (click)="closeLightbox()">Close</button>
+        </div>
+      </app-modal-shell>
     </div>
   `,
   styles: [`
@@ -239,7 +244,7 @@ import { StudentAvatarComponent } from '../../../shared/student-avatar/student-a
 
     .sd-header {
       background: linear-gradient(135deg, #013828 0%, #015C3A 70%, #017A4A 100%);
-      color: #ffffff; padding: 1.35rem 1.5rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;
+      color: #ffffff; padding: 1.35rem 1.5rem; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;
     }
     .sd-header__main { display: flex; align-items: center; gap: 1.1rem; }
     .sd-header__info h2 { margin: 0; font-size: 1.3rem; font-weight: 700; }
@@ -416,21 +421,22 @@ export class StudentDetailsComponent implements OnInit, OnDestroy {
 @Component({
   selector: 'app-student-details-dialog',
   standalone: true,
-  imports: [CommonModule, MatDialogModule, StudentDetailsComponent],
+  imports: [CommonModule, MatDialogModule, StudentDetailsComponent, ModalShellComponent],
   template: `
-    <div class="sd-modal-wrap">
+    <app-modal-shell
+      title="Student Profile"
+      subtitle="SUH-1 Form, Verified University Record &amp; Documents"
+      size="detail"
+      [overlay]="false"
+      (closed)="dialogRef.close()"
+    >
       <app-student-details [studentId]="data.studentId"></app-student-details>
-      <div class="sd-modal-footer no-print">
+      <div modal-footer class="no-print">
         <button type="button" class="btn-close-modal" (click)="dialogRef.close()">Close</button>
       </div>
-    </div>
+    </app-modal-shell>
   `,
   styles: [`
-    .sd-modal-wrap { margin: -24px; }
-    .sd-modal-footer {
-      display: flex; justify-content: flex-end; padding: 0.85rem 1.5rem;
-      background: #f7fafc; border-top: 1px solid #e2e8f0;
-    }
     .btn-close-modal {
       padding: 0.55rem 1.4rem; border-radius: 8px; border: 1.5px solid #015C3A;
       background: #ffffff; color: #015C3A; font-weight: 700; cursor: pointer;

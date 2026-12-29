@@ -5,33 +5,40 @@ import { ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { AdminService } from '../../core/admin/admin.service';
 import { RoomDto } from '../../core/models/admin.model';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 @Component({
   selector: 'app-room-form',
   standalone: true,
-  imports: [ReactiveFormsModule, MatButtonModule, MatDialogModule],
+  imports: [ReactiveFormsModule, MatButtonModule, MatDialogModule, ModalShellComponent],
   template: `
-    <h2 mat-dialog-title>{{ data?.room ? 'Edit' : 'Create' }} Room</h2>
-    <form [formGroup]="form" (ngSubmit)="save()">
-      <mat-dialog-content>
-        <div class="field"><label>Block</label><input matInput formControlName="block"></div>
-        <div class="field"><label>Floor</label><input type="number" matInput formControlName="floor"></div>
-        <div class="field"><label>Room Number</label><input matInput formControlName="number"></div>
-        <div class="field"><label>Total Beds</label><input type="number" matInput formControlName="totalBeds"></div>
-      </mat-dialog-content>
-      <mat-dialog-actions align="end">
-        <button mat-button mat-dialog-close>Cancel</button>
-        <button mat-raised-button color="primary" type="submit" [disabled]="form.invalid">Save</button>
-      </mat-dialog-actions>
-    </form>
+    <app-modal-shell
+      [title]="(data?.room ? 'Edit ' : 'Create ') + 'Room'"
+      size="confirm"
+      [overlay]="false"
+      (closed)="close()"
+    >
+      <form [formGroup]="form" (ngSubmit)="save()" id="room-form">
+        <div class="field"><label>Block</label><input formControlName="block"></div>
+        <div class="field"><label>Floor</label><input type="number" formControlName="floor"></div>
+        <div class="field"><label>Room Number</label><input formControlName="number"></div>
+        <div class="field"><label>Total Beds</label><input type="number" formControlName="totalBeds"></div>
+      </form>
+      <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+        <button mat-button type="button" (click)="close()">Cancel</button>
+        <button mat-raised-button color="primary" type="submit" form="room-form" [disabled]="form.invalid">Save</button>
+      </div>
+    </app-modal-shell>
   `,
-  styles: [`.field { margin-bottom: .8rem; }`]
+  styles: [`.field { margin-bottom: .8rem; display: flex; flex-direction: column; gap: 4px; } .field input { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; }`]
 })
 export class RoomFormComponent implements OnInit {
   private fb = inject(FormBuilder);
   private admin = inject(AdminService);
   private dialogRef = inject(MatDialogRef<RoomFormComponent>);
   @Input() data?: { room?: RoomDto; hostelId?: number };
+
+  close() { this.dialogRef.close(); }
 
   form = this.fb.group({
     block: ['', Validators.required],

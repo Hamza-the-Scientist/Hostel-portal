@@ -11,6 +11,7 @@ import {
   DEMO_ADMIN,
   DEMO_APPLICANTS,
   DEMO_BLOCKED_STUDENTS,
+  DEMO_EXTRA_APPLICANTS,
   DEMO_RESIDENTS,
   DEMO_UNREGISTERED_RECORDS,
   STUDENT_DEMO_PASSWORD,
@@ -173,32 +174,35 @@ async function main() {
   });
   y += 16;
 
-  // SECTION 3: Fee-Verified Applicants
-  const s3 = '3. Fee-Verified Applicants (28 Seeded — Round 1 Merit Pool)';
+  // SECTION 3: Fee-Verified Applicants (28 + 38 = 66)
+  const allApplicants = [...DEMO_APPLICANTS, ...DEMO_EXTRA_APPLICANTS];
+  const s3 = `3. Fee-Verified Applicants (${allApplicants.length} Seeded — Round 1 Merit Pool)`;
   headings.push(s3);
   y = ensureSpace(doc, y, 60);
   doc.fillColor('#013828').font('Helvetica-Bold').fontSize(12).text(s3, 36, y);
   y += 18;
   const appCols = [
-    { label: 'CNIC', x: 36, w: 120 },
-    { label: 'Password', x: 156, w: 95 },
-    { label: 'Name', x: 251, w: 175 },
-    { label: 'District', x: 426, w: 125 },
-    { label: 'Category', x: 551, w: 125 },
-    { label: 'CPN', x: 676, w: 130 },
+    { label: 'CNIC', x: 36, w: 112 },
+    { label: 'Password', x: 148, w: 85 },
+    { label: 'Name', x: 233, w: 155 },
+    { label: 'Gender', x: 388, w: 62 },
+    { label: 'District', x: 450, w: 130 },
+    { label: 'CPN', x: 580, w: 80 },
+    { label: 'Category', x: 660, w: 146 },
   ];
   y = drawTableHeader(doc, appCols, y);
-  DEMO_APPLICANTS.forEach((a, idx) => {
+  allApplicants.forEach((a, idx) => {
     y = ensureSpace(doc, y, 20);
     if (y === 44) y = drawTableHeader(doc, appCols, y);
     if (idx % 2 === 1) doc.rect(36, y, 770, 18).fill('#F8FAFC');
     doc.fillColor('#0F172A').font('Helvetica').fontSize(7.8);
-    doc.text(a.cnic, 40, y + 5, { width: 112 });
-    doc.text(STUDENT_DEMO_PASSWORD, 160, y + 5, { width: 87 });
-    doc.text(`${a.firstName} ${a.lastName} (${a.gender[0]})`, 255, y + 5, { width: 167 });
-    doc.text(a.district, 430, y + 5, { width: 117 });
-    doc.text(a.admissionCategory, 555, y + 5, { width: 117 });
-    doc.text(a.cpn.toFixed(2), 680, y + 5, { width: 122 });
+    doc.text(a.cnic, 40, y + 5, { width: 104 });
+    doc.text(STUDENT_DEMO_PASSWORD, 152, y + 5, { width: 77 });
+    doc.text(`${a.firstName} ${a.lastName}`, 237, y + 5, { width: 147 });
+    doc.text(a.gender, 392, y + 5, { width: 54 });
+    doc.text(a.district, 454, y + 5, { width: 122 });
+    doc.text(a.cpn.toFixed(2), 584, y + 5, { width: 72 });
+    doc.text(a.admissionCategory, 664, y + 5, { width: 138 });
     y += 18;
   });
   y += 16;

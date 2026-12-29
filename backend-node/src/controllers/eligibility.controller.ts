@@ -8,10 +8,9 @@ import { AuditLog } from '../entities/AuditLog';
 import { CategoryRule } from '../entities/CategoryRule';
 import { District } from '../entities/District';
 import { DistrictRule, RuleEffect, RuleScope } from '../entities/DistrictRule';
-import { EligibilityRule } from '../entities/EligibilityRule';
 import { Hostel } from '../entities/Hostel';
 import { transition } from '../services/application-transition.service';
-import { EligibilityService, evaluateRulesSync } from '../services/eligibility.service';
+import { EligibilityService } from '../services/eligibility.service';
 
 const PRE_ALLOCATION_STATUSES: ApplicationStatus[] = [
   ApplicationStatus.PendingConfirmation,
@@ -47,83 +46,7 @@ export class EligibilityController {
     }
   }
 
-  static async getCampuses(_req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      res.json(await EligibilityService.getCampuses());
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  // ── Legacy Hostel Rules (AcademicYear, Program, MinCpn, Campus) ────────────
-  static async getRulesByHostel(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const hostelId = parseInt(req.params.hostelId, 10);
-      const ruleRepo = AppDataSource.getRepository(EligibilityRule);
-      const rules = await ruleRepo.find({ where: { hostelId }, order: { createdAt: 'ASC' } });
-      res.json(rules);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async createRule(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const { hostelId, ruleType, mode, values, isActive } = req.body;
-      if (!hostelId || !ruleType || !mode) {
-        res.status(400).json({ message: 'hostelId, ruleType, and mode are required.' });
-        return;
-      }
-      if (!values || !Array.isArray(values) || values.length === 0) {
-        res.status(400).json({ message: 'At least one value is required.' });
-        return;
-      }
-      const ruleRepo = AppDataSource.getRepository(EligibilityRule);
-      const saved = await ruleRepo.save(
-        ruleRepo.create({ hostelId, ruleType, mode, values, isActive: isActive !== false })
-      );
-      res.status(201).json(saved);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async updateRule(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const id = parseInt(req.params.id, 10);
-      const ruleRepo = AppDataSource.getRepository(EligibilityRule);
-      const rule = await ruleRepo.findOne({ where: { ruleId: id } });
-      if (!rule) {
-        res.status(404).json({ message: 'Rule not found' });
-        return;
-      }
-      if (req.body.ruleType !== undefined) rule.ruleType = req.body.ruleType;
-      if (req.body.mode !== undefined) rule.mode = req.body.mode;
-      if (req.body.values !== undefined) rule.values = req.body.values;
-      if (req.body.isActive !== undefined) rule.isActive = req.body.isActive;
-      res.json(await ruleRepo.save(rule));
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async deleteRule(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const id = parseInt(req.params.id, 10);
-      const ruleRepo = AppDataSource.getRepository(EligibilityRule);
-      const rule = await ruleRepo.findOne({ where: { ruleId: id } });
-      if (!rule) {
-        res.status(404).json({ message: 'Rule not found' });
-        return;
-      }
-      await ruleRepo.remove(rule);
-      res.json({ message: 'Rule deleted successfully' });
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  // ── District Rules (Step A & D) ────────────────────────────────────────────
+  // ── District Rules ─────────────────────────────────────────────────────────
   static async getDistrictRules(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const scope = (req.query.scope as string | undefined)?.trim();
@@ -401,22 +324,87 @@ export class EligibilityController {
     }
   }
 
-  // ── Impact Preview, Check-a-Student & Run Eligibility Check ────────────────
+  static async deleteCategoryRule(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const repo = AppDataSource.getRepository(CategoryRule);
+      const auditRepo = AppDataSource.getRepository(AuditLog);
+      const rule = await repo.findOne({ where: { ruleId: id } });
+      if (!rule) {
+        res.status(404).json({ message: 'Category rule not found.' });
+        return;
+      }
+      await repo.remove(rule);
+      await auditRepo.save(
+        auditRepo.create({
+          tableName: 'category_rules',
+          recordId: String(id),
+          action: 'DELETE',
+          oldValues: rule,
+          performedByUserId: req.user?.userId || null,
+          ipAddress: req.ip,
+        })
+      );
+      res.json({ message: 'Category rule deleted.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getEffectiveRules(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const hostelId = parseInt(req.params.hostelId, 10);
+      const [districts, distRules, catRules] = await Promise.all([
+        AppDataSource.getRepository(District).find({ order: { name: 'ASC' } }),
+        AppDataSource.getRepository(DistrictRule).find({ where: { isActive: true } }),
+        AppDataSource.getRepository(CategoryRule).find({ where: { isActive: true } }),
+      ]);
+
+      const resolveDist = (districtId: number | null, districtName: string) => {
+        const hExact = districtId !== null ? distRules.find((r) => r.scope === 'Hostel' && r.hostelId === hostelId && r.districtId === districtId) : undefined;
+        if (hExact) return { ruleType: 'District' as const, label: districtName, effect: hExact.effect, source: 'Hostel', note: hExact.note };
+        const hWild = distRules.find((r) => r.scope === 'Hostel' && r.hostelId === hostelId && r.districtId === null);
+        if (hWild) return { ruleType: 'District' as const, label: districtName, effect: hWild.effect, source: 'Hostel', note: hWild.note };
+        const gExact = districtId !== null ? distRules.find((r) => r.scope === 'Global' && r.districtId === districtId) : undefined;
+        if (gExact) return { ruleType: 'District' as const, label: districtName, effect: gExact.effect, source: 'Global', note: gExact.note };
+        const gWild = distRules.find((r) => r.scope === 'Global' && r.districtId === null);
+        if (gWild) return { ruleType: 'District' as const, label: districtName, effect: gWild.effect, source: 'Global', note: gWild.note };
+        return { ruleType: 'District' as const, label: districtName, effect: 'Allow' as const, source: 'Default', note: null };
+      };
+
+      const distRows = districts.map((d) => resolveDist(d.districtId, d.name));
+      distRows.push(resolveDist(null, 'All other / unmapped districts'));
+
+      const catList: Array<'Merit' | 'SelfFinance' | 'Evening'> = ['Merit', 'SelfFinance', 'Evening'];
+      const catRows = catList.map((cat) => {
+        const label = cat === 'SelfFinance' ? 'Self Finance' : cat;
+        const hRule = catRules.find((r) => r.scope === 'Hostel' && r.hostelId === hostelId && r.admissionCategory === cat);
+        if (hRule) return { ruleType: 'Admission Category' as const, label, effect: hRule.effect, source: 'Hostel', note: hRule.note };
+        const gRule = catRules.find((r) => r.scope === 'Global' && r.admissionCategory === cat);
+        if (gRule) return { ruleType: 'Admission Category' as const, label, effect: gRule.effect, source: 'Global', note: gRule.note };
+        return { ruleType: 'Admission Category' as const, label, effect: 'Allow' as const, source: 'Default', note: null };
+      });
+
+      res.json({ districts: distRows, categories: catRows });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // ── Impact Preview & Run Eligibility Check ─────────────────────────────────
   static async impactPreview(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { type, action, rule } = req.body || {};
       const activeYear = await AppDataSource.getRepository(AcademicYear).findOne({ where: { isActive: true } });
       const academicYear = activeYear?.label || '2025-2026';
 
-      const [apps, hostels, curDistRules, curCatRules, allLegacy] = await Promise.all([
+      const [apps, hostels, curDistRules, curCatRules] = await Promise.all([
         AppDataSource.getRepository(Application).find({
           where: PRE_ALLOCATION_STATUSES.map((st) => ({ academicYear, status: st })),
-          relations: ['preferences'],
         }),
         AppDataSource.getRepository(Hostel).find({ where: { isActive: true, isDeleted: false } }),
         AppDataSource.getRepository(DistrictRule).find(),
         AppDataSource.getRepository(CategoryRule).find(),
-        AppDataSource.getRepository(EligibilityRule).find({ where: { isActive: true } }),
       ]);
 
       const simDist = curDistRules.map((r) => ({ ...r }));
@@ -451,28 +439,32 @@ export class EligibilityController {
           }
         }
       } else if (type === 'category' && rule) {
-        const idx = simCat.findIndex(
-          (r) =>
-            r.scope === rule.scope &&
-            r.hostelId === (rule.hostelId ?? null) &&
-            r.admissionCategory === rule.admissionCategory
-        );
-        const entry = {
-          ruleId: rule.ruleId || 0,
-          scope: rule.scope,
-          hostelId: rule.scope === 'Hostel' ? Number(rule.hostelId) : null,
-          admissionCategory: rule.admissionCategory,
-          effect: rule.effect,
-          note: rule.note || null,
-          isActive: rule.isActive !== false,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
-        if (idx >= 0) simCat[idx] = entry;
-        else simCat.push(entry);
+        if (action === 'delete' && rule.ruleId) {
+          const idx = simCat.findIndex((r) => r.ruleId === rule.ruleId);
+          if (idx >= 0) simCat.splice(idx, 1);
+        } else if (action === 'save') {
+          const idx = simCat.findIndex(
+            (r) =>
+              r.scope === rule.scope &&
+              r.hostelId === (rule.hostelId ?? null) &&
+              r.admissionCategory === rule.admissionCategory
+          );
+          const entry = {
+            ruleId: rule.ruleId || 0,
+            scope: rule.scope,
+            hostelId: rule.scope === 'Hostel' ? Number(rule.hostelId) : null,
+            admissionCategory: rule.admissionCategory,
+            effect: rule.effect,
+            note: rule.note || null,
+            isActive: rule.isActive !== false,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          if (idx >= 0) simCat[idx] = entry;
+          else simCat.push(entry);
+        }
       }
 
-      const hostelMap = new Map(hostels.map((h) => [h.hostelId, h]));
       let totalAffected = 0;
       let notYetVerified = 0;
       let underProcess = 0;
@@ -481,53 +473,29 @@ export class EligibilityController {
         const studentInput = await EligibilityService.buildEvalStudentInput(app.studentId);
         if (!studentInput) continue;
 
-        let wasOk = true;
-        let nowOk = true;
-        for (const p of app.preferences || []) {
-          const h = hostelMap.get(p.hostelId);
-          if (!h) continue;
-          const hLeg = allLegacy.filter((l) => l.hostelId === h.hostelId);
-          const before = evaluateRulesSync({
-            student: studentInput,
-            hostel: { hostelId: h.hostelId, name: h.name, gender: h.gender },
-            districtRules: curDistRules,
-            categoryRules: curCatRules,
-            legacyRules: hLeg,
-          });
-          const after = evaluateRulesSync({
-            student: studentInput,
-            hostel: { hostelId: h.hostelId, name: h.name, gender: h.gender },
-            districtRules: simDist,
-            categoryRules: simCat,
-            legacyRules: hLeg,
-          });
-          if (!before.eligible) wasOk = false;
-          if (!after.eligible) nowOk = false;
-        }
+        const before = EligibilityService.filterCandidateHostelsSync({
+          student: studentInput,
+          hostels,
+          districtRules: curDistRules,
+          categoryRules: curCatRules,
+        });
+        const after = EligibilityService.filterCandidateHostelsSync({
+          student: studentInput,
+          hostels,
+          districtRules: simDist,
+          categoryRules: simCat,
+        });
 
-        if (wasOk !== nowOk || !nowOk) {
-          if (wasOk && !nowOk) {
-            totalAffected++;
-            if (NOT_YET_VERIFIED_STATUSES.has(app.status)) notYetVerified++;
-            else underProcess++;
-          }
+        const wasOk = before.candidates.length > 0;
+        const nowOk = after.candidates.length > 0;
+        if (wasOk && !nowOk) {
+          totalAffected++;
+          if (NOT_YET_VERIFIED_STATUSES.has(app.status)) notYetVerified++;
+          else underProcess++;
         }
       }
 
       res.json({ totalAffected, notYetVerified, underProcess });
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async checkStudent(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const studentId = parseInt(req.params.studentId, 10);
-      if (isNaN(studentId)) {
-        res.status(400).json({ message: 'Invalid studentId' });
-        return;
-      }
-      res.json(await EligibilityService.evaluateAllHostels(studentId));
     } catch (error) {
       next(error);
     }
@@ -542,21 +510,15 @@ export class EligibilityController {
 
       const apps = await AppDataSource.getRepository(Application).find({
         where: PRE_ALLOCATION_STATUSES.map((st) => ({ academicYear, status: st })),
-        relations: ['preferences'],
       });
 
       let movedToIneligible = 0;
       let stillEligible = 0;
 
       for (const app of apps) {
-        const reasons: string[] = [];
-        for (const p of app.preferences || []) {
-          const evalRes = await EligibilityService.evaluate(app.studentId, p.hostelId);
-          if (!evalRes.eligible) reasons.push(...evalRes.reasons);
-        }
-
-        if (reasons.length > 0) {
-          const uniqueReason = Array.from(new Set(reasons))[0];
+        const cand = await EligibilityService.getCandidateHostelsDetailed(app.studentId);
+        if (cand.candidates.length === 0) {
+          const uniqueReason = cand.reasons[0] || 'Does not meet hostel eligibility rules.';
           await transition(
             app.applicationId,
             ApplicationStatus.Ineligible,

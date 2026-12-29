@@ -6,6 +6,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { AdminService } from '../../core/admin/admin.service';
+import { AllocationStatusService } from '../../core/admin/allocation-status.service';
 import { DashboardStats } from '../../core/models/admin.model';
 
 @Component({
@@ -17,6 +18,7 @@ import { DashboardStats } from '../../core/models/admin.model';
 })
 export class AdminDashboardComponent implements OnInit {
   private admin = inject(AdminService);
+  private allocStatusSvc = inject(AllocationStatusService);
   private snack = inject(MatSnackBar);
   private cdr = inject(ChangeDetectorRef);
   private router = inject(Router);
@@ -35,7 +37,7 @@ export class AdminDashboardComponent implements OnInit {
 
   loading = false;
   loadingStats = true;
-  allocationStatus$ = this.admin.getAllocationStatus();
+  allocationStatus$ = this.allocStatusSvc.refresh();
 
   ngOnInit() {
     this.loadStats();
@@ -74,17 +76,9 @@ export class AdminDashboardComponent implements OnInit {
   }
 
   toggle(open: boolean) {
-    this.loading = true;
-    this.admin.setAllocationStatus(open).subscribe({
-      next: () => {
-        this.snack.open('Allocation ' + (open ? 'opened' : 'closed'), 'OK', { duration: 3000 });
-        this.allocationStatus$ = this.admin.getAllocationStatus();
-        this.loading = false;
-        this.cdr.markForCheck();
-      },
-      error: (err: any) => {
-        this.snack.open('Error: ' + err.message, 'Close');
-        this.loading = false;
+    this.allocStatusSvc.openConfirmDialog(open).subscribe((updated) => {
+      if (updated) {
+        this.allocationStatus$ = this.allocStatusSvc.refresh();
         this.cdr.markForCheck();
       }
     });

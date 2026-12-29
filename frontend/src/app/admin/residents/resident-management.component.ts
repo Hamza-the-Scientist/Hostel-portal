@@ -12,36 +12,26 @@ import { AdminService } from '../../core/admin/admin.service';
 import { ResidentChallanDto, ResidentDetailDto, ResidentDto } from '../../core/models/admin.model';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 /** Themed modal for full resident profile + challan history + manual payment verification */
 @Component({
   selector: 'app-resident-detail-dialog',
   standalone: true,
-  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent],
+  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent, ModalShellComponent],
   template: `
-    <div class="resident-dialog">
-      <div class="dialog-header">
-        <div style="display:flex; justify-content:center; margin-bottom:0.5rem;">
-          <app-student-avatar
-            [studentId]="data.studentId"
-            [name]="detail()?.studentName || data.studentName || 'Resident'"
-            [hasPhoto]="data.hasPhoto"
-            [photoVersion]="data.photoVersion"
-            [size]="58"
-          ></app-student-avatar>
-        </div>
-        <h2>{{ detail()?.studentName || data.studentName || 'Resident Profile' }}</h2>
-        <p class="header-subtitle">
-          {{ detail()?.rollNumber || data.rollNumber }} • {{ detail()?.residencyStatus || data.status }}
-        </p>
+    <app-modal-shell
+      [title]="detail()?.studentName || data.studentName || 'Resident Profile'"
+      [subtitle]="(detail()?.rollNumber || data.rollNumber) + ' • ' + (detail()?.residencyStatus || data.status)"
+      size="detail"
+      [overlay]="false"
+      (closed)="close()"
+    >
+      <div class="loading-bar" *ngIf="loading()">
+        <div class="loading-bar-inner"></div>
       </div>
 
-      <div class="dialog-body">
-        <div class="loading-bar" *ngIf="loading()">
-          <div class="loading-bar-inner"></div>
-        </div>
-
-        <ng-container *ngIf="detail() as d">
+      <ng-container *ngIf="detail() as d">
           <!-- Student Details -->
           <div class="section-title">Student Details</div>
           <div class="detail-grid">
@@ -168,21 +158,19 @@ import { StudentDetailsDialogComponent } from '../shared/student-details/student
             </div>
           </div>
         </ng-container>
-      </div>
 
-      <div class="dialog-footer">
+      <div modal-footer style="display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px;">
         <button
           type="button"
           class="btn-close"
-          style="margin-right:auto;"
           *ngIf="detail()?.studentId || data.studentId"
           (click)="openFullProfile()"
         >
           Full Student Details
         </button>
-        <button class="btn-close" (click)="close()">Close</button>
+        <button class="btn-close" style="margin-left:auto;" (click)="close()">Close</button>
       </div>
-    </div>
+    </app-modal-shell>
   `,
   styles: [`
     .resident-dialog { font-family: 'Inter', 'Segoe UI', sans-serif; }
@@ -364,8 +352,9 @@ export class ResidentDetailDialogComponent implements OnInit {
     const sid = this.detail()?.studentId || this.data.studentId;
     if (!sid) return;
     this.dialog.open(StudentDetailsDialogComponent, {
-      width: '860px',
-      maxWidth: '96vw',
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
       data: { studentId: sid },
     });
   }
@@ -691,8 +680,9 @@ export class ResidentManagementComponent implements OnInit {
 
   viewDetails(resident: ResidentDto) {
     const ref = this.dialog.open(ResidentDetailDialogComponent, {
-      width: '720px',
-      maxWidth: '96vw',
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
       data: resident
     });
     ref.afterClosed().subscribe((changed) => {

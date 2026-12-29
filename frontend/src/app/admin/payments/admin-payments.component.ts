@@ -11,31 +11,21 @@ import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { PaymentRecordDto } from '../../core/models/admin.model';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 @Component({
   selector: 'app-payment-slip-review-dialog',
   standalone: true,
-  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatDialogModule, StudentAvatarComponent],
+  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatDialogModule, StudentAvatarComponent, ModalShellComponent],
   template: `
-    <div class="slip-dialog">
-      <div class="dialog-header">
-        <div class="header-student">
-          <app-student-avatar
-            [studentId]="data.studentId"
-            [name]="data.studentName"
-            [hasPhoto]="data.hasPhoto"
-            [photoVersion]="data.photoVersion"
-            [size]="48"
-          ></app-student-avatar>
-          <div>
-            <h2>Challan {{ data.challanNumber || '—' }}</h2>
-            <p>{{ data.studentName || 'Unknown' }} &bull; {{ data.rollNumber || data.cnic }}</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="dialog-body">
-        <div class="detail-grid">
+    <app-modal-shell
+      [title]="'Challan ' + (data.challanNumber || '—')"
+      [subtitle]="(data.studentName || 'Unknown') + ' • ' + (data.rollNumber || data.cnic)"
+      size="detail"
+      [overlay]="false"
+      (closed)="close()"
+    >
+      <div class="detail-grid">
           <div class="kv"><span class="k">Fee Type</span><span class="v">{{ formatType(data.type) }}</span></div>
           <div class="kv"><span class="k">Amount</span><span class="v">PKR {{ data.amount | number:'1.0-0' }}</span></div>
           <div class="kv"><span class="k">Challan Status</span><span class="v">{{ data.status }}</span></div>
@@ -73,9 +63,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
             </button>
           </div>
         </div>
-      </div>
-
-      <div class="dialog-footer">
+      <div modal-footer style="display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
         <div class="left-actions" *ngIf="data.submissionId && data.status !== 'Verified'">
           <button
             type="button"
@@ -95,9 +83,9 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
             Reject Slip
           </button>
         </div>
-        <button type="button" class="btn-outline" (click)="close()">Close</button>
+        <button type="button" class="btn-outline" style="margin-left:auto;" (click)="close()">Close</button>
       </div>
-    </div>
+    </app-modal-shell>
   `,
   styles: [`
     .slip-dialog { font-family: 'Inter', 'Segoe UI', sans-serif; }
@@ -451,8 +439,9 @@ export class AdminPaymentsComponent implements OnInit {
   openReview(row: PaymentRecordDto) {
     const ref = this.dialog.open(PaymentSlipReviewDialogComponent, {
       data: row,
-      width: '680px',
-      maxWidth: '95vw',
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
     });
     ref.afterClosed().subscribe((changed) => {
       if (changed) {

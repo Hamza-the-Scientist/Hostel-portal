@@ -5,11 +5,12 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 @Component({
   selector: 'app-seat-distribution',
   standalone: true,
-  imports: [CommonModule, FormsModule, DecimalPipe, DatePipe, MatButtonModule, MatSnackBarModule],
+  imports: [CommonModule, FormsModule, DecimalPipe, DatePipe, MatButtonModule, MatSnackBarModule, ModalShellComponent],
   template: `
     <div class="sd-page">
       <div class="page-header">
@@ -244,33 +245,35 @@ import { AdminService } from '../../core/admin/admin.service';
       </div>
 
       <!-- Confirmation Modal -->
-      <div class="modal-backdrop" *ngIf="confirmMode() !== null">
-        <div class="modal-card">
-          <h3>{{ confirmMode() === 'all' ? 'Distribute Seats for All Hostels' : ('Distribute Seats: ' + preview()?.hostelName) }}</h3>
-          <p *ngIf="confirmMode() === 'single' && preview() as p">
-            Capacity: <strong>{{ p.capacity }}</strong> beds &bull;
-            Counted Applicants: <strong>{{ p.totalApplicants }}</strong> &bull;
-            District Quotas: <strong>{{ p.sumFinalSeats }}</strong> &bull;
-            Open Pool: <strong>{{ p.openPoolSeats }}</strong>.
-          </p>
-          <p *ngIf="confirmMode() === 'all'">
-            This will recompute and save proportional district quotas for all unlocked hostels in cycle
-            <strong>{{ academicYear() }}</strong>.
-          </p>
-          <div class="formula-note">
-            Formula: Each district receives <code>round((applicants / N) &times; capacity)</code> reconciled by largest-remainder and capped at its applicant count.
-          </div>
-          <div class="warn-box" *ngIf="showOpenDeadlineWarning()">
-            &#9888; Hostel allocation is still open or the application deadline has not passed. More applications may still arrive, and you can re-distribute until allocation starts.
-          </div>
-          <div class="modal-actions">
-            <button type="button" class="btn-outline" [disabled]="acting()" (click)="confirmMode.set(null)">Cancel</button>
-            <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmDistribute()">
-              {{ acting() ? 'Saving...' : 'Confirm & Distribute' }}
-            </button>
-          </div>
+      <app-modal-shell
+        *ngIf="confirmMode() !== null"
+        [title]="confirmMode() === 'all' ? 'Distribute Seats for All Hostels' : ('Distribute Seats: ' + preview()?.hostelName)"
+        size="confirm"
+        (closed)="confirmMode.set(null)"
+      >
+        <p *ngIf="confirmMode() === 'single' && preview() as p" style="margin:0;">
+          Capacity: <strong>{{ p.capacity }}</strong> beds &bull;
+          Counted Applicants: <strong>{{ p.totalApplicants }}</strong> &bull;
+          District Quotas: <strong>{{ p.sumFinalSeats }}</strong> &bull;
+          Open Pool: <strong>{{ p.openPoolSeats }}</strong>.
+        </p>
+        <p *ngIf="confirmMode() === 'all'" style="margin:0;">
+          This will recompute and save proportional district quotas for all unlocked hostels in cycle
+          <strong>{{ academicYear() }}</strong>.
+        </p>
+        <div class="formula-note">
+          Formula: Each district receives <code>round((applicants / N) &times; capacity)</code> reconciled by largest-remainder and capped at its applicant count.
         </div>
-      </div>
+        <div class="warn-box" *ngIf="showOpenDeadlineWarning()">
+          &#9888; Hostel allocation is still open or the application deadline has not passed. More applications may still arrive, and you can re-distribute until allocation starts.
+        </div>
+        <div modal-footer class="modal-actions">
+          <button type="button" class="btn-outline" [disabled]="acting()" (click)="confirmMode.set(null)">Cancel</button>
+          <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmDistribute()">
+            {{ acting() ? 'Saving...' : 'Confirm & Distribute' }}
+          </button>
+        </div>
+      </app-modal-shell>
     </div>
   `,
   styles: [`

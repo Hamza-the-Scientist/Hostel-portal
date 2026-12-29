@@ -53,3 +53,6 @@ desktop.ini
 *.log
 *.tmp
 *.swp
+
+Demo-Credentials.pdf
+backend-node/backups/

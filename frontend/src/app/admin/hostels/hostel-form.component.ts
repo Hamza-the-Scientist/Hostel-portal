@@ -9,6 +9,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { HostelDto } from '../../core/models/admin.model';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 interface FacilityTile {
   name: string;
@@ -19,20 +20,16 @@ interface FacilityTile {
 @Component({
   selector: 'app-hostel-form',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, FormsModule, MatButtonModule, MatDialogModule, MatIconModule],
+  imports: [CommonModule, ReactiveFormsModule, FormsModule, MatButtonModule, MatDialogModule, MatIconModule, ModalShellComponent],
   template: `
-    <div class="hostel-dialog">
-      <!-- Sticky Header with Generous Top Padding -->
-      <div class="dialog-header">
-        <div class="header-icon">
-          <mat-icon>domain</mat-icon>
-        </div>
-        <h2>{{ data ? 'Edit Hostel Details' : 'Add a new Hostel' }}</h2>
-        <p class="header-subtitle">{{ data ? 'Update existing hostel information & media' : 'Fill in complete details to register a new hostel' }}</p>
-      </div>
-
-      <form [formGroup]="form" (ngSubmit)="save()">
-        <div class="dialog-body">
+    <app-modal-shell
+      [title]="data ? 'Edit Hostel Details' : 'Add a new Hostel'"
+      [subtitle]="data ? 'Update existing hostel information & media' : 'Fill in complete details to register a new hostel'"
+      size="detail"
+      [overlay]="false"
+      (closed)="onCancel()"
+    >
+      <form [formGroup]="form" (ngSubmit)="save()" id="hostel-edit-form">
 
           <!-- SECTION 1: BASIC INFORMATION -->
           <div class="section-title">
@@ -208,20 +205,17 @@ interface FacilityTile {
             <mat-icon>error_outline</mat-icon>
             <span>{{ errorMsg() }}</span>
           </div>
-
-        </div>
-
-        <!-- Sticky Footer -->
-        <div class="dialog-footer">
-          <button type="button" class="btn-cancel" (click)="onCancel()" [disabled]="saving()">Cancel</button>
-          <button type="submit" class="btn-save" [disabled]="form.invalid || saving()">
-            <span *ngIf="saving()" class="spinner"></span>
-            <mat-icon *ngIf="!saving()">save</mat-icon>
-            {{ saving() ? 'Saving...' : (data ? 'Update Hostel' : 'Add Hostel') }}
-          </button>
-        </div>
       </form>
-    </div>
+
+      <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+        <button type="button" class="btn-cancel" (click)="onCancel()" [disabled]="saving()">Cancel</button>
+        <button type="submit" form="hostel-edit-form" class="btn-save" [disabled]="form.invalid || saving()">
+          <span *ngIf="saving()" class="spinner"></span>
+          <mat-icon *ngIf="!saving()">save</mat-icon>
+          {{ saving() ? 'Saving...' : (data ? 'Update Hostel' : 'Add Hostel') }}
+        </button>
+      </div>
+    </app-modal-shell>
   `,
   styles: [`
     :host {

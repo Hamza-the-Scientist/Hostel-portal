@@ -595,8 +595,9 @@ export class StudentManagementComponent implements OnInit {
   view(student: StudentDto) {
     if (!student.studentId) return;
     this.dialog.open(StudentDetailsDialogComponent, {
-      width: '860px',
-      maxWidth: '96vw',
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
       data: { studentId: student.studentId }
     });
   }

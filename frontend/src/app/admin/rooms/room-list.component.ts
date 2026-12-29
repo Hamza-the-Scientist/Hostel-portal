@@ -18,6 +18,7 @@ import {
 } from '../../core/models/admin.model';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 interface HostelRoomGroup {
   hostelId: number | null;
@@ -28,7 +29,7 @@ interface HostelRoomGroup {
 @Component({
   selector: 'app-room-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatDialogModule, MatIconModule, MatButtonModule, StudentAvatarComponent],
+  imports: [CommonModule, FormsModule, MatDialogModule, MatIconModule, MatButtonModule, StudentAvatarComponent, ModalShellComponent],
   template: `
     <div class="rooms-page">
       <!-- Page Header -->
@@ -291,43 +292,21 @@ interface HostelRoomGroup {
       </ng-container>
 
       <!-- LEVEL 3: ROOM DETAIL MODAL -->
-      <div
-        class="modal-backdrop"
+      <app-modal-shell
         *ngIf="roomDetailOpen()"
-        (click)="closeRoomModal()"
+        [title]="'Room ' + (roomDetail()?.roomNumber || '')"
+        [subtitle]="'Hostels > ' + (roomDetail()?.hostelName || 'Hostel') + ' > Room ' + (roomDetail()?.roomNumber || '')"
+        size="detail"
+        (closed)="closeRoomModal()"
       >
-        <div
-          class="room-modal"
-          role="dialog"
-          aria-modal="true"
-          (click)="$event.stopPropagation()"
-        >
-          <div class="room-modal__header">
-            <div class="room-modal__breadcrumb">
-              <span>Hostels</span>
-              <span>&gt;</span>
-              <span>{{ roomDetail()?.hostelName || 'Hostel' }}</span>
-              <span>&gt;</span>
-              <strong>Room {{ roomDetail()?.roomNumber }}</strong>
-            </div>
-            <button
-              type="button"
-              class="modal-close-x"
-              aria-label="Close room detail"
-              (click)="closeRoomModal()"
-            >
-              <mat-icon>close</mat-icon>
-            </button>
+        <div *ngIf="roomDetailLoading()">
+          <div class="loading-bar">
+            <div class="loading-bar-inner"></div>
           </div>
+          <p class="loading-text">Loading room and bed details...</p>
+        </div>
 
-          <div class="room-modal__body" *ngIf="roomDetailLoading()">
-            <div class="loading-bar">
-              <div class="loading-bar-inner"></div>
-            </div>
-            <p class="loading-text">Loading room and bed details...</p>
-          </div>
-
-          <div class="room-modal__body" *ngIf="!roomDetailLoading() && roomDetail() as rd">
+        <ng-container *ngIf="!roomDetailLoading() && roomDetail() as rd">
             <!-- Room Summary Strip -->
             <div class="room-summary-grid">
               <div class="summary-item">
@@ -409,114 +388,91 @@ interface HostelRoomGroup {
                 </div>
               </div>
             </div>
-          </div>
+        </ng-container>
 
-          <div class="room-modal__footer">
-            <button
-              type="button"
-              class="btn-edit-room-modal"
-              *ngIf="roomDetail() as rd"
-              (click)="openEditRoom(rd)"
-            >
-              <mat-icon>edit</mat-icon>
-              Edit Room
-            </button>
-            <button type="button" class="btn-modal-close" (click)="closeRoomModal()">Close</button>
-          </div>
+        <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+          <button
+            type="button"
+            class="btn-edit-room-modal"
+            *ngIf="roomDetail() as rd"
+            (click)="openEditRoom(rd)"
+          >
+            <mat-icon>edit</mat-icon>
+            Edit Room
+          </button>
+          <button type="button" class="btn-modal-close" (click)="closeRoomModal()">Close</button>
         </div>
-      </div>
+      </app-modal-shell>
 
       <!-- EDIT ROOM MODAL -->
-      <div
-        class="modal-backdrop"
+      <app-modal-shell
         *ngIf="editRoomTarget() as ert"
-        (click)="closeEditRoom()"
+        [title]="'Edit Room ' + ert.roomNumber"
+        [subtitle]="ert.hostelName || 'Hostel'"
+        size="confirm"
+        [closeOnBackdrop]="!savingRoom()"
+        [closeOnEsc]="!savingRoom()"
+        (closed)="closeEditRoom()"
       >
-        <div
-          class="edit-room-modal"
-          role="dialog"
-          aria-modal="true"
-          (click)="$event.stopPropagation()"
-        >
-          <div class="room-modal__header">
-            <div class="room-modal__breadcrumb">
-              <strong>Edit Room {{ ert.roomNumber }}</strong>
-              <span>({{ ert.hostelName || 'Hostel' }})</span>
-            </div>
-            <button type="button" class="modal-close-x" (click)="closeEditRoom()">
-              <mat-icon>close</mat-icon>
-            </button>
-          </div>
-
-          <div class="room-modal__body">
-            <div class="edit-field">
-              <label for="editRoomNumber">Room Number</label>
-              <input id="editRoomNumber" type="text" [(ngModel)]="editRoomForm.roomNumber" />
-            </div>
-
-            <div class="edit-field">
-              <label for="editRoomCapacity">Bed Capacity (occupied: {{ ert.occupiedCount }})</label>
-              <input id="editRoomCapacity" type="number" [min]="ert.occupiedCount || 1" [(ngModel)]="editRoomForm.capacity" />
-            </div>
-
-            <div class="edit-field">
-              <label for="editRoomStatus">Room Status</label>
-              <select id="editRoomStatus" [(ngModel)]="editRoomForm.status">
-                <option value="Available">Available</option>
-                <option value="Maintenance">Maintenance</option>
-              </select>
-            </div>
-
-            <div class="edit-error-banner" *ngIf="editRoomError()">
-              <mat-icon>error_outline</mat-icon>
-              <span>{{ editRoomError() }}</span>
-            </div>
-          </div>
-
-          <div class="room-modal__footer">
-            <button
-              type="button"
-              class="btn-delete-room"
-              *ngIf="ert.occupiedCount === 0"
-              [disabled]="savingRoom()"
-              (click)="askDeleteRoom(ert)"
-            >
-              Remove Room
-            </button>
-            <button type="button" class="btn-modal-close" (click)="closeEditRoom()" [disabled]="savingRoom()">
-              Cancel
-            </button>
-            <button type="button" class="btn-save-room" (click)="saveRoomEdit()" [disabled]="savingRoom()">
-              {{ savingRoom() ? 'Saving...' : 'Save Changes' }}
-            </button>
-          </div>
+        <div class="edit-field">
+          <label for="editRoomNumber">Room Number</label>
+          <input id="editRoomNumber" type="text" [(ngModel)]="editRoomForm.roomNumber" />
         </div>
-      </div>
+
+        <div class="edit-field">
+          <label for="editRoomCapacity">Bed Capacity (occupied: {{ ert.occupiedCount }})</label>
+          <input id="editRoomCapacity" type="number" [min]="ert.occupiedCount || 1" [(ngModel)]="editRoomForm.capacity" />
+        </div>
+
+        <div class="edit-field">
+          <label for="editRoomStatus">Room Status</label>
+          <select id="editRoomStatus" [(ngModel)]="editRoomForm.status">
+            <option value="Available">Available</option>
+            <option value="Maintenance">Maintenance</option>
+          </select>
+        </div>
+
+        <div class="edit-error-banner" *ngIf="editRoomError()">
+          <mat-icon>error_outline</mat-icon>
+          <span>{{ editRoomError() }}</span>
+        </div>
+
+        <div modal-footer style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
+          <button
+            type="button"
+            class="btn-delete-room"
+            *ngIf="ert.occupiedCount === 0"
+            [disabled]="savingRoom()"
+            (click)="askDeleteRoom(ert)"
+          >
+            Remove Room
+          </button>
+          <button type="button" class="btn-modal-close" (click)="closeEditRoom()" [disabled]="savingRoom()">
+            Cancel
+          </button>
+          <button type="button" class="btn-save-room" (click)="saveRoomEdit()" [disabled]="savingRoom()">
+            {{ savingRoom() ? 'Saving...' : 'Save Changes' }}
+          </button>
+        </div>
+      </app-modal-shell>
 
       <!-- DELETE ROOM CONFIRM MODAL -->
-      <div
-        class="modal-backdrop"
+      <app-modal-shell
         *ngIf="deleteRoomTarget() as drt"
-        (click)="deleteRoomTarget.set(null)"
+        [title]="'Remove Room ' + drt.roomNumber"
+        size="confirm"
+        [closeOnBackdrop]="!savingRoom()"
+        [closeOnEsc]="!savingRoom()"
+        (closed)="deleteRoomTarget.set(null)"
       >
-        <div class="edit-room-modal" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
-          <div class="room-modal__header">
-            <div class="room-modal__breadcrumb"><strong>Remove Room {{ drt.roomNumber }}</strong></div>
-            <button type="button" class="modal-close-x" (click)="deleteRoomTarget.set(null)">
-              <mat-icon>close</mat-icon>
-            </button>
-          </div>
-          <div class="room-modal__body">
-            <p>Are you sure you want to deactivate <strong>Room {{ drt.roomNumber }}</strong> in {{ drt.hostelName }}? Existing allocation history is preserved.</p>
-          </div>
-          <div class="room-modal__footer">
-            <button type="button" class="btn-modal-close" (click)="deleteRoomTarget.set(null)" [disabled]="savingRoom()">Cancel</button>
-            <button type="button" class="btn-delete-room" (click)="confirmDeleteRoom()" [disabled]="savingRoom()">
-              {{ savingRoom() ? 'Removing...' : 'Confirm Remove' }}
-            </button>
-          </div>
+        <p style="margin:0;">Are you sure you want to deactivate <strong>Room {{ drt.roomNumber }}</strong> in {{ drt.hostelName }}? Existing allocation history is preserved.</p>
+        <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn-modal-close" (click)="deleteRoomTarget.set(null)" [disabled]="savingRoom()">Cancel</button>
+          <button type="button" class="btn-delete-room" (click)="confirmDeleteRoom()" [disabled]="savingRoom()">
+            {{ savingRoom() ? 'Removing...' : 'Confirm Remove' }}
+          </button>
         </div>
-      </div>
+      </app-modal-shell>
     </div>
   `,
   styles: [`
@@ -1302,8 +1258,9 @@ export class RoomListComponent implements OnInit {
   openStudentModal(bed: BedDetailDto) {
     if (!bed.occupant) return;
     this.dialog.open(StudentDetailsDialogComponent, {
-      width: '860px',
-      maxWidth: '96vw',
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
       data: {
         studentId: bed.occupant.studentId,
       },

@@ -200,24 +200,41 @@ textarea {
   will-change: opacity, transform;
 }
 
-/* Angular Material Dialog Overrides */
+/* Angular Material Dialog Overrides (Uniform 16px radius, 90vh max-height, and safe padding) */
 .mat-mdc-dialog-container,
-.mat-mdc-dialog-surface,
-.mdc-dialog__container,
-.mdc-dialog__surface {
-  overflow: hidden !important;
-  border-radius: 12px !important;
-  padding: 0 !important;
+.mdc-dialog__container {
+  max-height: 90vh !important;
+  max-width: 94vw !important;
 }
 
-.custom-dialog-container .mat-mdc-dialog-surface {
-  padding: 0 !important;
+.mat-mdc-dialog-surface,
+.mdc-dialog__surface {
   overflow: hidden !important;
-  border-radius: 12px !important;
+  border-radius: 16px !important;
+  padding: 24px !important;
+  max-height: 90vh !important;
+  box-sizing: border-box !important;
+}
+
+.sd-shell-dialog .mat-mdc-dialog-surface,
+.sd-shell-dialog .mdc-dialog__surface {
+  padding: 0 !important;
 }
 
 .mat-mdc-dialog-content {
   overflow-x: hidden !important;
-  max-height: none !important;
-  padding: 0 !important;
+  overflow-y: auto !important;
+  max-height: 70vh !important;
+  padding: 20px 0 !important;
+}
+
+@media (max-width: 600px) {
+  .mat-mdc-dialog-surface,
+  .mdc-dialog__surface {
+    padding: 16px !important;
+  }
+  .sd-shell-dialog .mat-mdc-dialog-surface,
+  .sd-shell-dialog .mdc-dialog__surface {
+    padding: 0 !important;
+  }
 }

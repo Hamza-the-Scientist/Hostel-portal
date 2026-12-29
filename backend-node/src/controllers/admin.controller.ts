@@ -40,13 +40,17 @@ export class AdminController {
 
   static async setAllocationStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { open } = req.body;
+      const { open, deadline } = req.body || {};
       if (typeof open !== 'boolean') {
         res.status(400).json({ message: 'Property "open" (boolean) is required.' });
         return;
       }
 
-      const updated = await adminService.setAllocationStatus(open);
+      const updated = await adminService.setAllocationStatus(open, {
+        deadline,
+        userId: req.user?.userId || null,
+        ipAddress: req.ip,
+      });
       res.json(updated);
     } catch (error) {
       next(error);
@@ -437,7 +441,10 @@ export class AdminController {
 
   static async updateSettings(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const updated = await adminService.updateSettings(req.body);
+      const updated = await adminService.updateSettings(req.body, {
+        userId: req.user?.userId || null,
+        ipAddress: req.ip,
+      });
       res.json(updated);
     } catch (error) {
       next(error);

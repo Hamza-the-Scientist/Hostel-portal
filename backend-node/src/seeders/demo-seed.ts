@@ -37,9 +37,12 @@ import { EligibilityService } from '../services/eligibility.service';
 import {
   DEMO_APPLICANTS,
   DEMO_BLOCKED_STUDENTS,
+  DEMO_EXTRA_APPLICANTS,
   DEMO_RESIDENTS,
   DEMO_UNREGISTERED_RECORDS,
   DemoPersonSeed,
+  EXTRA_APPLICANTS,
+  FRESH_SEATS_PER_GENDER,
   STUDENT_DEMO_PASSWORD,
 } from './demo-data';
 
@@ -64,7 +67,8 @@ async function generateInitialsImage(initials: string, subtitle: string): Promis
 async function ensureStudentDocs(
   studentId: number,
   initials: string,
-  requiredTypes: StudentDocumentType[]
+  requiredTypes: StudentDocumentType[],
+  reviewStatus: 'Accepted' | 'Pending' = 'Accepted'
 ) {
   const docRepo = AppDataSource.getRepository(StudentDocument);
   const dir = path.join(DOC_UPLOAD_ROOT, String(studentId));
@@ -95,7 +99,7 @@ async function ensureStudentDocs(
         mimeType: 'image/jpeg',
         sizeBytes: buf.length,
         hasThumbnail,
-        reviewStatus: 'Accepted',
+        reviewStatus,
       })
     );
   }
@@ -344,7 +348,7 @@ async function main() {
 
   const upsertStudentBase = async (
     p: DemoPersonSeed,
-    options: { isResident: boolean; createForm: boolean; createDocs: boolean }
+    options: { isResident: boolean; createForm: boolean; createDocs: boolean; docReviewStatus?: 'Accepted' | 'Pending' }
   ) => {
     const dept = await ensureDepartment(p.department);
     const prog = await ensureProgram(p.program, dept.departmentId);
@@ -496,7 +500,7 @@ async function main() {
         applicantType === 'Fresh'
           ? ['Photo', 'CnicFront', 'CnicBack', 'AdmissionChallan']
           : ['Photo', 'CnicFront', 'CnicBack', 'StudentIdCard'];
-      await ensureStudentDocs(student.studentId, initials, reqDocs);
+      await ensureStudentDocs(student.studentId, initials, reqDocs, options.docReviewStatus || 'Accepted');
     }
 
     return { user, student, dept, prog, dist };
@@ -673,6 +677,118 @@ async function main() {
     });
   }
 
+  // ── GROUP 2B: 38 EXTRA FEE-VERIFIED APPLICANTS (NO PREFERENCES, NO ALLOCATION) ──
+  console.log(`Seeding Group 2B: ${EXTRA_APPLICANTS} Extra Fee-Verified Applicants...`);
+  const allDistrictRules = await AppDataSource.getRepository(DistrictRule).find({ where: { isActive: true } });
+  const distIdByName = new Map<string, number>(allDistricts.map((d) => [d.name.toLowerCase(), d.districtId]));
+  const isDistrictGloballyAllowed = (distName: string): boolean => {
+    const dId = distIdByName.get(distName.toLowerCase()) ?? null;
+    const exact = dId !== null ? allDistrictRules.find((r) => r.scope === 'Global' && r.districtId === dId) : undefined;
+    if (exact) return exact.effect === 'Allow';
+    const wild = allDistrictRules.find((r) => r.scope === 'Global' && r.districtId === null);
+    if (wild) return wild.effect === 'Allow';
+    return true;
+  };
+  const fallbackAllowedDistrict =
+    allDistricts.find((d) => isDistrictGloballyAllowed(d.name))?.name || 'Dadu';
+
+  const PAST_UNDER_PROCESS = new Set<string>([
+    ApplicationStatus.RoomAllocatedFeePending,
+    ApplicationStatus.FinalFeeVerificationPending,
+    ApplicationStatus.ResidentActive,
+    ApplicationStatus.Waitlisted,
+    ApplicationStatus.AllocationExpired,
+  ]);
+
+  for (let i = 0; i < DEMO_EXTRA_APPLICANTS.length; i++) {
+    const a = DEMO_EXTRA_APPLICANTS[i];
+    const genderHostels = allHostels.filter(
+      (h) => h.isActive && !h.isDeleted && h.gender.toLowerCase() === a.gender.toLowerCase()
+    );
+    const refHostelId = genderHostels[0]?.hostelId ?? allHostels[0].hostelId;
+    const safeDist = isDistrictGloballyAllowed(a.district) ? a.district : fallbackAllowedDistrict;
+    const safeSeed: DemoPersonSeed = {
+      ...a,
+      district: safeDist,
+      admissionCategory: resolveAllowedCategory(a.admissionCategory, refHostelId),
+    };
+
+    const { student } = await upsertStudentBase(safeSeed, {
+      isResident: false,
+      createForm: true,
+      createDocs: true,
+      docReviewStatus: 'Pending',
+    });
+
+    const appRepo = AppDataSource.getRepository(Application);
+    const histRepo = AppDataSource.getRepository(ApplicationStatusHistory);
+
+    let app = await appRepo.findOne({ where: { studentId: student.studentId, academicYear } });
+    if (app && PAST_UNDER_PROCESS.has(app.status)) {
+      continue;
+    }
+
+    if (!app) {
+      const baseTime = Date.now() - (DEMO_EXTRA_APPLICANTS.length - i) * 60000;
+      const tConfirmed = new Date(baseTime - 180000);
+      const tFeePending = new Date(baseTime - 120000);
+      const tPayVerify = new Date(baseTime - 60000);
+      const tUnderProc = new Date(baseTime);
+
+      app = await appRepo.save(
+        appRepo.create({
+          studentId: student.studentId,
+          academicYearId,
+          academicYear,
+          status: ApplicationStatus.UnderProcess,
+          submittedAt: tConfirmed,
+          confirmedAt: tConfirmed,
+          confirmedSnapshot: {
+            rollNumber: safeSeed.rollNumber,
+            district: safeSeed.district,
+            cpn: safeSeed.cpn,
+            admissionCategory: safeSeed.admissionCategory,
+          },
+        })
+      );
+
+      const adminName = `${adminUser.firstName} ${adminUser.lastName}`.trim();
+      const historyRows = [
+        { oldStatus: ApplicationStatus.PendingConfirmation, newStatus: ApplicationStatus.DetailsConfirmed, reason: 'Details confirmed by student (demo seed)', createdAt: tConfirmed },
+        { oldStatus: ApplicationStatus.DetailsConfirmed, newStatus: ApplicationStatus.ProcessingFeePending, reason: 'Processing fee challan issued (demo seed)', createdAt: tFeePending },
+        { oldStatus: ApplicationStatus.ProcessingFeePending, newStatus: ApplicationStatus.PaymentVerificationPending, reason: 'Deposit slip submitted by student (demo seed)', createdAt: tPayVerify },
+        { oldStatus: ApplicationStatus.PaymentVerificationPending, newStatus: ApplicationStatus.UnderProcess, reason: 'Processing fee verified (demo seed)', createdAt: tUnderProc },
+      ];
+      for (const hr of historyRows) {
+        await histRepo.save(
+          histRepo.create({
+            applicationId: app.applicationId,
+            oldStatus: hr.oldStatus,
+            newStatus: hr.newStatus,
+            adminUserId: adminUser.userId,
+            adminName,
+            reason: hr.reason,
+            createdAt: hr.createdAt,
+          })
+        );
+      }
+    }
+
+    const initials = `${safeSeed.firstName[0]}${safeSeed.lastName[0]}`.toUpperCase();
+    await ensureVerifiedChallanWithSlip({
+      studentId: student.studentId,
+      applicationId: app.applicationId,
+      type: 'ProcessingFee',
+      academicYear,
+      academicYearId,
+      challanNumber: `PF-2026-${String(app.applicationId).padStart(6, '0')}`,
+      amount: procFee,
+      txRef: `TX-EXT-PF-${student.studentId}`,
+      adminUserId: adminUser.userId,
+      initials,
+    });
+  }
+
   // ── GROUP 3: 3 BLOCKED-DISTRICT LOGIN STUDENTS ─────────────────────────────
   console.log('Seeding Group 3: 3 Blocked-District Students...');
   for (const b of DEMO_BLOCKED_STUDENTS) {
@@ -715,8 +831,10 @@ async function main() {
     }
   }
 
-  // ── SEATS: EXACTLY 8 MALE + 8 FEMALE AVAILABLE FRESH BEDS & ALLOCATION ORDER ──
-  console.log('Configuring exact fresh-allocation beds (8 Male + 8 Female) & allocationOrder...');
+  // ── SEATS: EXACTLY FRESH_SEATS_PER_GENDER MALE + FEMALE AVAILABLE BEDS ──
+  const seatsH1 = Math.ceil(FRESH_SEATS_PER_GENDER * 0.6);
+  const seatsH2 = FRESH_SEATS_PER_GENDER - seatsH1;
+  console.log(`Configuring exact fresh-allocation beds (${FRESH_SEATS_PER_GENDER} Male + ${FRESH_SEATS_PER_GENDER} Female) & allocationOrder...`);
   const maleH1 = hostelByName.get('allama iqbal hostel')!;
   const maleH2 = hostelByName.get('lal shahbaz hostel')!;
   const femH1 = hostelByName.get('marvi girls hostel')!;
@@ -729,12 +847,12 @@ async function main() {
   await hRepo.update({ hostelId: femH2.hostelId }, { allocationOrder: 2 });
 
   await setExactAvailableBeds('Male', [
-    { hostel: maleH1, targetCount: 5 },
-    { hostel: maleH2, targetCount: 3 },
+    { hostel: maleH1, targetCount: seatsH1 },
+    { hostel: maleH2, targetCount: seatsH2 },
   ]);
   await setExactAvailableBeds('Female', [
-    { hostel: femH1, targetCount: 5 },
-    { hostel: femH2, targetCount: 3 },
+    { hostel: femH1, targetCount: seatsH1 },
+    { hostel: femH2, targetCount: seatsH2 },
   ]);
 
   // ── SUMMARY & KEPT ACCOUNTS ────────────────────────────────────────────────
@@ -763,6 +881,7 @@ async function main() {
   const demoEmails = new Set([
     ...DEMO_RESIDENTS.map((x) => x.email),
     ...DEMO_APPLICANTS.map((x) => x.email),
+    ...DEMO_EXTRA_APPLICANTS.map((x) => x.email),
     ...DEMO_BLOCKED_STUDENTS.map((x) => x.email),
   ]);
   const allUsers = await AppDataSource.getRepository(User).find({ order: { userId: 'ASC' } });

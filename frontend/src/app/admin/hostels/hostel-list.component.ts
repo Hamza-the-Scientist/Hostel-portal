@@ -479,7 +479,9 @@ export class HostelListComponent implements OnInit {
 
   openForm(hostel?: HostelDto) {
     const ref = this.dialog.open(HostelFormComponent, {
-      width: '680px',
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
       disableClose: true,
       data: hostel ?? null
     });

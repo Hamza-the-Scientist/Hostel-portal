@@ -782,3 +782,111 @@ export const DEMO_UNREGISTERED_RECORDS: DemoUnregisteredSeed[] = [
     scenario: 'High-CPN ranking test (CPN = 94.60, Allowed district: Dadu)',
   },
 ];
+
+export const EXTRA_APPLICANTS = 38;
+export const FRESH_SEATS_PER_GENDER = 8;
+
+const EXTRA_RAW: Array<{
+  fn: string;
+  ln: string;
+  father: string;
+  gender: 'Male' | 'Female';
+  district: string;
+  dept: string;
+  prog: string;
+  cpn: number;
+  cgpa: number;
+  cat: 'Merit' | 'SelfFinance' | 'Evening';
+}> = [
+  { fn: 'Saad', ln: 'Laghari', father: 'Haji Khan Laghari', gender: 'Male', district: 'Tharparkar', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 97.00, cgpa: 3.95, cat: 'Merit' },
+  { fn: 'Hira', ln: 'Bajeer', father: 'Ramesh Bajeer', gender: 'Female', district: 'Tharparkar', dept: 'Software Engineering', prog: 'BS Software Engineering', cpn: 92.50, cgpa: 3.88, cat: 'Merit' },
+  { fn: 'Waqas', ln: 'Nohri', father: 'Sadiq Ali Nohri', gender: 'Male', district: 'Tharparkar', dept: 'Information Technology', prog: 'BS Information Technology', cpn: 92.50, cgpa: 3.85, cat: 'Merit' },
+  { fn: 'Sana', ln: 'Meghwar', father: 'Kishore Kumar', gender: 'Female', district: 'Tharparkar', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 89.20, cgpa: 3.74, cat: 'Merit' },
+  { fn: 'Yasir', ln: 'Arisar', father: 'Muhammad Hassan', gender: 'Male', district: 'Tharparkar', dept: 'Business Administration', prog: 'BBA (Hons)', cpn: 86.40, cgpa: 3.62, cat: 'Merit' },
+  { fn: 'Amina', ln: 'Junejo', father: 'Asghar Ali Junejo', gender: 'Female', district: 'Tharparkar', dept: 'English', prog: 'BS English', cpn: 86.40, cgpa: 3.60, cat: 'SelfFinance' },
+  { fn: 'Faisal', ln: 'Rahimoon', father: 'Nizamuddin Rahimoon', gender: 'Male', district: 'Tharparkar', dept: 'Economics', prog: 'BS Economics', cpn: 78.00, cgpa: 3.30, cat: 'Merit' },
+
+  { fn: 'Nadia', ln: 'Panhwar', father: 'Manzoor Ali Panhwar', gender: 'Female', district: 'Dadu', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 94.10, cgpa: 3.90, cat: 'Merit' },
+  { fn: 'Hamid', ln: 'Jamali', father: 'Ghulam Sarwar Jamali', gender: 'Male', district: 'Dadu', dept: 'Software Engineering', prog: 'BS Software Engineering', cpn: 88.00, cgpa: 3.70, cat: 'Merit' },
+  { fn: 'Mahnoor', ln: 'Solangi', father: 'Pervez Ali Solangi', gender: 'Female', district: 'Dadu', dept: 'Information Technology', prog: 'BS Information Technology', cpn: 83.50, cgpa: 3.51, cat: 'Merit' },
+  { fn: 'Zubair', ln: 'Babr', father: 'Shoukat Ali Babr', gender: 'Male', district: 'Dadu', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 78.00, cgpa: 3.32, cat: 'Evening' },
+  { fn: 'Rabia', ln: 'Channa', father: 'Wazir Ali Channa', gender: 'Female', district: 'Dadu', dept: 'English', prog: 'BS English', cpn: 71.40, cgpa: 3.05, cat: 'Merit' },
+  { fn: 'Adnan', ln: 'Rind', father: 'Bakhshal Khan Rind', gender: 'Male', district: 'Dadu', dept: 'Business Administration', prog: 'BBA (Hons)', cpn: 64.50, cgpa: 2.85, cat: 'Merit' },
+
+  { fn: 'Sadia', ln: 'Wassan', father: 'Imdad Ali Wassan', gender: 'Female', district: 'Sanghar', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 90.80, cgpa: 3.80, cat: 'Merit' },
+  { fn: 'Junaid', ln: 'Mari', father: 'Sher Muhammad Mari', gender: 'Male', district: 'Sanghar', dept: 'Information Technology', prog: 'BS Information Technology', cpn: 84.70, cgpa: 3.55, cat: 'Merit' },
+  { fn: 'Nimra', ln: 'Hingoro', father: 'Altaf Hussain Hingoro', gender: 'Female', district: 'Sanghar', dept: 'Software Engineering', prog: 'BS Software Engineering', cpn: 76.20, cgpa: 3.24, cat: 'SelfFinance' },
+  { fn: 'Shahzaib', ln: 'Nizamani', father: 'Raza Nizamani', gender: 'Male', district: 'Sanghar', dept: 'Economics', prog: 'BS Economics', cpn: 69.00, cgpa: 2.98, cat: 'Merit' },
+  { fn: 'Kainat', ln: 'Magsi', father: 'Zulfiqar Ali Magsi', gender: 'Female', district: 'Sanghar', dept: 'Business Administration', prog: 'BBA (Hons)', cpn: 58.30, cgpa: 2.65, cat: 'Merit' },
+
+  { fn: 'Umair', ln: 'Phulpoto', father: 'Nisar Ahmed Phulpoto', gender: 'Male', district: 'Khairpur', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 91.50, cgpa: 3.82, cat: 'Merit' },
+  { fn: 'Zainab', ln: 'Kubhar', father: 'Mumtaz Ali Kubhar', gender: 'Female', district: 'Khairpur', dept: 'Software Engineering', prog: 'BS Software Engineering', cpn: 85.20, cgpa: 3.58, cat: 'Merit' },
+  { fn: 'Awais', ln: ' Maitlo', father: 'Khuda Bux Maitlo', gender: 'Male', district: 'Khairpur', dept: 'Information Technology', prog: 'BS Information Technology', cpn: 74.60, cgpa: 3.18, cat: 'Merit' },
+  { fn: 'Areeba', ln: 'Ujan', father: 'Shakeel Ahmed Ujan', gender: 'Female', district: 'Khairpur', dept: 'English', prog: 'BS English', cpn: 64.50, cgpa: 2.84, cat: 'Merit' },
+  { fn: 'Noman', ln: 'Siyal', father: 'Muhammad Arif Siyal', gender: 'Male', district: 'Khairpur', dept: 'Economics', prog: 'BS Economics', cpn: 53.40, cgpa: 2.48, cat: 'Evening' },
+
+  { fn: 'Sobia', ln: 'Mandhro', father: 'Abdul Majeed Mandhro', gender: 'Female', district: 'Badin', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 87.30, cgpa: 3.66, cat: 'Merit' },
+  { fn: 'Tahir', ln: 'Halepoto', father: 'Ibrahim Halepoto', gender: 'Male', district: 'Badin', dept: 'Software Engineering', prog: 'BS Software Engineering', cpn: 80.10, cgpa: 3.40, cat: 'Merit' },
+  { fn: 'Iqra', ln: 'Narejo', father: 'Saleh Muhammad Narejo', gender: 'Female', district: 'Badin', dept: 'Business Administration', prog: 'BBA (Hons)', cpn: 67.80, cgpa: 2.94, cat: 'Merit' },
+  { fn: 'Kashif', ln: 'Bhurgri', father: 'Ameenullah Bhurgri', gender: 'Male', district: 'Badin', dept: 'Information Technology', prog: 'BS Information Technology', cpn: 50.00, cgpa: 2.35, cat: 'Merit' },
+
+  { fn: 'Farwa', ln: 'Kumbhar', father: 'Liaquat Ali Kumbhar', gender: 'Female', district: 'Umerkot', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 89.90, cgpa: 3.76, cat: 'Merit' },
+  { fn: 'Rameez', ln: 'Dars', father: 'Haji Anwar Dars', gender: 'Male', district: 'Umerkot', dept: 'Software Engineering', prog: 'BS Software Engineering', cpn: 75.40, cgpa: 3.21, cat: 'SelfFinance' },
+  { fn: 'Amna', ln: 'Rajar', father: 'Muhammad Usman Rajar', gender: 'Female', district: 'Umerkot', dept: 'English', prog: 'BS English', cpn: 61.20, cgpa: 2.75, cat: 'Merit' },
+
+  { fn: 'Sameer', ln: 'Abro', father: 'Sikandar Ali Abro', gender: 'Male', district: 'Larkana', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 93.40, cgpa: 3.89, cat: 'Merit' },
+  { fn: 'Hafsa', ln: 'Katpar', father: 'Habibullah Katpar', gender: 'Female', district: 'Larkana', dept: 'Information Technology', prog: 'BS Information Technology', cpn: 79.60, cgpa: 3.36, cat: 'Merit' },
+  { fn: 'Muzamil', ln: 'tunio', father: 'Ghulam Mustafa Tunio', gender: 'Male', district: 'Larkana', dept: 'Economics', prog: 'BS Economics', cpn: 56.80, cgpa: 2.58, cat: 'Merit' },
+
+  { fn: 'Laiba', ln: 'Mahar', father: 'Abdul Wahab Mahar', gender: 'Female', district: 'Sukkur', dept: 'Software Engineering', prog: 'BS Software Engineering', cpn: 82.90, cgpa: 3.49, cat: 'Merit' },
+  { fn: 'Haris', ln: 'Korai', father: 'Javed Iqbal Korai', gender: 'Male', district: 'Sukkur', dept: 'Business Administration', prog: 'BBA (Hons)', cpn: 66.10, cgpa: 2.89, cat: 'Merit' },
+
+  { fn: 'Momal', ln: 'Jakhrani', father: 'Mir Hassan Jakhrani', gender: 'Female', district: 'Jacobabad', dept: 'Computer Science', prog: 'BS Computer Science', cpn: 81.50, cgpa: 3.44, cat: 'Merit' },
+  { fn: 'Aftab', ln: 'Domki', father: 'Sardar Ali Domki', gender: 'Male', district: 'Jacobabad', dept: 'Information Technology', prog: 'BS Information Technology', cpn: 60.50, cgpa: 2.71, cat: 'Merit' },
+
+  { fn: 'Mehak', ln: 'Khosso', father: 'Dilawar Khan Khosso', gender: 'Female', district: 'Mirpurkhas', dept: 'English', prog: 'BS English', cpn: 72.00, cgpa: 3.10, cat: 'Merit' },
+];
+
+export const DEMO_EXTRA_APPLICANTS: DemoApplicantSeed[] = EXTRA_RAW.map((r, idx) => {
+  const num = idx + 1;
+  const prefix = `4130${(num % 9) + 1}`;
+  const mid = String(5000 + num).padStart(6, '0');
+  // Odd last digit = Male, Even last digit = Female
+  const lastDigit = r.gender === 'Male' ? ((num * 2 - 1) % 10) : ((num * 2) % 10);
+  const cnic = `${prefix}${mid}5${lastDigit}`;
+  const deptCode = r.dept === 'Computer Science' ? 'CS' : r.dept === 'Software Engineering' ? 'SE' : r.dept === 'Information Technology' ? 'IT' : r.dept === 'Business Administration' ? 'BBA' : r.dept === 'English' ? 'EN' : 'EC';
+  const rollNumber = `2K25/${deptCode}/${500 + num}`;
+  const cleanFn = r.fn.trim().toLowerCase().replace(/\s+/g, '');
+  const cleanLn = r.ln.trim().toLowerCase().replace(/\s+/g, '');
+  const email = `${cleanFn}.${cleanLn}.${500 + num}@usindh.edu.pk`;
+  const phoneSuffix = `${String(500 + num).padStart(3, '0')}${String(1000 + num).slice(-4)}`;
+  return {
+    key: `extra-${num}`,
+    firstName: r.fn.trim(),
+    lastName: r.ln.trim(),
+    fatherName: r.father,
+    surname: r.ln.trim(),
+    cnic,
+    rollNumber,
+    email,
+    phone: `0305${phoneSuffix}`,
+    guardianPhone: `0306${phoneSuffix}`,
+    guardianName: r.father,
+    guardianCnic: `${prefix}-55${String(50000 + num).slice(-5)}-${r.gender === 'Male' ? 1 : 2}`,
+    guardianProfession: num % 3 === 0 ? 'Teacher' : num % 3 === 1 ? 'Farmer' : 'Govt Servant',
+    district: r.district,
+    gender: r.gender,
+    department: r.dept,
+    program: r.prog,
+    degreeType: 'BS',
+    academicYear: 1,
+    semester: 1,
+    cgpa: r.cgpa,
+    cpn: r.cpn,
+    admissionCategory: r.cat,
+    dateOfBirth: `2006-0${(num % 9) + 1}-${String(10 + (num % 18))}`,
+    address: `${r.district} City, Sindh`,
+    preferredHostels: [],
+  };
+});
+

@@ -2,7 +2,6 @@ import { AppDataSource } from '../config/database';
 import { CategoryRule } from '../entities/CategoryRule';
 import { District } from '../entities/District';
 import { DistrictRule, RuleEffect, RuleScope } from '../entities/DistrictRule';
-import { EligibilityRule } from '../entities/EligibilityRule';
 import { Hostel } from '../entities/Hostel';
 import { Room } from '../entities/Room';
 import { Student } from '../entities/Student';
@@ -61,9 +60,8 @@ export function evaluateRulesSync(params: {
   hostel: EvalHostelInput;
   districtRules: EvalDistrictRuleInput[];
   categoryRules: EvalCategoryRuleInput[];
-  legacyRules?: Array<Pick<EligibilityRule, 'ruleType' | 'mode' | 'values' | 'isActive'>>;
 }): EvaluationResult {
-  const { student, hostel, districtRules, categoryRules, legacyRules = [] } = params;
+  const { student, hostel, districtRules, categoryRules } = params;
   const reasons: string[] = [];
 
   // 1. Strict gender match
@@ -152,48 +150,6 @@ export function evaluateRulesSync(params: {
     }
   }
 
-  // 4. Existing rules (Campus, Program, AcademicYear, MinCpn)
-  const activeLegacy = legacyRules.filter((r) => r.isActive);
-  const studentCampus = (student.campus || 'Main Campus').trim();
-  const studentProgram = (student.program || '').trim();
-  const studentYear = (student.academicYear || '').trim();
-
-  const campusRules = activeLegacy.filter((r) => r.ruleType === 'Campus');
-  if (campusRules.length > 0) {
-    const excluded = campusRules.some((r) => r.mode === 'Exclude' && r.values?.includes(studentCampus));
-    const includes = campusRules.filter((r) => r.mode === 'Include');
-    const missingInc = includes.length > 0 && !includes.some((r) => r.values?.includes(studentCampus));
-    if (excluded || missingInc) {
-      reasons.push(`Campus (${studentCampus}) is not eligible for ${hostel.name}.`);
-    }
-  }
-
-  const programRules = activeLegacy.filter((r) => r.ruleType === 'Program');
-  if (programRules.length > 0) {
-    const excluded = programRules.some((r) => r.mode === 'Exclude' && r.values?.includes(studentProgram));
-    const includes = programRules.filter((r) => r.mode === 'Include');
-    const missingInc = includes.length > 0 && !includes.some((r) => r.values?.includes(studentProgram));
-    if (excluded || missingInc) {
-      reasons.push(`Program (${studentProgram || 'Unknown'}) is not eligible for ${hostel.name}.`);
-    }
-  }
-
-  const yearRules = activeLegacy.filter((r) => r.ruleType === 'AcademicYear');
-  if (yearRules.length > 0) {
-    const includes = yearRules.filter((r) => r.mode === 'Include');
-    if (includes.length > 0 && !includes.some((r) => r.values?.includes(studentYear))) {
-      reasons.push(`Academic year (${studentYear || 'Unknown'}) is not eligible for ${hostel.name}.`);
-    }
-  }
-
-  const cpnRules = activeLegacy.filter((r) => r.ruleType === 'MinCpn' || r.ruleType === 'CPN');
-  for (const rule of cpnRules) {
-    const minVal = Number(rule.values?.[0] ?? 0);
-    if (!isNaN(minVal) && (student.cpn === null || student.cpn < minVal)) {
-      reasons.push(`Minimum CPN of ${minVal} is required for ${hostel.name}.`);
-    }
-  }
-
   return {
     eligible: reasons.length === 0,
     reasons,
@@ -267,14 +223,13 @@ export class EligibilityService {
     const studentId = typeof studentOrId === 'number' ? studentOrId : studentOrId.studentId;
     const hostelId = typeof hostelOrId === 'number' ? hostelOrId : hostelOrId.hostelId;
 
-    const [studentInput, hostel, districtRules, categoryRules, legacyRules] = await Promise.all([
+    const [studentInput, hostel, districtRules, categoryRules] = await Promise.all([
       this.buildEvalStudentInput(studentId),
       typeof hostelOrId === 'number'
         ? AppDataSource.getRepository(Hostel).findOne({ where: { hostelId, isActive: true, isDeleted: false } })
         : Promise.resolve(hostelOrId),
       AppDataSource.getRepository(DistrictRule).find({ where: { isActive: true } }),
       AppDataSource.getRepository(CategoryRule).find({ where: { isActive: true } }),
-      AppDataSource.getRepository(EligibilityRule).find({ where: { hostelId, isActive: true } }),
     ]);
 
     if (!studentInput || !hostel || !hostel.isActive || hostel.isDeleted) {
@@ -286,7 +241,6 @@ export class EligibilityService {
       hostel: { hostelId: hostel.hostelId, name: hostel.name, gender: hostel.gender },
       districtRules,
       categoryRules,
-      legacyRules,
     });
   }
 
@@ -298,7 +252,7 @@ export class EligibilityService {
 
   /** Per-hostel evaluation for a student (used by Application tab & Admin Check-a-Student tool). */
   static async evaluateAllHostels(studentId: number) {
-    const [studentInput, hostels, districtRules, categoryRules, allLegacyRules] = await Promise.all([
+    const [studentInput, hostels, districtRules, categoryRules] = await Promise.all([
       this.buildEvalStudentInput(studentId),
       AppDataSource.getRepository(Hostel).find({
         where: { isActive: true, isDeleted: false },
@@ -307,7 +261,6 @@ export class EligibilityService {
       }),
       AppDataSource.getRepository(DistrictRule).find({ where: { isActive: true } }),
       AppDataSource.getRepository(CategoryRule).find({ where: { isActive: true } }),
-      AppDataSource.getRepository(EligibilityRule).find({ where: { isActive: true } }),
     ]);
 
     const occRaw = await AppDataSource.getRepository(Room)
@@ -346,13 +299,11 @@ export class EligibilityService {
     }
 
     const results = hostels.map((h) => {
-      const hLegacy = allLegacyRules.filter((lr) => lr.hostelId === h.hostelId);
       const evalRes = evaluateRulesSync({
         student: studentInput,
         hostel: { hostelId: h.hostelId, name: h.name, gender: h.gender },
         districtRules,
         categoryRules,
-        legacyRules: hLegacy,
       });
 
       let rating = 4.3;
@@ -416,13 +367,12 @@ export class EligibilityService {
     hostels: Array<EvalHostelInput & { allocationOrder?: number }>;
     districtRules: EvalDistrictRuleInput[];
     categoryRules: EvalCategoryRuleInput[];
-    legacyRules?: Array<Pick<EligibilityRule, 'ruleType' | 'mode' | 'values' | 'isActive'> & { hostelId?: number | null }>;
   }): {
     sameGenderCount: number;
     candidates: Array<EvalHostelInput & { allocationOrder: number }>;
     reasons: string[];
   } {
-    const { student, hostels, districtRules, categoryRules, legacyRules = [] } = params;
+    const { student, hostels, districtRules, categoryRules } = params;
     const sameGender = hostels
       .filter((h) => (h.gender || '').trim().toLowerCase() === (student.gender || '').trim().toLowerCase())
       .map((h) => ({ ...h, allocationOrder: Number(h.allocationOrder ?? h.hostelId) }))
@@ -432,13 +382,11 @@ export class EligibilityService {
     const reasons: string[] = [];
 
     for (const h of sameGender) {
-      const hLegacy = legacyRules.filter((lr) => lr.hostelId === h.hostelId);
       const ev = evaluateRulesSync({
         student,
         hostel: { hostelId: h.hostelId, name: h.name, gender: h.gender },
         districtRules,
         categoryRules,
-        legacyRules: hLegacy,
       });
       if (ev.eligible) {
         candidates.push(h);
@@ -462,7 +410,7 @@ export class EligibilityService {
     candidates: Hostel[];
     reasons: string[];
   }> {
-    const [studentInput, hostels, districtRules, categoryRules, allLegacyRules] = await Promise.all([
+    const [studentInput, hostels, districtRules, categoryRules] = await Promise.all([
       this.buildEvalStudentInput(studentId),
       AppDataSource.getRepository(Hostel).find({
         where: { isActive: true, isDeleted: false },
@@ -470,7 +418,6 @@ export class EligibilityService {
       }),
       AppDataSource.getRepository(DistrictRule).find({ where: { isActive: true } }),
       AppDataSource.getRepository(CategoryRule).find({ where: { isActive: true } }),
-      AppDataSource.getRepository(EligibilityRule).find({ where: { isActive: true } }),
     ]);
 
     if (!studentInput) {
@@ -482,7 +429,6 @@ export class EligibilityService {
       hostels,
       districtRules,
       categoryRules,
-      legacyRules: allLegacyRules,
     });
 
     const hostelMap = new Map(hostels.map((h) => [h.hostelId, h]));

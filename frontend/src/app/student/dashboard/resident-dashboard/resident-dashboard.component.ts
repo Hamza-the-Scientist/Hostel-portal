@@ -4,11 +4,12 @@ import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { DecimalPipe } from '@angular/common';
 import { ResidencyService, StudentResidencyDto, ProcessingFeeChallan, VerifyPaymentRequest } from '../../residency.service';
+import { ModalShellComponent } from '../../../shared/modal-shell/modal-shell.component';
 
 @Component({
   selector: 'app-resident-dashboard',
   standalone: true,
-  imports: [RouterLink, FormsModule, DecimalPipe],
+  imports: [RouterLink, FormsModule, DecimalPipe, ModalShellComponent],
   templateUrl: './resident-dashboard.component.html',
   styleUrl: './resident-dashboard.component.css',
 })

@@ -164,7 +164,19 @@ function runTests() {
     console.log('PASS 6: Category Rules (Global Block, Hostel Allow override, inactive ignored)');
   }
 
-  console.log('\nALL ELIGIBILITY UNIT TESTS PASSED (6/6)!');
+  // 7. AcademicYear, Program, and MinCpn are no longer evaluated
+  {
+    const res = evaluateRulesSync({
+      student: makeStudent({ academicYear: '2020-2021', program: 'BA', cpn: 20 }),
+      hostel: HOSTEL_A,
+      districtRules: [],
+      categoryRules: [],
+    });
+    assert.strictEqual(res.eligible, true, 'AcademicYear, Program, and CPN must not block eligibility');
+    console.log('PASS 7: AcademicYear / Program / MinCpn ignored (only gender, district, category apply)');
+  }
+
+  console.log('\nALL ELIGIBILITY UNIT TESTS PASSED (7/7)!');
 }
 
 runTests();

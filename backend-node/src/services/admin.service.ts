@@ -296,24 +296,67 @@ export class AdminService {
     };
   }
 
-  async setAllocationStatus(open: boolean) {
-    let settings = await this.settingsRepo.findOne({ where: {} });
-    if (!settings) {
-      settings = this.settingsRepo.create({
-        allocationOpen: open,
-        allocationEnabled: open,
-        effectiveFrom: new Date(),
-      });
-    } else {
-      settings.allocationOpen = open;
-      settings.allocationEnabled = open;
+  async setAllocationStatus(
+    open: boolean,
+    actor?: { deadline?: string | null; userId: number | null; ipAddress?: string }
+  ) {
+    const settings = await this.getOrCreateSettings();
+    const now = new Date();
+    const oldOpen = Boolean(settings.allocationOpen);
+    const oldDeadlineIso = settings.allocationDeadline ? settings.allocationDeadline.toISOString() : null;
+
+    let nextDeadline = settings.allocationDeadline;
+    if (open) {
+      if (actor?.userId !== undefined && typeof (actor as any).deadline === 'string') {
+        // handled below via options
+      }
     }
 
+    const rawDeadline = (actor as any)?.deadline;
+    if (rawDeadline !== undefined && rawDeadline !== null && String(rawDeadline).trim() !== '') {
+      const parsed = new Date(rawDeadline);
+      if (isNaN(parsed.getTime())) {
+        throw { status: 400, message: 'Invalid deadline date format.' };
+      }
+      if (open && parsed <= now) {
+        throw { status: 400, message: 'Application deadline must be in the future to open allocation.' };
+      }
+      nextDeadline = parsed;
+    } else if (open) {
+      if (!nextDeadline || new Date(nextDeadline) <= now) {
+        throw { status: 400, message: 'A future application deadline is required to open allocation.' };
+      }
+    }
+
+    const nextDeadlineIso = nextDeadline ? new Date(nextDeadline).toISOString() : null;
+    if (oldOpen === open && oldDeadlineIso === nextDeadlineIso) {
+      return {
+        open: settings.allocationOpen,
+        deadline: oldDeadlineIso,
+      };
+    }
+
+    settings.allocationOpen = open;
+    settings.allocationEnabled = open;
+    settings.allocationDeadline = nextDeadline;
     await this.settingsRepo.save(settings);
+
+    const auditRepo = AppDataSource.getRepository(AuditLog);
+    await auditRepo.save(
+      auditRepo.create({
+        tableName: 'AdminSettings',
+        recordId: String(settings.settingsId),
+        action: 'UPDATE',
+        oldValues: { allocationOpen: oldOpen, allocationDeadline: oldDeadlineIso },
+        newValues: { allocationOpen: open, allocationDeadline: nextDeadlineIso },
+        performedByUserId: actor?.userId ?? null,
+        ipAddress: actor?.ipAddress ?? null,
+      })
+    );
 
     return {
       open: settings.allocationOpen,
-      deadline: settings.allocationDeadline ? settings.allocationDeadline.toISOString() : null,
+      deadline: nextDeadlineIso,
     };
   }
 
@@ -2590,49 +2633,116 @@ export class AdminService {
     };
   }
 
-  async updateSettings(dto: {
-    allocationOpen?: boolean;
-    applicationDeadline?: string;
-    processingFee?: number;
-    finalAllocationFee?: number;
-    hostelFee?: number;
-    annualResidentFee?: number;
-    allocationPaymentDeadlineDays?: number;
-    bankName?: string;
-    accountTitle?: string;
-    accountNumberOrIban?: string;
-    branchName?: string;
-    paymentInstructions?: string;
-  }) {
+  async updateSettings(
+    dto: {
+      academicYear?: string;
+      applicationDeadline?: string | null;
+      processingFee?: number;
+      finalAllocationFee?: number;
+      hostelFee?: number;
+      annualResidentFee?: number;
+      allocationPaymentDeadlineDays?: number;
+      bankName?: string;
+      accountTitle?: string;
+      accountNumberOrIban?: string;
+      branchName?: string;
+      paymentInstructions?: string;
+    },
+    actor?: { userId: number | null; ipAddress?: string }
+  ) {
+    // Note: allocationOpen is intentionally IGNORED here; use PUT /api/admin/allocation/status instead.
     const settings = await this.getOrCreateSettings();
+    const oldValues = await this.getSettings();
 
-    if (dto.allocationOpen !== undefined) {
-      settings.allocationOpen = dto.allocationOpen;
-      settings.allocationEnabled = dto.allocationOpen;
-    }
     if (dto.applicationDeadline !== undefined) {
       settings.allocationDeadline = dto.applicationDeadline ? new Date(dto.applicationDeadline) : null;
     }
-    if (dto.processingFee !== undefined && !isNaN(Number(dto.processingFee))) {
-      settings.processingFee = Number(dto.processingFee);
+    if (dto.processingFee !== undefined) {
+      const pf = Number(dto.processingFee);
+      if (!Number.isInteger(pf) || pf < 1) {
+        throw { status: 400, message: 'Processing fee must be a whole number of at least Rs. 1.' };
+      }
+      settings.processingFee = pf;
     }
     const allocFee = dto.finalAllocationFee ?? dto.hostelFee;
-    if (allocFee !== undefined && !isNaN(Number(allocFee))) {
-      settings.finalAllocationFee = Number(allocFee);
+    if (allocFee !== undefined) {
+      const ff = Number(allocFee);
+      if (!Number.isInteger(ff) || ff < 1) {
+        throw { status: 400, message: 'Final allocation fee must be a whole number of at least Rs. 1.' };
+      }
+      settings.finalAllocationFee = ff;
     }
     if (dto.annualResidentFee !== undefined && !isNaN(Number(dto.annualResidentFee))) {
       settings.annualResidentFee = Number(dto.annualResidentFee);
     }
-    if (dto.allocationPaymentDeadlineDays !== undefined && !isNaN(Number(dto.allocationPaymentDeadlineDays))) {
-      settings.allocationPaymentDeadlineDays = Math.max(1, Number(dto.allocationPaymentDeadlineDays));
+    if (dto.allocationPaymentDeadlineDays !== undefined) {
+      const days = Number(dto.allocationPaymentDeadlineDays);
+      if (!Number.isInteger(days) || days < 1 || days > 30) {
+        throw { status: 400, message: 'Payment deadline days must be an integer between 1 and 30.' };
+      }
+      settings.allocationPaymentDeadlineDays = days;
     }
-    if (dto.bankName !== undefined) settings.bankName = String(dto.bankName).trim();
-    if (dto.accountTitle !== undefined) settings.accountTitle = String(dto.accountTitle).trim();
-    if (dto.accountNumberOrIban !== undefined) settings.accountNumberOrIban = String(dto.accountNumberOrIban).trim();
-    if (dto.branchName !== undefined) settings.branchName = String(dto.branchName).trim();
-    if (dto.paymentInstructions !== undefined) settings.paymentInstructions = String(dto.paymentInstructions).trim();
+    if (dto.bankName !== undefined) {
+      if (!String(dto.bankName).trim()) throw { status: 400, message: 'Bank name is required.' };
+      settings.bankName = String(dto.bankName).trim();
+    }
+    if (dto.accountTitle !== undefined) {
+      if (!String(dto.accountTitle).trim()) throw { status: 400, message: 'Account title is required.' };
+      settings.accountTitle = String(dto.accountTitle).trim();
+    }
+    if (dto.accountNumberOrIban !== undefined) {
+      if (!String(dto.accountNumberOrIban).trim()) throw { status: 400, message: 'Account number / IBAN is required.' };
+      settings.accountNumberOrIban = String(dto.accountNumberOrIban).trim();
+    }
+    if (dto.branchName !== undefined) {
+      if (!String(dto.branchName).trim()) throw { status: 400, message: 'Branch name is required.' };
+      settings.branchName = String(dto.branchName).trim();
+    }
+    if (dto.paymentInstructions !== undefined) {
+      settings.paymentInstructions = String(dto.paymentInstructions).trim();
+    }
+
+    if (dto.academicYear !== undefined) {
+      const label = String(dto.academicYear).trim();
+      if (!/^\d{4}-\d{4}$/.test(label)) {
+        throw { status: 400, message: 'Academic session must be in YYYY-YYYY format (e.g. 2026-2027).' };
+      }
+      const ayRepo = AppDataSource.getRepository(AcademicYear);
+      const currentActive = await ayRepo.findOne({ where: { isActive: true } });
+      if (!currentActive || currentActive.label !== label) {
+        await ayRepo.update({ isActive: true }, { isActive: false });
+        let target = await ayRepo.findOne({ where: { label } });
+        if (!target) {
+          const [startY, endY] = label.split('-').map(Number);
+          target = ayRepo.create({
+            label,
+            startDate: `${startY}-01-01`,
+            endDate: `${endY}-12-31`,
+            isActive: true,
+          });
+        } else {
+          target.isActive = true;
+        }
+        await ayRepo.save(target);
+      }
+    }
 
     await this.settingsRepo.save(settings);
-    return this.getSettings();
+    const newValues = await this.getSettings();
+
+    const auditRepo = AppDataSource.getRepository(AuditLog);
+    await auditRepo.save(
+      auditRepo.create({
+        tableName: 'AdminSettings',
+        recordId: String(settings.settingsId),
+        action: 'UPDATE',
+        oldValues,
+        newValues,
+        performedByUserId: actor?.userId ?? null,
+        ipAddress: actor?.ipAddress ?? null,
+      })
+    );
+
+    return newValues;
   }
 }

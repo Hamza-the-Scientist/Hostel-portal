@@ -16,6 +16,7 @@ import {
   getStatusMeta,
 } from '../../core/models/application-status';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
 
 interface ApplicationViewDto {
@@ -53,29 +54,20 @@ function mapBadgeColorToClass(status: string): string {
 @Component({
   selector: 'app-admin-application-detail-dialog',
   standalone: true,
-  imports: [CommonModule, DatePipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent],
+  imports: [CommonModule, DatePipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent, ModalShellComponent],
   template: `
-    <div class="app-dialog">
-      <div class="dialog-header">
-        <div style="display:flex; justify-content:center; margin-bottom:0.45rem;">
-          <app-student-avatar
-            [studentId]="detail()?.student?.studentId || data.studentId"
-            [name]="detail()?.student?.name || data.name"
-            [hasPhoto]="data.hasPhoto"
-            [photoVersion]="data.photoVersion"
-            [size]="54"
-          ></app-student-avatar>
-        </div>
-        <h2>Application #{{ data.id }} Details</h2>
-        <p class="header-subtitle">{{ detail()?.student?.name || data.name }} • {{ detail()?.student?.rollNumber || data.rollNo }}</p>
+    <app-modal-shell
+      [title]="'Application #' + data.id + ' Details'"
+      [subtitle]="(detail()?.student?.name || data.name) + ' • ' + (detail()?.student?.rollNumber || data.rollNo)"
+      size="detail"
+      [overlay]="false"
+      (closed)="close()"
+    >
+      <div class="loading-bar" *ngIf="loading()">
+        <div class="loading-bar-inner"></div>
       </div>
 
-      <div class="dialog-body">
-        <div class="loading-bar" *ngIf="loading()">
-          <div class="loading-bar-inner"></div>
-        </div>
-
-        <ng-container *ngIf="detail() as d">
+      <ng-container *ngIf="detail() as d">
           <!-- Status & Eligibility Strip -->
           <div class="top-strip">
             <div class="strip-item">
@@ -332,21 +324,19 @@ function mapBadgeColorToClass(status: string): string {
             <div class="muted-note">No status transitions recorded yet.</div>
           </ng-template>
         </ng-container>
-      </div>
 
-      <div class="dialog-footer">
+      <div modal-footer style="display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px;">
         <button
           type="button"
           class="btn-close"
-          style="margin-right:auto;"
           *ngIf="detail()?.student?.studentId || data.studentId"
           (click)="openFullProfile()"
         >
           Full Student Details
         </button>
-        <button class="btn-close" (click)="close()">Close</button>
+        <button class="btn-close" style="margin-left:auto;" (click)="close()">Close</button>
       </div>
-    </div>
+    </app-modal-shell>
   `,
   styles: [`
     .app-dialog { font-family: 'Inter', 'Segoe UI', sans-serif; }
@@ -661,8 +651,9 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
     const sid = this.detail()?.student?.studentId || this.data.studentId;
     if (!sid) return;
     this.dialog.open(StudentDetailsDialogComponent, {
-      width: '860px',
-      maxWidth: '96vw',
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
       data: { studentId: sid },
     });
   }
@@ -906,8 +897,9 @@ export class AdminApplicationViewComponent implements OnInit {
   viewApplication(app: ApplicationViewDto) {
     const ref = this.dialog.open(AdminApplicationDetailDialogComponent, {
       data: app,
-      width: '680px',
-      maxWidth: '95vw'
+      width: 'min(920px, 94vw)',
+      maxHeight: '90vh',
+      panelClass: 'sd-shell-dialog',
     });
     ref.afterClosed().subscribe(() => {
       this.loadApplications();
