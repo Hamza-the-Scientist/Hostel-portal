@@ -19,12 +19,9 @@ export interface PublicMeritRowDto {
   waitlistNo: number | null;
 }
 
-export function formatPublicCnic(rawCnic: string, maskCnic: boolean): string {
+export function formatPublicCnic(rawCnic: string, _maskCnic = false): string {
   const d = String(rawCnic || '').replace(/\D/g, '');
   if (d.length !== 13) return rawCnic || '—';
-  if (maskCnic) {
-    return `${d.slice(0, 5)}-*******-${d.slice(12, 13)}`;
-  }
   return `${d.slice(0, 5)}-${d.slice(5, 12)}-${d.slice(12, 13)}`;
 }
 
@@ -136,7 +133,7 @@ export class PublishedMeritService {
     };
   }
 
-  static async getPublishPreview(roundId: number, maskCnic = true) {
+  static async getPublishPreview(roundId: number, _maskCnic = false) {
     const round = await AppDataSource.getRepository(AllocationRound).findOne({ where: { roundId } });
     if (!round) throw { status: 404, message: 'Allocation round not found.' };
     if (round.status !== 'Allocated' && round.status !== 'Closed') {
@@ -152,16 +149,16 @@ export class PublishedMeritService {
       allocatedCount,
       waitlistedCount,
       totalCount: rows.length,
-      previewRows: rows.slice(0, 5).map((r) => serializePublicEntry(r, maskCnic)),
+      previewRows: rows.slice(0, 5).map((r) => serializePublicEntry(r, false)),
     };
   }
 
   static async publishRound(
     roundId: number,
-    maskCnic: boolean,
+    _maskCnic: boolean,
     actor: { userId: number; ipAddress?: string }
   ) {
-    return withAllocationLock(() => this.publishRoundUnlocked(roundId, maskCnic, actor));
+    return withAllocationLock(() => this.publishRoundUnlocked(roundId, false, actor));
   }
 
   private static async publishRoundUnlocked(
@@ -403,20 +400,10 @@ export class PublishedMeritService {
 
     if (query.q && query.q.trim()) {
       const qDigits = query.q.replace(/\D/g, '');
-      if (pub.maskCnic) {
-        // Strict privacy: when masked, only exact 13-digit CNIC lookup is permitted
-        if (qDigits.length !== 13) {
-          filtered = [];
-        } else {
-          const exact = filtered.find((e) => e.cnic === qDigits);
-          filtered = exact ? [exact] : [];
-        }
+      if (qDigits.length < 4) {
+        filtered = [];
       } else {
-        if (!qDigits) {
-          filtered = [];
-        } else {
-          filtered = filtered.filter((e) => e.cnic.includes(qDigits));
-        }
+        filtered = filtered.filter((e) => e.cnic.includes(qDigits));
       }
     }
 
@@ -425,7 +412,7 @@ export class PublishedMeritService {
     const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
     const page = Math.min(totalPages, Math.max(1, Number(query.page || 1)));
     const start = (page - 1) * pageSize;
-    const pageRows = filtered.slice(start, start + pageSize).map((e) => serializePublicEntry(e, pub!.maskCnic));
+    const pageRows = filtered.slice(start, start + pageSize).map((e) => serializePublicEntry(e, false));
 
     return {
       roundNumber: round.roundNumber,
@@ -433,7 +420,7 @@ export class PublishedMeritService {
       version: pub.version,
       publishedAt: pub.publishedAt,
       feeDeadline: round.deadlineAt,
-      maskCnic: pub.maskCnic,
+      maskCnic: false,
       counts,
       filters: { hostels, departments },
       pagination: { page, pageSize, totalFiltered, totalPages },

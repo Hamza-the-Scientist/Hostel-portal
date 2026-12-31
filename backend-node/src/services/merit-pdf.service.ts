@@ -175,7 +175,7 @@ export class MeritPdfService {
     if (format === 'public') {
       const cols: ColDef[] = [
         { label: 'Sr', x: 30, w: 45 },
-        { label: 'CNIC (Masked)', x: 75, w: 155 },
+        { label: 'CNIC', x: 75, w: 155 },
         { label: 'Department', x: 230, w: 185 },
         { label: 'Hostel', x: 415, w: 185 },
         { label: 'Room', x: 600, w: 100 },
@@ -191,7 +191,7 @@ export class MeritPdfService {
           if (idx % 2 === 1) doc.rect(30, y, 782, 17).fill('#F8FAFC');
           doc.fillColor('#0F172A').font('Helvetica').fontSize(7.8);
           doc.text(String(idx + 1), 33, y + 4, { width: 39 });
-          doc.text(r.maskedCnic, 78, y + 4, { width: 149 });
+          doc.text(r.cnic, 78, y + 4, { width: 149 });
           doc.text(r.department, 233, y + 4, { width: 179, ellipsis: true });
           doc.text(r.hostel, 418, y + 4, { width: 179, ellipsis: true });
           doc.text(r.roomOnly, 603, y + 4, { width: 94 });

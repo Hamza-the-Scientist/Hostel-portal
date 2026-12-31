@@ -25,15 +25,15 @@
           {{ hostel.location || 'University of Sindh, Jamshoro' }}
         </p>
       </div>
-      <a [routerLink]="['/reviews']" [queryParams]="{ hostelId: hostel.hostelId }" class="rating-reviews-link" title="Click to view all student reviews for this hostel">
+      <div class="rating-reviews-link">
         <div class="rating-star">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="#FFC107" stroke="#FFC107" stroke-width="1" style="vertical-align: middle; margin-right: 2px;">
             <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
           </svg>
           {{ hostel.rating | number:'1.1-1' }}
         </div>
-        <div class="reviews-count-text">{{ hostel.reviewCount }} Reviews &rarr;</div>
-      </a>
+        <div class="reviews-count-text">{{ hostel.reviewCount }} Reviews</div>
+      </div>
     </div>
 
     <div class="stats">
@@ -72,9 +72,6 @@
     <div class="reviews-section-wrap">
       <div class="section-title-row">
         <h2 class="section-title" style="margin: 0;">Resident Feedback &amp; Reviews</h2>
-        <a [routerLink]="['/reviews']" [queryParams]="{ hostelId: hostel.hostelId }" class="view-all-reviews-link">
-          View All {{ hostelReviews.length }} Reviews &rarr;
-        </a>
       </div>
 
       <div class="detail-reviews-grid" *ngIf="hostelReviews.length > 0">

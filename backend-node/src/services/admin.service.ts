@@ -312,7 +312,7 @@ export class AdminService {
       }
     }
 
-    const rawDeadline = (actor as any)?.deadline;
+    const rawDeadline = actor?.deadline;
     if (rawDeadline !== undefined && rawDeadline !== null && String(rawDeadline).trim() !== '') {
       const parsed = new Date(rawDeadline);
       if (isNaN(parsed.getTime())) {
@@ -321,10 +321,18 @@ export class AdminService {
       if (open && parsed <= now) {
         throw { status: 400, message: 'Application deadline must be in the future to open allocation.' };
       }
+      const maxFuture = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+      if (open && parsed > maxFuture) {
+        throw { status: 400, message: 'Application deadline cannot be more than 365 days in the future.' };
+      }
       nextDeadline = parsed;
     } else if (open) {
+      const maxFuture = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
       if (!nextDeadline || new Date(nextDeadline) <= now) {
         throw { status: 400, message: 'A future application deadline is required to open allocation.' };
+      }
+      if (new Date(nextDeadline) > maxFuture) {
+        throw { status: 400, message: 'Application deadline cannot be more than 365 days in the future.' };
       }
     }
 

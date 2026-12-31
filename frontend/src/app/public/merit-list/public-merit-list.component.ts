@@ -20,17 +20,28 @@ import { PublicService } from '../public.service';
         <a routerLink="/auth/student-login" class="btn-portal">Student Portal Login &rarr;</a>
       </div>
 
-      <!-- Loading -->
-      <div class="state-card" *ngIf="loadingLists()">Loading published merit lists...</div>
+      <!-- Loading Skeleton -->
+      <div class="state-card skeleton-wrap" *ngIf="loadingLists()">
+        <div class="skel-bar" style="width:45%;"></div>
+        <div class="skel-bar" style="width:80%;"></div>
+        <div class="skel-bar" style="width:65%;"></div>
+      </div>
+
+      <!-- Error State -->
+      <div class="empty-card" *ngIf="!loadingLists() && loadError()">
+        <h2>Could not load merit list</h2>
+        <p>{{ loadError() }}</p>
+        <button type="button" class="btn-primary" style="margin-top:0.75rem;" (click)="loadLists()">Retry</button>
+      </div>
 
       <!-- Empty State -->
-      <div class="empty-card" *ngIf="!loadingLists() && lists().length === 0">
+      <div class="empty-card" *ngIf="!loadingLists() && !loadError() && lists().length === 0">
         <h2>No merit list has been published yet.</h2>
         <p>Please check back later or log in to your Student Portal for application status updates.</p>
       </div>
 
       <!-- Published Lists Content -->
-      <ng-container *ngIf="!loadingLists() && lists().length > 0">
+      <ng-container *ngIf="!loadingLists() && !loadError() && lists().length > 0">
         <!-- Round Tabs -->
         <div class="round-tabs" role="tablist" aria-label="Published Merit Rounds">
           <button
@@ -59,7 +70,6 @@ import { PublicService } from '../public.service';
             <span class="chip green">Allocated: {{ rd.counts?.allocated || 0 }}</span>
             <span class="chip amber">Waitlisted: {{ rd.counts?.waitlisted || 0 }}</span>
             <span class="chip">Total Entries: {{ rd.counts?.total || 0 }}</span>
-            <span class="chip">{{ rd.maskCnic ? 'CNIC Masked (Privacy ON)' : 'Full CNIC Shown' }}</span>
           </div>
 
           <!-- Status Tabs + Filters + Search -->
@@ -84,7 +94,7 @@ import { PublicService } from '../public.service';
                   type="text"
                   [(ngModel)]="searchQ"
                   (keyup.enter)="applyFilters(1)"
-                  [placeholder]="rd.maskCnic ? 'Enter full 13-digit CNIC (e.g. 4130110002011)' : 'Search CNIC digits...'"
+                  placeholder="Search CNIC (at least 4 digits, e.g. 41301)..."
                 />
               </div>
 
@@ -115,8 +125,8 @@ import { PublicService } from '../public.service';
 
           <div class="empty-card" *ngIf="!loadingEntries() && rd.rows?.length === 0">
             <h3>No matching records found</h3>
-            <p *ngIf="rd.maskCnic && searchQ.trim()">
-              When CNIC masking is enabled, please enter your complete 13-digit CNIC to look up your row.
+            <p *ngIf="searchQ.trim()">
+              Enter at least 4 CNIC digits to search, or clear filters to view all entries.
             </p>
           </div>
 
@@ -227,6 +237,9 @@ import { PublicService } from '../public.service';
     .pagination-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; font-size: 0.86rem; color: #475569; }
     .pg-btns { display: flex; gap: 0.5rem; }
     .state-card, .empty-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 2.25rem; text-align: center; color: #475569; }
+    .skeleton-wrap { display: flex; flex-direction: column; gap: 0.75rem; align-items: stretch; text-align: left; }
+    .skel-bar { height: 18px; border-radius: 6px; background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%); background-size: 200% 100%; animation: skelPulse 1.4s infinite; }
+    @keyframes skelPulse { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
     .empty-card h2, .empty-card h3 { margin: 0 0 0.4rem; color: #013828; }
 
     @media (max-width: 768px) {
@@ -242,6 +255,7 @@ export class PublicMeritListComponent implements OnInit {
 
   readonly loadingLists = signal(true);
   readonly loadingEntries = signal(false);
+  readonly loadError = signal('');
   readonly lists = signal<any[]>([]);
   readonly selectedRound = signal<number | null>(null);
   readonly roundData = signal<any>(null);
@@ -252,9 +266,15 @@ export class PublicMeritListComponent implements OnInit {
   searchQ = '';
 
   ngOnInit() {
+    this.loadLists();
+  }
+
+  loadLists() {
     const qRound = this.route.snapshot.queryParamMap.get('round');
     const preRound = qRound ? parseInt(qRound, 10) : null;
 
+    this.loadingLists.set(true);
+    this.loadError.set('');
     this.publicSvc
       .getPublishedMeritLists()
       .pipe(finalize(() => this.loadingLists.set(false)))
@@ -270,7 +290,10 @@ export class PublicMeritListComponent implements OnInit {
             this.selectRound(target);
           }
         },
-        error: () => this.lists.set([]),
+        error: (err) => {
+          this.lists.set([]);
+          this.loadError.set(err?.error?.message || 'Unable to load published merit lists. Please try again.');
+        },
       });
   }
 

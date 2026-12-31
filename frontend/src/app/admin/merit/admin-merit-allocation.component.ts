@@ -459,24 +459,20 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
       <!-- Publish Confirmation Modal -->
       <app-modal-shell
         *ngIf="publishPreview() as pp"
-        [title]="(publishedInfo()?.needsRepublish ? 'Republish' : 'Publish') + ' Round ' + pp.roundNumber + ' Merit List'"
+        [title]="publishedInfo()?.needsRepublish ? 'Republish merit list?' : 'Publish merit list?'"
         size="detail"
         [closeOnBackdrop]="!acting()"
         [closeOnEsc]="!acting()"
         (closed)="publishPreview.set(null)"
       >
+        <p style="margin:0; color:#334155;">
+          Round {{ pp.roundNumber }} merit list will become visible on the public website.
+        </p>
         <p style="margin:0;">
           Allocated: <strong>{{ pp.allocatedCount }}</strong> &bull;
           Waitlisted: <strong>{{ pp.waitlistedCount }}</strong> &bull;
           Total Public Rows: <strong>{{ pp.totalCount }}</strong>
         </p>
-        <div class="pub-warn-box">
-          &#9888; This makes CNIC numbers visible on the public website. Never includes names, CPN, district, roll numbers, or bed labels.
-        </div>
-        <label class="mask-check">
-          <input type="checkbox" [(ngModel)]="maskCnicOption" (change)="refreshPublishPreview()" />
-          <span>Mask CNIC (recommended &mdash; shows <code>41304-*******-1</code> and blocks partial search)</span>
-        </label>
         <div class="table-wrapper" *ngIf="pp.previewRows?.length > 0">
           <table class="sd-table">
             <thead>
@@ -499,7 +495,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
         <div modal-footer class="modal-actions">
           <button type="button" class="btn-outline" [disabled]="acting()" (click)="publishPreview.set(null)">Cancel</button>
           <button type="button" class="btn-primary" [disabled]="acting()" (click)="confirmPublish()">
-            {{ acting() ? 'Publishing...' : (publishedInfo()?.needsRepublish ? 'Republish List' : 'Publish List') }}
+            {{ acting() ? 'Publishing...' : (publishedInfo()?.needsRepublish ? 'Republish' : 'Publish') }}
           </button>
         </div>
       </app-modal-shell>

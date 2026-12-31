@@ -3,7 +3,6 @@
   <header class="header">
     <div class="header-content">
       <a routerLink="/" class="brand">
-        <!-- Placeholder for Logo -->
         <div
           style="width:40px; height:40px; background:var(--color-secondary); border-radius:50%; color:#013828; font-weight:700; font-size:0.85rem; display:flex; align-items:center; justify-content:center;">
           SDP</div>
@@ -13,8 +12,7 @@
       <nav class="nav-links">
         <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact: true}">Home</a>
         <a routerLink="/hostels" routerLinkActive="active">Hostels</a>
-        <a *ngIf="hasPublishedMerit()" routerLink="/merit-list" routerLinkActive="active">Merit List</a>
-        <a routerLink="/reviews" routerLinkActive="active">Reviews</a>
+        <a routerLink="/merit-list" routerLinkActive="active">Merit List</a>
         <a routerLink="/about" routerLinkActive="active">About</a>
       </nav>
 
@@ -30,6 +28,12 @@
   </main>
 
   <footer class="footer">
+    <div style="display:flex; justify-content:center; gap:1.25rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+      <a routerLink="/" style="color:#d1fae5; text-decoration:none; font-size:0.88rem;">Home</a>
+      <a routerLink="/hostels" style="color:#d1fae5; text-decoration:none; font-size:0.88rem;">Hostels</a>
+      <a routerLink="/merit-list" style="color:#d1fae5; text-decoration:none; font-size:0.88rem;">Merit List</a>
+      <a routerLink="/about" style="color:#d1fae5; text-decoration:none; font-size:0.88rem;">About</a>
+    </div>
     <p>&copy; 2026 University of Sindh, Jamshoro. All rights reserved.</p>
     <p style="font-size: 0.85rem; color: #ccc;">Merit-based digital hostel allocation system.</p>
   </footer>

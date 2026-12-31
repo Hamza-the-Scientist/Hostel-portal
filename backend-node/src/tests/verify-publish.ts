@@ -89,14 +89,17 @@ async function main() {
 
   const pubR1 = await req('/public/merit-lists/1', null);
   assertWhitelistOnly(pubR1.data.rows);
-  console.log('Whitelist check PASSED. Sample masked row:', pubR1.data.rows[0]);
-  if (!/^\d{5}-\*{7}-\d$/.test(pubR1.data.rows[0].cnic)) {
-    throw new Error(`Expected masked CNIC format, got ${pubR1.data.rows[0].cnic}`);
+  console.log('Whitelist check PASSED. Sample full CNIC row:', pubR1.data.rows[0]);
+  if (!/^\d{5}-\d{7}-\d$/.test(pubR1.data.rows[0].cnic)) {
+    throw new Error(`Expected full CNIC format 12345-1234567-1, got ${pubR1.data.rows[0].cnic}`);
   }
 
-  const partialSearch = await req('/public/merit-lists/1?q=41301', null);
-  console.log('Partial CNIC search in masked mode rows:', partialSearch.data.rows.length);
-  if (partialSearch.data.rows.length !== 0) throw new Error('Partial search should return 0 rows in masked mode');
+  const shortSearch = await req('/public/merit-lists/1?q=413', null);
+  if (shortSearch.data.rows.length !== 0) throw new Error('Search with < 4 digits should return 0 rows');
+
+  const partialSearch = await req('/public/merit-lists/1?q=4130', null);
+  console.log('Partial CNIC search (>= 4 digits) rows:', partialSearch.data.rows.length);
+  if (partialSearch.data.rows.length === 0) throw new Error('Partial CNIC search (>= 4 digits) should return matching rows');
 
   const knownCnicRow: Array<{ Cnic: string }> = await AppDataSource.query(
     `SELECT Cnic FROM published_merit_entries WHERE PublishId = ? LIMIT 1`,

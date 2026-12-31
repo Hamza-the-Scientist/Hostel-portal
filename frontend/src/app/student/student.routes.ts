@@ -87,8 +87,8 @@ export const STUDENT_ROUTES: Routes = [
       },
       {
         path: 'settings',
-        loadComponent: () =>
-          import('./views/settings-view.component').then((m) => m.SettingsViewComponent),
+        redirectTo: 'dashboard',
+        pathMatch: 'full',
       },
       { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
     ],

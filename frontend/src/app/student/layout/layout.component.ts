@@ -62,7 +62,6 @@ export class LayoutComponent {
     if (url.includes('notifications'))return 'Notifications';
     if (url.includes('complaints'))   return 'Complaints & Support';
     if (url.includes('feedback'))     return 'Feedback';
-    if (url.includes('settings'))     return 'Settings';
     return 'Student Portal';
   });
 
