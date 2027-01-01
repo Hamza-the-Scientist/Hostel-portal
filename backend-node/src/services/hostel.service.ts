@@ -3,36 +3,31 @@ import { Hostel } from '../entities/Hostel';
 import { Room } from '../entities/Room';
 import { AdminSettings } from '../entities/AdminSettings';
 
+export function isAllocationAccepting(settings: AdminSettings | null | undefined, now = new Date()): boolean {
+  if (!settings || !settings.allocationOpen) return false;
+  if (settings.allocationDeadline && now >= new Date(settings.allocationDeadline)) return false;
+  return true;
+}
+
 export class HostelService {
   private hostelRepo = AppDataSource.getRepository(Hostel);
   private roomRepo = AppDataSource.getRepository(Room);
   private settingsRepo = AppDataSource.getRepository(AdminSettings);
 
   /**
-   * Compute live bed capacity, occupied beds, and available beds per hostel
-   * from Rooms, Beds, and active Allocations using LEFT JOINs.
+   * Compute total rooms and total usable bed capacity per hostel from Rooms & Beds.
    */
-  private async getLiveOccupancyByHostel(hostelId?: number) {
+  private async getTotalCapacityByHostel(hostelId?: number) {
     const qb = this.roomRepo
       .createQueryBuilder('room')
       .leftJoin('room.floor', 'floor')
       .leftJoin('floor.block', 'block')
       .leftJoin('room.beds', 'bed', 'bed.isDeleted = :bedDeleted', { bedDeleted: false })
-      .leftJoin(
-        'bed.allocations',
-        'alloc',
-        'alloc.isActive = :allocActive AND alloc.isDeleted = :allocDeleted',
-        { allocActive: true, allocDeleted: false }
-      )
       .select('block.hostelId', 'hostelId')
       .addSelect('COUNT(DISTINCT room.roomId)', 'totalRooms')
       .addSelect(
         'COUNT(DISTINCT CASE WHEN bed.isActive = 1 AND room.isActive = 1 THEN bed.bedId END)',
         'usableBeds'
-      )
-      .addSelect(
-        'COUNT(DISTINCT CASE WHEN alloc.allocationId IS NOT NULL AND bed.isActive = 1 AND room.isActive = 1 THEN bed.bedId END)',
-        'occupiedBeds'
       )
       .where('room.isDeleted = :roomDeleted', { roomDeleted: false })
       .groupBy('block.hostelId');
@@ -42,55 +37,37 @@ export class HostelService {
     }
 
     const raw = await qb.getRawMany();
-    const map = new Map<number, { totalRooms: number; totalCapacity: number; occupiedBeds: number; availableBeds: number }>();
+    const map = new Map<number, { totalRooms: number; totalCapacity: number }>();
     for (const r of raw) {
       const hId = Number(r.hostelId);
-      const totalRooms = Number(r.totalRooms) || 0;
-      const totalCapacity = Number(r.usableBeds) || 0;
-      const occupiedBeds = Number(r.occupiedBeds) || 0;
       map.set(hId, {
-        totalRooms,
-        totalCapacity,
-        occupiedBeds,
-        availableBeds: Math.max(0, totalCapacity - occupiedBeds),
+        totalRooms: Number(r.totalRooms) || 0,
+        totalCapacity: Number(r.usableBeds) || 0,
       });
     }
     return map;
   }
 
   async getPublicHostels() {
-    const hostels = await this.hostelRepo.find({
-      where: { isActive: true, isDeleted: false },
-      relations: ['images', 'amenities', 'reviews'],
-      order: { name: 'ASC' },
-    });
-
-    const occMap = await this.getLiveOccupancyByHostel();
+    const [hostels, capMap] = await Promise.all([
+      this.hostelRepo.find({
+        where: { isActive: true, isDeleted: false },
+        relations: ['images', 'amenities'],
+        order: { name: 'ASC' },
+      }),
+      this.getTotalCapacityByHostel(),
+    ]);
 
     return hostels.map((h) => {
-      let rating = 4.3;
-      if (h.reviews && h.reviews.length > 0) {
-        const sum = h.reviews.reduce((acc, r) => acc + r.overallRating, 0);
-        rating = Math.round((sum / h.reviews.length) * 10) / 10;
-      }
-
       let mainImg = h.images && h.images.find((i) => i.isPrimary)?.imageUrl;
       if (!mainImg && h.images && h.images.length > 0) {
         mainImg = h.images[0].imageUrl;
       }
       if (!mainImg) {
-        mainImg =
-          h.gender === 'Female'
-            ? '/images/hostel-1.svg'
-            : '/images/hostel-2.svg';
+        mainImg = h.gender === 'Female' ? '/images/hostel-1.svg' : '/images/hostel-2.svg';
       }
 
-      const occ = occMap.get(h.hostelId) || {
-        totalRooms: 0,
-        totalCapacity: 0,
-        occupiedBeds: 0,
-        availableBeds: 0,
-      };
+      const cap = capMap.get(h.hostelId) || { totalRooms: 0, totalCapacity: 0 };
 
       return {
         hostelId: h.hostelId,
@@ -98,11 +75,8 @@ export class HostelService {
         gender: h.gender,
         location: h.address || 'Main Campus, Jamshoro',
         mainImageUrl: mainImg,
-        totalRooms: occ.totalRooms,
-        totalCapacity: occ.totalCapacity,
-        occupiedBeds: occ.occupiedBeds,
-        availableBeds: occ.availableBeds,
-        rating,
+        totalRooms: cap.totalRooms,
+        totalCapacity: cap.totalCapacity,
         keyAmenities: h.amenities ? h.amenities.map((a) => a.amenityName).slice(0, 5) : [],
       };
     });
@@ -111,38 +85,23 @@ export class HostelService {
   async getPublicHostelById(id: number) {
     const hostel = await this.hostelRepo.findOne({
       where: { hostelId: id, isActive: true, isDeleted: false },
-      relations: ['images', 'amenities', 'reviews', 'eligibilityRules'],
+      relations: ['images', 'amenities', 'eligibilityRules'],
     });
 
     if (!hostel) {
       throw { status: 404, message: 'Hostel not found.' };
     }
 
-    const [occMap, settings] = await Promise.all([
-      this.getLiveOccupancyByHostel(id),
+    const [capMap, settings] = await Promise.all([
+      this.getTotalCapacityByHostel(id),
       this.settingsRepo.findOne({ where: {} }),
     ]);
 
-    const occ = occMap.get(hostel.hostelId) || {
-      totalRooms: 0,
-      totalCapacity: 0,
-      occupiedBeds: 0,
-      availableBeds: 0,
-    };
-
-    let rating = 4.3;
-    if (hostel.reviews && hostel.reviews.length > 0) {
-      const sum = hostel.reviews.reduce((acc, r) => acc + r.overallRating, 0);
-      rating = Math.round((sum / hostel.reviews.length) * 10) / 10;
-    }
+    const cap = capMap.get(hostel.hostelId) || { totalRooms: 0, totalCapacity: 0 };
 
     const images = hostel.images ? hostel.images.map((i) => i.imageUrl) : [];
     if (images.length === 0) {
-      images.push(
-        hostel.gender === 'Female'
-          ? '/images/hostel-3.svg'
-          : '/images/hostel-4.svg'
-      );
+      images.push(hostel.gender === 'Female' ? '/images/hostel-3.svg' : '/images/hostel-4.svg');
     }
 
     const eligibilityList = hostel.eligibilityRules
@@ -158,15 +117,9 @@ export class HostelService {
       gender: hostel.gender,
       location: hostel.address || 'Main Campus, Jamshoro',
       description: hostel.description || '',
-      warden: hostel.warden || 'Prof. Dr. Provost Office',
-      wardenPhone: hostel.wardenPhone || '+92 300 0000000',
-      totalRooms: occ.totalRooms,
-      totalCapacity: occ.totalCapacity,
-      occupiedBeds: occ.occupiedBeds,
-      availableBeds: occ.availableBeds,
-      rating,
-      reviewCount: hostel.reviews ? hostel.reviews.length : 12,
-      isAllocationOpen: settings ? settings.allocationOpen : true,
+      totalRooms: cap.totalRooms,
+      totalCapacity: cap.totalCapacity,
+      isAllocationOpen: isAllocationAccepting(settings),
       images,
       amenities: hostel.amenities ? hostel.amenities.map((a) => a.amenityName) : [],
       eligibilitySummary: eligibilityList,

@@ -22,6 +22,7 @@ export class AdminLayoutComponent implements OnInit, OnDestroy {
   readonly pendingPayments = signal(0);
   readonly pendingRoomChanges = signal(0);
   readonly pendingComplaints = signal(0);
+  readonly unreadFeedback = signal(0);
 
   private subs = new Subscription();
   private consecutiveFailures = 0;
@@ -58,6 +59,7 @@ export class AdminLayoutComponent implements OnInit, OnDestroy {
         this.pendingPayments.set(Number(s?.pendingPayments || 0));
         this.pendingRoomChanges.set(Number(s?.roomChangeRequests || 0));
         this.pendingComplaints.set(Number(s?.openComplaints || 0));
+        this.unreadFeedback.set(Number((s as any)?.unreadFeedback || 0));
       },
       error: () => {
         this.consecutiveFailures++;

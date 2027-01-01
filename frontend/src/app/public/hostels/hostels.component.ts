@@ -176,21 +176,22 @@ import { HostelSummary } from '../public.model';
 
           <!-- Cards Grid -->
           <div class="hostels-grid" *ngIf="filteredHostels.length > 0">
-            <div class="hostel-card" *ngFor="let hostel of filteredHostels">
+            <div class="hostel-card hostel-card--clickable" *ngFor="let hostel of filteredHostels">
               <!-- Image Banner -->
-              <div 
-                class="card-image" 
+              <div
+                class="card-image"
                 [style.background-image]="'url(&quot;' + (hostel.mainImageUrl || '/images/hostel-1.svg') + '&quot;)'"
               >
                 <div class="badge-overlay">
                   <span class="gender-badge" [ngClass]="hostel.gender.toLowerCase()">{{ hostel.gender }}</span>
-                  <span class="rating-badge">★ {{ hostel.rating | number:'1.1-1' }}</span>
                 </div>
               </div>
 
               <!-- Card Body -->
               <div class="card-content">
-                <h3 class="hostel-name">{{ hostel.name }}</h3>
+                <h3 class="hostel-name">
+                  <a [routerLink]="['/hostel', hostel.hostelId]" class="card-stretched-link">{{ hostel.name }}</a>
+                </h3>
 
                 <div class="card-details">
                   <p class="detail-row">
@@ -204,11 +205,10 @@ import { HostelSummary } from '../public.model';
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M2 4v16M2 8h20M2 17h20M22 8v9"></path>
                     </svg>
-                    <span>Capacity: <strong>{{ hostel.totalCapacity }}</strong> beds</span>
-                  </p>
-                  <p class="detail-row vacancy" [class.low-beds]="hostel.availableBeds < 10">
-                    <span class="status-dot"></span>
-                    <span>Available Beds: <strong>{{ hostel.availableBeds }}</strong></span>
+                    <span>
+                      Total Capacity: <strong>{{ hostel.totalCapacity }}</strong> beds
+                      <ng-container *ngIf="hostel.totalRooms"> &bull; <strong>{{ hostel.totalRooms }}</strong> rooms</ng-container>
+                    </span>
                   </p>
                 </div>
 
@@ -224,7 +224,7 @@ import { HostelSummary } from '../public.model';
                 </div>
 
                 <!-- View Details Button -->
-                <a [routerLink]="['/hostel', hostel.hostelId]" class="btn-view-details">
+                <a [routerLink]="['/hostel', hostel.hostelId]" class="btn-view-details" style="position: relative; z-index: 2;">
                   View Details
                 </a>
               </div>
@@ -633,6 +633,10 @@ import { HostelSummary } from '../public.model';
       gap: 2rem;
     }
 
+    .hostel-card--clickable { position: relative; cursor: pointer; }
+    .hostel-card--clickable:focus-within { outline: 2.5px solid #015C3A; outline-offset: 2px; }
+    .card-stretched-link { color: inherit; text-decoration: none; }
+    .card-stretched-link::after { content: ''; position: absolute; inset: 0; z-index: 1; }
     .hostel-card {
       background: linear-gradient(180deg, #FFFFFF 0%, #F4FBF7 100%);
       border-radius: var(--radius-card);

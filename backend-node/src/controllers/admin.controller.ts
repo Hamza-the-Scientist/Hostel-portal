@@ -805,18 +805,55 @@ export class AdminController {
     }
   }
 
-  static async getHomepage(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  static async getNewsBar(_req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      res.json(await adminService.getAdminHomepage());
+      res.json(await adminService.getAdminNewsBar());
     } catch (error) {
       next(error);
     }
   }
 
-  static async updateHomepage(req: Request, res: Response, next: NextFunction): Promise<void> {
+  static async updateNewsBar(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const actor = actorFromReq(req);
-      res.json(await adminService.updateAdminHomepage(req.body || {}, actor));
+      res.json(await adminService.updateAdminNewsBar(req.body || {}, actor));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getFeedbackList(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(
+        await adminService.getFeedbackList({
+          type: typeof req.query.type === 'string' ? req.query.type : undefined,
+          hostelId: req.query.hostelId ? parseInt(String(req.query.hostelId), 10) : undefined,
+          status: typeof req.query.status === 'string' ? req.query.status : undefined,
+          from: typeof req.query.from === 'string' ? req.query.from : undefined,
+          to: typeof req.query.to === 'string' ? req.query.to : undefined,
+          search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        })
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getFeedbackDetail(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid feedback id' }); return; }
+      res.json(await adminService.getFeedbackDetail(id, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateFeedbackStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid feedback id' }); return; }
+      res.json(await adminService.updateFeedbackStatus(id, req.body || {}, actorFromReq(req)));
     } catch (error) {
       next(error);
     }

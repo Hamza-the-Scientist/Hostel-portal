@@ -27,6 +27,12 @@ export class Announcement {
   @Column({ name: 'TargetAudience', type: 'varchar', length: 50, nullable: true })
   targetAudience!: string | null;
 
+  @Column({ name: 'Link', type: 'varchar', length: 255, nullable: true })
+  link!: string | null;
+
+  @Column({ name: 'SortOrder', type: 'int', default: 1 })
+  sortOrder!: number;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

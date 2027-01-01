@@ -61,14 +61,18 @@ router.get('/complaints', AdminController.getComplaints);
 router.put('/complaints/:id/status', AdminController.updateComplaintStatus);
 router.get('/complaints/:id/attachment', AdminController.getComplaintAttachment);
 
+router.get('/feedback', AdminController.getFeedbackList);
+router.get('/feedback/:id', AdminController.getFeedbackDetail);
+router.put('/feedback/:id/status', AdminController.updateFeedbackStatus);
+
 router.get('/announcements', AdminController.getAnnouncements);
 router.post('/announcements', AdminController.createAnnouncement);
 router.delete('/announcements/:id', AdminController.deleteAnnouncement);
 
 router.get('/settings', AdminController.getSettings);
 router.put('/settings', AdminController.updateSettings);
-router.get('/homepage', AdminController.getHomepage);
-router.put('/homepage', AdminController.updateHomepage);
+router.get('/news-bar', AdminController.getNewsBar);
+router.put('/news-bar', AdminController.updateNewsBar);
 
 router.post('/merit/run-eligibility', AdminController.runEligibilityCheck);
 router.get('/merit/rounds/:roundId/readiness', AdminController.getMeritRoundReadiness);

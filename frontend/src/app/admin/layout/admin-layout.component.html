@@ -172,6 +172,20 @@
       </a>
 
       <!-- 9. Settings -->
+      <!-- 9b. Feedback -->
+      <a class="sidebar__link" routerLink="/admin/feedback" routerLinkActive="sidebar__link--active"
+        (click)="closeMobileMenu()" id="admin-nav-feedback">
+        <span class="sidebar__icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+          </svg>
+        </span>
+        <span class="sidebar__label">Feedback</span>
+        @if (unreadFeedback() > 0) {
+          <span class="sidebar__badge">{{ formatBadge(unreadFeedback()) }}</span>
+        }
+      </a>
+
       <a class="sidebar__link" routerLink="/admin/settings" routerLinkActive="sidebar__link--active"
         (click)="closeMobileMenu()" id="admin-nav-settings">
         <span class="sidebar__icon">

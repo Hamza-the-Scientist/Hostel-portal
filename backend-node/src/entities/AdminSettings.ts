@@ -50,6 +50,9 @@ export class AdminSettings {
   @Column({ name: 'SlideIntervalSeconds', type: 'int', default: 6 })
   slideIntervalSeconds!: number;
 
+  @Column({ name: 'NewsBarEnabled', type: 'boolean', default: true })
+  newsBarEnabled!: boolean;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

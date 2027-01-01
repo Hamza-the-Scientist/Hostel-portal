@@ -8,6 +8,8 @@ import { ensureSchema } from './config/ensureSchema';
 import { seedDatabase } from './seeders/seed';
 import { errorHandler } from './middleware/errorHandler';
 import { AllocationEngineService } from './services/allocation-engine.service';
+import { AdminSettings } from './entities/AdminSettings';
+import { isAllocationAccepting } from './services/hostel.service';
 
 import authRoutes from './routes/auth.routes';
 import studentRoutes from './routes/student.routes';
@@ -62,6 +64,24 @@ app.get('/health', (req: Request, res: Response) => {
 });
 
 // ── API Routes ────────────────────────────────────────────────────────────────
+app.get('/api/allocation/state', async (_req: Request, res: Response, next) => {
+  try {
+    const settings = await AppDataSource.getRepository(AdminSettings).findOne({ where: {} });
+    const now = new Date();
+    const open = Boolean(settings?.allocationOpen ?? true);
+    const deadline = settings?.allocationDeadline ? new Date(settings.allocationDeadline).toISOString() : null;
+    const accepting = settings ? isAllocationAccepting(settings, now) : true;
+    res.json({
+      open,
+      deadline,
+      accepting,
+      serverNow: now.toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
 app.use('/api/admin', adminRoutes);

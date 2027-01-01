@@ -7,58 +7,21 @@ import { Observable, Subject, of } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { AllocationStatusService } from '../../core/admin/allocation-status.service';
+import { AllocationStateService } from '../../core/allocation-state.service';
 import { ToastService } from '../../core/toast.service';
 import { AdminSettingsDto } from '../../core/models/admin.model';
 import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
-type SettingsSection = 'allocation' | 'fees' | 'bank' | 'session' | 'homepage';
+type SettingsSection = 'allocation' | 'fees' | 'bank' | 'session' | 'news-bar';
 
-interface HomeSlideItem {
-  slideId?: number;
-  headline: string;
-  subtext: string;
-  primaryButtonLabel: string;
-  secondaryButtonLabel: string;
+interface NewsBarEditItem {
+  announcementId?: number;
+  text: string;
+  link: string;
+  startDate: string;
+  endDate: string;
   isActive: boolean;
 }
-
-const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
-  {
-    headline: 'Your Hostel. Your Place. Your University.',
-    subtext: 'Apply for hostel accommodation through a transparent, merit-based digital system. Experience comfortable living at the University of Sindh.',
-    primaryButtonLabel: 'Apply for Hostel',
-    secondaryButtonLabel: 'Explore Hostels',
-    isActive: true,
-  },
-  {
-    headline: 'Smart Living. Seamless Allotment. Campus Life.',
-    subtext: 'Easily apply for on-campus housing through an automated, fair, and digital portal designed for students of the University of Sindh.',
-    primaryButtonLabel: 'Apply for Hostel',
-    secondaryButtonLabel: 'Explore Hostels',
-    isActive: true,
-  },
-  {
-    headline: 'Find Your Home Away From Home.',
-    subtext: 'Secure your hostel accommodation with a fast, merit-driven online process and step into an engaging, supportive campus community.',
-    primaryButtonLabel: 'Apply for Hostel',
-    secondaryButtonLabel: 'Explore Hostels',
-    isActive: true,
-  },
-  {
-    headline: 'Effortless Allotment. Guaranteed Fairness.',
-    subtext: 'A unified digital platform ensuring seamless, merit-based hostel reservations and safe, comfortable living across all university blocks.',
-    primaryButtonLabel: 'Apply for Hostel',
-    secondaryButtonLabel: 'Explore Hostels',
-    isActive: true,
-  },
-  {
-    headline: 'Your Room. Your Community. Simplified.',
-    subtext: 'Eliminate paperwork with our automated allotment system connecting you to secure, modern student housing in just a few clicks.',
-    primaryButtonLabel: 'Apply for Hostel',
-    secondaryButtonLabel: 'Explore Hostels',
-    isActive: true,
-  },
-];
 
 @Component({
   selector: 'app-admin-settings',
@@ -140,15 +103,15 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
           <button
             type="button"
             class="menu-item"
-            [class.active]="activeSection() === 'homepage'"
-            (click)="activeSection.set('homepage')"
+            [class.active]="activeSection() === 'news-bar'"
+            (click)="activeSection.set('news-bar')"
           >
-            <span class="menu-icon"><mat-icon>web</mat-icon></span>
+            <span class="menu-icon"><mat-icon>campaign</mat-icon></span>
             <span class="menu-text">
-              <strong>Homepage</strong>
-              <small>Hero slider &amp; CTA text</small>
+              <strong>News Bar</strong>
+              <small>Top ticker notices</small>
             </span>
-            <span class="dirty-dot" *ngIf="homepageDirty()" title="Unsaved changes"></span>
+            <span class="dirty-dot" *ngIf="newsBarDirty()" title="Unsaved changes"></span>
           </button>
         </nav>
 
@@ -166,8 +129,8 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
                   <p class="card-sub">Control whether students can submit new hostel applications.</p>
                 </div>
               </div>
-              <span class="status-badge" [class.open]="allocStatus()?.open" [class.closed]="!allocStatus()?.open">
-                {{ allocStatus()?.open ? 'Allocation Open' : 'Allocation Closed' }}
+              <span class="status-badge" [class.open]="allocationState.accepting()" [class.closed]="!allocationState.accepting()">
+                {{ allocationState.accepting() ? 'Allocation Open' : 'Allocation Closed' }}
               </span>
             </div>
 
@@ -176,12 +139,12 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
                 <div class="info-box">
                   <span class="info-label">Application Deadline</span>
                   <strong class="info-value">
-                    {{ allocStatus()?.deadline ? (allocStatus()?.deadline | date:'medium') : 'Not set' }}
+                    {{ allocationState.deadline() ? (allocationState.deadline() | date:'medium') : 'Not set' }}
                   </strong>
                 </div>
-                <div class="info-box">
+                <div class="info-box" *ngIf="allocationState.accepting() && allocationState.countdownText()">
                   <span class="info-label">Countdown</span>
-                  <strong class="info-value countdown">{{ countdownText() }}</strong>
+                  <strong class="info-value countdown">{{ allocationState.countdownText() }} remaining</strong>
                 </div>
               </div>
             </div>
@@ -189,10 +152,10 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
             <div class="card-footer">
               <button
                 type="button"
-                [class]="allocStatus()?.open ? 'btn-danger' : 'btn-primary'"
+                [class]="allocationState.accepting() ? 'btn-danger' : 'btn-primary'"
                 (click)="toggleAllocation()"
               >
-                {{ allocStatus()?.open ? 'Close Allocation' : 'Open Allocation' }}
+                {{ allocationState.accepting() ? 'Close Allocation' : 'Open Allocation' }}
               </button>
             </div>
           </div>
@@ -377,128 +340,121 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
             </div>
           </form>
 
-          <!-- 5. HOMEPAGE HERO SLIDES -->
-          <div *ngIf="!loading() && activeSection() === 'homepage'" class="section-card">
+          <!-- 5. NEWS BAR -->
+          <div *ngIf="!loading() && activeSection() === 'news-bar'" class="section-card">
             <div class="card-head">
               <div class="card-head-left">
-                <div class="head-icon"><mat-icon>web</mat-icon></div>
+                <div class="head-icon"><mat-icon>campaign</mat-icon></div>
                 <div>
-                  <h3>Homepage</h3>
-                  <p class="card-sub">Edit the auto-moving hero headlines, subtexts, button labels, and slide interval.</p>
+                  <h3>News Bar</h3>
+                  <p class="card-sub">Manage the official top announcement ticker on the public website.</p>
                 </div>
               </div>
-              <span class="unsaved-chip" *ngIf="homepageDirty()">Unsaved changes</span>
+              <span class="unsaved-chip" *ngIf="newsBarDirty()">Unsaved changes</span>
             </div>
 
             <div class="card-body">
               <div class="hp-top-bar">
-                <div class="field" style="max-width: 220px;">
-                  <label for="slideInterval">Slide Interval (3–15 sec)</label>
+                <label class="active-toggle" style="font-size: 0.92rem; font-weight: 700; color: #013828;">
                   <input
-                    id="slideInterval"
-                    type="number"
-                    min="3"
-                    max="15"
-                    [ngModel]="slideIntervalSeconds()"
-                    (ngModelChange)="onIntervalChange($event)"
+                    type="checkbox"
+                    [checked]="newsBarEnabled()"
+                    (change)="toggleNewsBarEnabled($any($event.target).checked)"
                   />
-                </div>
+                  Show News Bar on Public Website
+                </label>
                 <div class="hp-top-btns">
-                  <button type="button" class="btn-outline" (click)="confirmRestoreModal.set(true)">
-                    Restore default texts
-                  </button>
                   <button
                     type="button"
                     class="btn-outline"
-                    [disabled]="slides().length >= 6"
-                    (click)="addSlide()"
+                    [disabled]="newsItems().length >= 20"
+                    (click)="addNewsItem()"
                   >
-                    + Add Slide ({{ slides().length }}/6)
+                    + Add Item ({{ newsItems().length }}/20)
                   </button>
                 </div>
               </div>
 
-              <!-- Live Hero Preview -->
-              <div class="hero-live-preview" *ngIf="previewSlide() as ps">
-                <div class="preview-badge">LIVE HERO PREVIEW (Active Slide #{{ previewIndex() + 1 }})</div>
-                <div class="hero-mock">
-                  <h4>{{ ps.headline || 'Headline preview...' }}</h4>
-                  <p>{{ ps.subtext || 'Subtext preview...' }}</p>
-                  <div class="hero-mock-btns">
-                    <span class="mock-cta">{{ ps.primaryButtonLabel || 'Apply for Hostel' }}</span>
-                    <span class="mock-cta">{{ ps.secondaryButtonLabel || 'Explore Hostels' }}</span>
-                  </div>
+              <!-- Live News Bar Preview -->
+              <div class="hero-live-preview">
+                <div class="preview-badge">LIVE NEWS BAR PREVIEW ({{ newsBarEnabled() ? 'VISIBLE' : 'HIDDEN' }})</div>
+                <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:0.55rem 0.85rem;font-size:0.86rem;color:#013828;display:flex;gap:1.5rem;overflow-x:auto;white-space:nowrap;">
+                  <ng-container *ngIf="newsBarEnabled() && activePreviewNews().length > 0; else hiddenBarPreview">
+                    <span *ngFor="let item of activePreviewNews()">
+                      &#128276; {{ item.text }}
+                    </span>
+                  </ng-container>
+                  <ng-template #hiddenBarPreview>
+                    <span style="color:#64748b;">News bar is currently hidden (disabled or no active items).</span>
+                  </ng-template>
                 </div>
               </div>
 
-              <!-- Draggable Slide Cards -->
-              <div cdkDropList (cdkDropListDropped)="dropSlide($event)" class="slides-list">
+              <!-- Draggable News Items -->
+              <div cdkDropList (cdkDropListDropped)="dropNewsItem($event)" class="slides-list">
                 <div
-                  *ngFor="let s of slides(); let i = index"
+                  *ngFor="let n of newsItems(); let i = index"
                   cdkDrag
                   class="slide-card"
-                  (click)="previewIndex.set(i)"
                 >
                   <div class="slide-card-head">
                     <span class="drag-handle" cdkDragHandle title="Drag to reorder">
                       <mat-icon>drag_indicator</mat-icon>
                     </span>
-                    <strong>Slide #{{ i + 1 }}</strong>
+                    <strong>Item #{{ i + 1 }}</strong>
                     <label class="active-toggle">
                       <input
                         type="checkbox"
-                        [checked]="s.isActive"
-                        (change)="toggleSlideActive(i, $any($event.target).checked)"
+                        [checked]="n.isActive"
+                        (change)="toggleNewsActive(i, $any($event.target).checked)"
                       />
                       Active
                     </label>
                     <button
                       type="button"
                       class="btn-del-slide"
-                      [disabled]="slides().length <= 1"
-                      (click)="removeSlide(i); $event.stopPropagation()"
+                      (click)="removeNewsItem(i)"
                     >
                       Delete
                     </button>
                   </div>
 
                   <div class="field">
-                    <label>Headline ({{ s.headline.length }}/80) *</label>
+                    <label>Text ({{ n.text.length }}/160) *</label>
                     <input
                       type="text"
-                      maxlength="80"
-                      [ngModel]="s.headline"
-                      (ngModelChange)="updateSlideField(i, 'headline', $event)"
+                      maxlength="160"
+                      [ngModel]="n.text"
+                      (ngModelChange)="updateNewsField(i, 'text', $event)"
+                      placeholder="Enter official announcement text..."
                     />
                   </div>
 
-                  <div class="field">
-                    <label>Subtext ({{ s.subtext.length }}/220) *</label>
-                    <textarea
-                      rows="2"
-                      maxlength="220"
-                      [ngModel]="s.subtext"
-                      (ngModelChange)="updateSlideField(i, 'subtext', $event)"
-                    ></textarea>
-                  </div>
-
-                  <div class="grid-2">
+                  <div class="grid-3">
                     <div class="field">
-                      <label>Primary Button Label ({{ s.primaryButtonLabel.length }}/30)</label>
+                      <label>Optional Link (/path or https://...)</label>
                       <input
                         type="text"
-                        maxlength="30"
-                        [ngModel]="s.primaryButtonLabel"
-                        (ngModelChange)="updateSlideField(i, 'primaryButtonLabel', $event)"
+                        maxlength="255"
+                        [ngModel]="n.link"
+                        (ngModelChange)="updateNewsField(i, 'link', $event)"
+                        placeholder="/merit-list or https://..."
                       />
                     </div>
                     <div class="field">
-                      <label>Secondary Button Label ({{ s.secondaryButtonLabel.length }}/30)</label>
+                      <label>Start Date (optional)</label>
                       <input
-                        type="text"
-                        maxlength="30"
-                        [ngModel]="s.secondaryButtonLabel"
-                        (ngModelChange)="updateSlideField(i, 'secondaryButtonLabel', $event)"
+                        type="date"
+                        [ngModel]="n.startDate"
+                        (ngModelChange)="updateNewsField(i, 'startDate', $event)"
+                      />
+                    </div>
+                    <div class="field">
+                      <label>End Date (optional)</label>
+                      <input
+                        type="date"
+                        [ngModel]="n.endDate"
+                        (ngModelChange)="updateNewsField(i, 'endDate', $event)"
                       />
                     </div>
                   </div>
@@ -507,9 +463,9 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
             </div>
 
             <div class="card-footer">
-              <button type="button" class="btn-outline" [disabled]="!homepageDirty() || savingHomepage()" (click)="discardHomepage()">Discard</button>
-              <button type="button" class="btn-primary" [disabled]="!homepageDirty() || savingHomepage()" (click)="saveHomepage()">
-                {{ savingHomepage() ? 'Saving...' : 'Save Homepage' }}
+              <button type="button" class="btn-outline" [disabled]="!newsBarDirty() || savingNewsBar()" (click)="discardNewsBar()">Discard</button>
+              <button type="button" class="btn-primary" [disabled]="!newsBarDirty() || savingNewsBar()" (click)="saveNewsBar()">
+                {{ savingNewsBar() ? 'Saving...' : 'Save News Bar' }}
               </button>
             </div>
           </div>
@@ -534,22 +490,6 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
           <button type="button" class="btn-primary" [disabled]="savingSession()" (click)="confirmSaveSession()">
             {{ savingSession() ? 'Saving...' : 'Confirm Session Change' }}
           </button>
-        </div>
-      </app-modal-shell>
-
-      <!-- Restore Default Texts Confirmation Modal -->
-      <app-modal-shell
-        *ngIf="confirmRestoreModal()"
-        title="Restore default homepage texts?"
-        size="confirm"
-        (closed)="confirmRestoreModal.set(false)"
-      >
-        <p style="margin:0; line-height:1.5; color:#334155;">
-          This will replace your current hero slides with the 5 built-in University of Sindh defaults. Click Save Homepage to publish the restored texts.
-        </p>
-        <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
-          <button type="button" class="btn-outline" (click)="confirmRestoreModal.set(false)">Cancel</button>
-          <button type="button" class="btn-primary" (click)="restoreDefaultSlides()">Restore Defaults</button>
         </div>
       </app-modal-shell>
 
@@ -698,7 +638,8 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
 
     .helper-banner { background: #fefce8; border: 1px solid #fde047; color: #713f12; border-radius: 8px; padding: 0.65rem 0.9rem; font-size: 0.85rem; font-weight: 600; }
     .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
-    @media (max-width: 640px) { .grid-2 { grid-template-columns: 1fr; } }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+    @media (max-width: 640px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
     .field { display: flex; flex-direction: column; gap: 0.35rem; }
     .field label { font-size: 0.84rem; font-weight: 700; color: #334155; }
     .field input, .field textarea { padding: 0.6rem 0.75rem; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.92rem; font-family: inherit; }
@@ -742,6 +683,7 @@ const DEFAULT_HOME_SLIDES: HomeSlideItem[] = [
 export class AdminSettingsComponent implements OnInit, OnDestroy {
   private admin = inject(AdminService);
   private allocStatusSvc = inject(AllocationStatusService);
+  readonly allocationState = inject(AllocationStateService);
   private fb = inject(FormBuilder);
   private toast = inject(ToastService);
 
@@ -750,31 +692,21 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
   readonly savingFees = signal(false);
   readonly savingBank = signal(false);
   readonly savingSession = signal(false);
-  readonly savingHomepage = signal(false);
+  readonly savingNewsBar = signal(false);
   readonly confirmSessionModal = signal(false);
-  readonly confirmRestoreModal = signal(false);
   readonly leaveConfirmModal = signal(false);
-  readonly nowMs = signal(Date.now());
 
-  readonly slides = signal<HomeSlideItem[]>([]);
-  readonly slideIntervalSeconds = signal<number>(6);
-  readonly homepageDirty = signal<boolean>(false);
-  readonly previewIndex = signal<number>(0);
-
-  readonly previewSlide = computed(() => {
-    const arr = this.slides();
-    if (arr.length === 0) return null;
-    const idx = Math.min(this.previewIndex(), arr.length - 1);
-    return arr[idx];
-  });
+  readonly newsItems = signal<NewsBarEditItem[]>([]);
+  readonly newsBarEnabled = signal<boolean>(true);
+  readonly newsBarDirty = signal<boolean>(false);
+  readonly activePreviewNews = computed(() => this.newsItems().filter((x) => x.isActive && x.text.trim()));
 
   readonly allocStatus = this.allocStatusSvc.status;
-  private timer: any = null;
   private leaveSubject: Subject<boolean> | null = null;
   private initialAcademicYear = '';
   private initialFees: any = null;
   private initialBank: any = null;
-  private initialHomepageJson = '';
+  private initialNewsBarJson = '';
 
   feesForm = this.fb.group({
     processingFee: this.fb.control<number>(100, {
@@ -806,31 +738,17 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
     }),
   });
 
-  readonly countdownText = computed(() => {
-    const dl = this.allocStatus()?.deadline;
-    if (!dl) return 'No deadline configured';
-    const diff = new Date(dl).getTime() - this.nowMs();
-    if (diff <= 0) return 'Deadline passed';
-    const d = Math.floor(diff / 86_400_000);
-    const h = Math.floor((diff % 86_400_000) / 3_600_000);
-    const m = Math.floor((diff % 3_600_000) / 60_000);
-    const s = Math.floor((diff % 60_000) / 1000);
-    return `${d}d ${h}h ${m}m ${s}s remaining`;
-  });
-
   ngOnInit() {
-    this.timer = setInterval(() => this.nowMs.set(Date.now()), 1000);
+    this.allocationState.refresh();
     this.allocStatusSvc.refresh().subscribe({ error: () => {} });
     this.loadSettings();
-    this.loadHomepage();
+    this.loadNewsBar();
   }
 
-  ngOnDestroy() {
-    if (this.timer) clearInterval(this.timer);
-  }
+  ngOnDestroy() {}
 
   hasUnsavedChanges(): boolean {
-    return this.feesForm.dirty || this.bankForm.dirty || this.sessionForm.dirty || this.homepageDirty();
+    return this.feesForm.dirty || this.bankForm.dirty || this.sessionForm.dirty || this.newsBarDirty();
   }
 
   @HostListener('window:beforeunload', ['$event'])
@@ -887,142 +805,120 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
       });
   }
 
-  loadHomepage() {
-    this.admin.getAdminHomepage().subscribe({
+  loadNewsBar() {
+    this.admin.getNewsBar().subscribe({
       next: (res) => {
-        const mapped: HomeSlideItem[] = (res?.slides || []).map((s: any) => ({
-          slideId: s.slideId,
-          headline: s.headline || '',
-          subtext: s.subtext || '',
-          primaryButtonLabel: s.primaryButtonLabel || 'Apply for Hostel',
-          secondaryButtonLabel: s.secondaryButtonLabel || 'Explore Hostels',
-          isActive: s.isActive !== false,
+        const mapped: NewsBarEditItem[] = (res?.items || []).map((n: any) => ({
+          announcementId: n.announcementId,
+          text: n.text || '',
+          link: n.link || '',
+          startDate: n.startDate || '',
+          endDate: n.endDate || '',
+          isActive: n.isActive !== false,
         }));
-        const intervalSec = Number(res?.slideIntervalSeconds ?? 6);
-        this.slides.set(mapped);
-        this.slideIntervalSeconds.set(intervalSec);
-        this.initialHomepageJson = JSON.stringify({ intervalSec, slides: mapped });
-        this.homepageDirty.set(false);
+        const enabled = res?.enabled !== false;
+        this.newsItems.set(mapped);
+        this.newsBarEnabled.set(enabled);
+        this.initialNewsBarJson = JSON.stringify({ enabled, items: mapped });
+        this.newsBarDirty.set(false);
       },
       error: () => {},
     });
   }
 
-  private recomputeHomepageDirty() {
-    const cur = JSON.stringify({ intervalSec: this.slideIntervalSeconds(), slides: this.slides() });
-    this.homepageDirty.set(cur !== this.initialHomepageJson);
+  private recomputeNewsBarDirty() {
+    const cur = JSON.stringify({ enabled: this.newsBarEnabled(), items: this.newsItems() });
+    this.newsBarDirty.set(cur !== this.initialNewsBarJson);
   }
 
-  onIntervalChange(val: number) {
-    this.slideIntervalSeconds.set(Number(val));
-    this.recomputeHomepageDirty();
+  toggleNewsBarEnabled(checked: boolean) {
+    this.newsBarEnabled.set(checked);
+    this.recomputeNewsBarDirty();
   }
 
-  dropSlide(event: CdkDragDrop<HomeSlideItem[]>) {
-    const copy = [...this.slides()];
+  dropNewsItem(event: CdkDragDrop<NewsBarEditItem[]>) {
+    const copy = [...this.newsItems()];
     moveItemInArray(copy, event.previousIndex, event.currentIndex);
-    this.slides.set(copy);
-    this.previewIndex.set(event.currentIndex);
-    this.recomputeHomepageDirty();
+    this.newsItems.set(copy);
+    this.recomputeNewsBarDirty();
   }
 
-  addSlide() {
-    if (this.slides().length >= 6) return;
-    const next = [
-      ...this.slides(),
-      {
-        headline: 'New Hostel Announcement',
-        subtext: 'Describe your campus living experience here.',
-        primaryButtonLabel: 'Apply for Hostel',
-        secondaryButtonLabel: 'Explore Hostels',
-        isActive: true,
-      },
-    ];
-    this.slides.set(next);
-    this.previewIndex.set(next.length - 1);
-    this.recomputeHomepageDirty();
+  addNewsItem() {
+    if (this.newsItems().length >= 20) return;
+    this.newsItems.set([
+      ...this.newsItems(),
+      { text: '', link: '', startDate: '', endDate: '', isActive: true },
+    ]);
+    this.recomputeNewsBarDirty();
   }
 
-  removeSlide(index: number) {
-    const cur = this.slides();
-    if (cur.length <= 1) return;
-    const next = cur.filter((_, idx) => idx !== index);
-    if (!next.some((s) => s.isActive)) {
-      this.toast.warning('At least 1 active slide must remain.');
-      return;
-    }
-    this.slides.set(next);
-    this.previewIndex.set(0);
-    this.recomputeHomepageDirty();
+  removeNewsItem(index: number) {
+    this.newsItems.set(this.newsItems().filter((_, idx) => idx !== index));
+    this.recomputeNewsBarDirty();
   }
 
-  toggleSlideActive(index: number, checked: boolean) {
-    const cur = [...this.slides()];
+  toggleNewsActive(index: number, checked: boolean) {
+    const cur = [...this.newsItems()];
     cur[index] = { ...cur[index], isActive: checked };
-    if (!cur.some((s) => s.isActive)) {
-      this.toast.warning('At least 1 active slide must remain.');
-      return;
-    }
-    this.slides.set(cur);
-    this.recomputeHomepageDirty();
+    this.newsItems.set(cur);
+    this.recomputeNewsBarDirty();
   }
 
-  updateSlideField(index: number, field: keyof HomeSlideItem, val: string) {
-    const cur = [...this.slides()];
+  updateNewsField(index: number, field: keyof NewsBarEditItem, val: string) {
+    const cur = [...this.newsItems()];
     cur[index] = { ...cur[index], [field]: val };
-    this.slides.set(cur);
-    this.recomputeHomepageDirty();
+    this.newsItems.set(cur);
+    this.recomputeNewsBarDirty();
   }
 
-  restoreDefaultSlides() {
-    this.confirmRestoreModal.set(false);
-    this.slides.set(DEFAULT_HOME_SLIDES.map((s) => ({ ...s })));
-    this.slideIntervalSeconds.set(6);
-    this.previewIndex.set(0);
-    this.recomputeHomepageDirty();
-    this.toast.info('Default texts restored. Click Save Homepage to apply.');
+  discardNewsBar() {
+    if (!this.initialNewsBarJson) return;
+    const parsed = JSON.parse(this.initialNewsBarJson);
+    this.newsItems.set(parsed.items);
+    this.newsBarEnabled.set(parsed.enabled);
+    this.newsBarDirty.set(false);
   }
 
-  discardHomepage() {
-    if (!this.initialHomepageJson) return;
-    const parsed = JSON.parse(this.initialHomepageJson);
-    this.slides.set(parsed.slides);
-    this.slideIntervalSeconds.set(parsed.intervalSec);
-    this.homepageDirty.set(false);
-  }
-
-  saveHomepage() {
-    this.savingHomepage.set(true);
+  saveNewsBar() {
+    this.savingNewsBar.set(true);
     this.admin
-      .updateAdminHomepage({
-        slideIntervalSeconds: this.slideIntervalSeconds(),
-        slides: this.slides(),
+      .updateNewsBar({
+        enabled: this.newsBarEnabled(),
+        items: this.newsItems().map((n) => ({
+          text: n.text,
+          link: n.link.trim() || null,
+          startDate: n.startDate || null,
+          endDate: n.endDate || null,
+          isActive: n.isActive,
+        })),
       })
-      .pipe(finalize(() => this.savingHomepage.set(false)))
+      .pipe(finalize(() => this.savingNewsBar.set(false)))
       .subscribe({
         next: (res) => {
-          const mapped: HomeSlideItem[] = (res?.slides || []).map((s: any) => ({
-            slideId: s.slideId,
-            headline: s.headline || '',
-            subtext: s.subtext || '',
-            primaryButtonLabel: s.primaryButtonLabel || 'Apply for Hostel',
-            secondaryButtonLabel: s.secondaryButtonLabel || 'Explore Hostels',
-            isActive: s.isActive !== false,
+          const mapped: NewsBarEditItem[] = (res?.items || []).map((n: any) => ({
+            announcementId: n.announcementId,
+            text: n.text || '',
+            link: n.link || '',
+            startDate: n.startDate || '',
+            endDate: n.endDate || '',
+            isActive: n.isActive !== false,
           }));
-          const intervalSec = Number(res?.slideIntervalSeconds ?? 6);
-          this.slides.set(mapped);
-          this.slideIntervalSeconds.set(intervalSec);
-          this.initialHomepageJson = JSON.stringify({ intervalSec, slides: mapped });
-          this.homepageDirty.set(false);
-          this.toast.success('Homepage slides saved.');
+          const enabled = res?.enabled !== false;
+          this.newsItems.set(mapped);
+          this.newsBarEnabled.set(enabled);
+          this.initialNewsBarJson = JSON.stringify({ enabled, items: mapped });
+          this.newsBarDirty.set(false);
+          this.toast.success('News bar updated.');
         },
-        error: (err) => this.toast.error(err?.error?.message || 'Failed to save homepage slides.'),
+        error: (err) => this.toast.error(err?.error?.message || 'Failed to save news bar.'),
       });
   }
 
   toggleAllocation() {
-    const curOpen = Boolean(this.allocStatus()?.open);
-    this.allocStatusSvc.openConfirmDialog(!curOpen).subscribe();
+    const curOpen = Boolean(this.allocationState.accepting());
+    this.allocStatusSvc.openConfirmDialog(!curOpen).subscribe((updated) => {
+      if (updated) this.allocationState.applyState(updated as any);
+    });
   }
 
   discardFees() {

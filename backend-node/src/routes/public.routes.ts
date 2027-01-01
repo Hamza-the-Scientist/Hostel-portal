@@ -156,10 +156,10 @@ router.get('/merit-lists/:roundNumber', meritRateLimit, async (req: Request, res
   }
 });
 
-router.get('/homepage', async (_req: Request, res: Response, next: NextFunction) => {
+router.get('/news-bar', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(await adminService.getPublicHomepage());
+    res.json(await adminService.getPublicNewsBar());
   } catch (err) {
     next(err);
   }

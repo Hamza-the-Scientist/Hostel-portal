@@ -184,7 +184,7 @@
   </div>
 
   <!-- ── Global Allocation Status Section ───────────────────────── -->
-  <div class="allocation-section" *ngIf="allocationStatus$ | async as status">
+  <div class="allocation-section">
     <div class="allocation-card">
       <div class="allocation-card__header">
         <span class="allocation-card__icon">
@@ -199,19 +199,20 @@
       </div>
 
       <div class="allocation-card__status">
-        <span [class]="status.open ? 'status-pill open' : 'status-pill closed'">
-          {{ status.open ? 'OPEN' : 'CLOSED' }}
+        <span [class]="allocationState.accepting() ? 'status-pill open' : 'status-pill closed'">
+          {{ allocationState.accepting() ? 'OPEN' : 'CLOSED' }}
         </span>
-        <span class="allocation-deadline" *ngIf="status.deadline">
-          Deadline: {{ status.deadline | date:'short' }}
+        <span class="allocation-deadline" *ngIf="allocationState.accepting() && allocationState.deadline()">
+          Deadline: {{ allocationState.deadline() | date:'short' }}
+          <strong *ngIf="allocationState.countdownText()"> ({{ allocationState.countdownText() }})</strong>
         </span>
       </div>
 
       <div class="allocation-card__actions">
-        <button class="btn btn-primary" (click)="toggle(true)" *ngIf="!status.open" [disabled]="loading">
+        <button class="btn btn-primary" (click)="toggle(true)" *ngIf="!allocationState.accepting()" [disabled]="loading">
           Open Allocation
         </button>
-        <button class="btn btn-danger" (click)="toggle(false)" *ngIf="status.open" [disabled]="loading">
+        <button class="btn btn-danger" (click)="toggle(false)" *ngIf="allocationState.accepting()" [disabled]="loading">
           Close Allocation
         </button>
         <mat-spinner *ngIf="loading" diameter="24"></mat-spinner>

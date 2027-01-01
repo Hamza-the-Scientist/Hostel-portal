@@ -637,6 +637,9 @@ export async function ensureSchema(): Promise<void> {
   await addColIfMissing('RoomChangeRequests', 'AdminNote', 'TEXT NULL');
   await addColIfMissing('RoomChangeRequests', 'StatusHistory', 'JSON NULL');
   await addColIfMissing('AdminSettings', 'SlideIntervalSeconds', 'INT NOT NULL DEFAULT 6');
+  await addColIfMissing('AdminSettings', 'NewsBarEnabled', 'TINYINT(1) NOT NULL DEFAULT 1');
+  await addColIfMissing('Announcements', 'Link', 'VARCHAR(255) NULL');
+  await addColIfMissing('Announcements', 'SortOrder', 'INT NOT NULL DEFAULT 1');
   await addColIfMissing('SimulatedUniversityRecords', 'BloodGroup', 'VARCHAR(10) NULL');
 
   // ── home_slides table & initial seed ──────────────────────────────────────
@@ -700,4 +703,24 @@ export async function ensureSchema(): Promise<void> {
   await ensureIndex('allocations', 'IDX_allocations_active_bed', '`IsActive`, `BedId`');
   await ensureIndex('hostel_district_quotas', 'IDX_hdq_hostel_year_round', '`HostelId`, `AcademicYear`, `RoundNumber`');
   await ensureIndex('merit_results', 'IDX_merit_results_year_round', '`AcademicYear`, `RoundNumber`');
+
+  // ── student_feedback table (Part 4) ────────────────────────────────────────
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`student_feedback\` (
+      \`FeedbackId\` INT NOT NULL AUTO_INCREMENT,
+      \`StudentId\` INT NOT NULL,
+      \`Type\` VARCHAR(20) NOT NULL DEFAULT 'Portal',
+      \`HostelId\` INT NULL,
+      \`Rating\` INT NULL,
+      \`Message\` TEXT NOT NULL,
+      \`Status\` VARCHAR(20) NOT NULL DEFAULT 'New',
+      \`ReadAt\` DATETIME NULL,
+      \`ArchivedAt\` DATETIME NULL,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`FeedbackId\`),
+      INDEX \`IDX_student_feedback_status\` (\`Status\`),
+      INDEX \`IDX_student_feedback_student\` (\`StudentId\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
 }

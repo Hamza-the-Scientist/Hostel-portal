@@ -8,11 +8,11 @@
 </div>
 
 <div class="detail-container" *ngIf="!isLoading && hostel">
-  
-  <div class="banner" [style.background-image]="hostel.images.length > 0 ? 'url(&quot;' + hostel.images[0] + '&quot;)' : 'url(assets/placeholder-hostel.jpg)'"></div>
-  
+
+  <div class="banner" [style.background-image]="hostel.images.length > 0 ? 'url(&quot;' + hostel.images[0] + '&quot;)' : 'url(/images/hostel-1.svg)'"></div>
+
   <div class="content">
-    
+
     <div class="header-row">
       <div class="title">
         <h1>{{ hostel.name }}</h1>
@@ -25,15 +25,6 @@
           {{ hostel.location || 'University of Sindh, Jamshoro' }}
         </p>
       </div>
-      <div class="rating-reviews-link">
-        <div class="rating-star">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="#FFC107" stroke="#FFC107" stroke-width="1" style="vertical-align: middle; margin-right: 2px;">
-            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-          </svg>
-          {{ hostel.rating | number:'1.1-1' }}
-        </div>
-        <div class="reviews-count-text">{{ hostel.reviewCount }} Reviews</div>
-      </div>
     </div>
 
     <div class="stats">
@@ -41,20 +32,16 @@
         <span class="stat-label">Total Capacity</span>
         <span class="stat-value">{{ hostel.totalCapacity }} Beds</span>
       </div>
-      <div class="stat-item">
-        <span class="stat-label">Available</span>
-        <span class="stat-value" style="color: #28a745;">{{ hostel.availableBeds }} Beds</span>
-      </div>
-      <div class="stat-item">
-        <span class="stat-label">Warden</span>
-        <span class="stat-value">{{ hostel.warden || 'N/A' }}</span>
+      <div class="stat-item" *ngIf="hostel.totalRooms !== undefined">
+        <span class="stat-label">Total Rooms</span>
+        <span class="stat-value">{{ hostel.totalRooms }} Rooms</span>
       </div>
     </div>
 
     <h2 class="section-title">About this Hostel</h2>
     <p style="white-space: pre-line;">{{ hostel.description || 'No description provided.' }}</p>
 
-    <h2 class="section-title">Facilities & Amenities</h2>
+    <h2 class="section-title">Facilities &amp; Amenities</h2>
     <div class="amenities-grid">
       <div class="amenity-item" *ngFor="let am of hostel.amenities">
         <span class="amenity-icon" [innerHTML]="getAmenityIcon(am)"></span>
@@ -68,45 +55,21 @@
       <li *ngFor="let req of hostel.eligibilitySummary">{{ req }}</li>
     </ul>
 
-    <!-- Student Reviews for this Hostel -->
-    <div class="reviews-section-wrap">
-      <div class="section-title-row">
-        <h2 class="section-title" style="margin: 0;">Resident Feedback &amp; Reviews</h2>
-      </div>
-
-      <div class="detail-reviews-grid" *ngIf="hostelReviews.length > 0">
-        <div class="detail-review-card" *ngFor="let rev of hostelReviews.slice(0, 3)">
-          <div class="rev-header">
-            <div class="avatar">{{ getInitials(rev.studentName) }}</div>
-            <div class="rev-user">
-              <h4>{{ rev.studentName }}</h4>
-              <p>{{ rev.studentDept }}</p>
-            </div>
-            <div class="rev-star">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="#FFC107" stroke="#FFC107" stroke-width="1" style="vertical-align: middle; margin-right: 2px;">
-                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-              </svg>
-              {{ rev.rating | number:'1.1-1' }}
-            </div>
-          </div>
-          <p class="rev-body">"{{ rev.comment }}"</p>
-          <span class="rev-date">{{ rev.date }}</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="cta-box">
-      <ng-container *ngIf="hostel.isAllocationOpen; else closedState">
-        <h3 style="margin-bottom: 0.5rem;">Ready to apply?</h3>
-        <p style="margin-bottom: 1.5rem; color: var(--color-text-muted);">Applications are currently open for this hostel.</p>
-        <a routerLink="/auth/register" class="btn btn-primary" style="padding: 1rem 3rem; font-size: 1.1rem;">Apply for this Hostel</a>
-      </ng-container>
-      
-      <ng-template #closedState>
-        <h3 style="margin-bottom: 0.5rem; color: #dc3545;">Hostel allocation is closed for now.</h3>
-        <p style="margin-bottom: 1.5rem; color: var(--color-text-muted);">Please check back later during the official admission period.</p>
-        <a routerLink="/" class="btn btn-outline" style="padding: 1rem 3rem; font-size: 1.1rem;">View Other Hostels</a>
-      </ng-template>
+    <div class="apply-bar" style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid #eee;">
+      <a
+        *ngIf="allocationState.accepting()"
+        [routerLink]="['/auth/register']"
+        class="btn-apply"
+        style="display: inline-block; background: #015C3A; color: #fff; padding: 0.75rem 1.75rem; border-radius: 8px; font-weight: 700; text-decoration: none;"
+      >
+        Apply for Hostel
+      </a>
+      <span
+        *ngIf="!allocationState.accepting()"
+        style="display: inline-block; background: #f1f5f9; color: #475569; padding: 0.65rem 1.25rem; border-radius: 8px; font-weight: 600;"
+      >
+        Hostel Allocation Closed
+      </span>
     </div>
 
   </div>

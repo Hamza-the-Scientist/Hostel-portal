@@ -311,11 +311,22 @@ export class AdminService {
     return `${this.base}/complaints/${complaintId}/attachment`;
   }
 
-  // Homepage slides
-  getAdminHomepage(): Observable<{ slideIntervalSeconds: number; slides: any[] }> {
-    return this.http.get<any>(`${this.base}/homepage`);
+  // News Bar
+  getNewsBar(): Observable<{ enabled: boolean; items: any[] }> {
+    return this.http.get<any>(`${this.base}/news-bar`);
   }
-  updateAdminHomepage(payload: { slideIntervalSeconds: number; slides: any[] }): Observable<{ slideIntervalSeconds: number; slides: any[] }> {
-    return this.http.put<any>(`${this.base}/homepage`, payload);
+  updateNewsBar(payload: { enabled: boolean; items: any[] }): Observable<{ enabled: boolean; items: any[] }> {
+    return this.http.put<any>(`${this.base}/news-bar`, payload);
+  }
+
+  // Feedback
+  getFeedbackList(filters: Record<string, string> = {}): Observable<any> {
+    return this.http.get<any>(`${this.base}/feedback`, { params: filters });
+  }
+  getFeedbackDetail(feedbackId: number): Observable<any> {
+    return this.http.get<any>(`${this.base}/feedback/${feedbackId}`);
+  }
+  updateFeedbackStatus(feedbackId: number, status: 'New' | 'Read' | 'Archived'): Observable<any> {
+    return this.http.put<any>(`${this.base}/feedback/${feedbackId}/status`, { status });
   }
 }

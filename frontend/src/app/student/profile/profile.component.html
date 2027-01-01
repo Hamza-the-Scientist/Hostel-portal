@@ -11,6 +11,16 @@
   </div>
 
   <ng-container *ngIf="!loading() && !loadError() && profile() as p">
+    <div
+      *ngIf="isAllocationLocked()"
+      role="alert"
+      style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:0.85rem 1.1rem;margin-bottom:1rem;font-weight:700;"
+    >
+      Hostel allocation is closed. Your profile is locked.
+      <span style="font-weight:500;font-size:0.88rem;display:block;margin-top:2px;">
+        (If an admin rejected any document, you may still re-upload that rejected document.)
+      </span>
+    </div>
     <!-- SECTION A: VERIFIED UNIVERSITY INFORMATION -->
     <section class="card section-card">
       <div class="section-header">
@@ -347,12 +357,12 @@
             </div>
 
             <div class="doc-actions">
-              <label class="btn-doc-upload" [class.disabled]="uploadingType() === doc.type">
+              <label class="btn-doc-upload" [class.disabled]="uploadingType() === doc.type || !canUploadDoc(doc)">
                 <input
                   type="file"
                   [accept]="doc.type === 'AdmissionChallan' ? 'image/jpeg,image/png,application/pdf' : 'image/jpeg,image/png'"
                   (change)="onDocumentSelected(doc.type, $event)"
-                  [disabled]="uploadingType() === doc.type"
+                  [disabled]="uploadingType() === doc.type || !canUploadDoc(doc)"
                   hidden
                 />
                 {{ uploadingType() === doc.type ? 'Uploading...' : (doc.uploaded ? 'Replace' : 'Upload File') }}
@@ -397,7 +407,7 @@
           <button
             type="button"
             class="btn-draft"
-            [disabled]="savingDraft() || submitting()"
+            [disabled]="savingDraft() || submitting() || isAllocationLocked()"
             (click)="saveDraft()"
           >
             {{ savingDraft() ? 'Saving Draft...' : 'Save Draft' }}
@@ -405,7 +415,7 @@
           <button
             type="button"
             class="btn-submit"
-            [disabled]="savingDraft() || submitting()"
+            [disabled]="savingDraft() || submitting() || isAllocationLocked()"
             (click)="submitForm()"
           >
             {{ submitting() ? 'Submitting Form...' : 'Submit Form' }}

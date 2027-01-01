@@ -8,6 +8,7 @@ import { JourneyResponseDto, StudentJourneyService } from '../student-journey.se
 import { StudentProfileDto, StudentProfileService } from '../student-profile.service';
 import { JourneyStepperComponent } from '../../shared/journey-stepper/journey-stepper.component';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { AllocationStateService } from '../../core/allocation-state.service';
 
 @Component({
   selector: 'app-application-wizard',
@@ -69,10 +70,17 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
           </div>
 
           <div class="action-bar">
+            <div
+              *ngIf="!allocationState.accepting()"
+              role="alert"
+              style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:0.65rem 0.9rem;font-weight:700;margin-bottom:0.5rem;"
+            >
+              Hostel allocation is currently closed.
+            </div>
             <button
               type="button"
               class="btn-primary"
-              [disabled]="submitting()"
+              [disabled]="submitting() || !allocationState.accepting()"
               (click)="submitApplication()"
             >
               {{ submitting() ? 'Submitting...' : 'Submit Application' }}
@@ -221,6 +229,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
 export class ApplicationWizardComponent implements OnInit, OnDestroy {
   private journeyService = inject(StudentJourneyService);
   private profileService = inject(StudentProfileService);
+  readonly allocationState = inject(AllocationStateService);
   private snack = inject(ToastService);
 
   readonly loading = signal(true);

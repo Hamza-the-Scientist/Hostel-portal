@@ -14,6 +14,7 @@ import { AdminSettingsComponent } from './settings/admin-settings.component';
 import { AdminPaymentsComponent } from './payments/admin-payments.component';
 import { AdminRoomChangesComponent } from './room-changes/admin-room-changes.component';
 import { AdminComplaintsComponent } from './complaints/admin-complaints.component';
+import { AdminFeedbackComponent } from './feedback/admin-feedback.component';
 
 export const ADMIN_ROUTES: Routes = [
   {
@@ -33,6 +34,7 @@ export const ADMIN_ROUTES: Routes = [
       { path: 'payments', component: AdminPaymentsComponent },
       { path: 'room-changes', component: AdminRoomChangesComponent },
       { path: 'complaints', component: AdminComplaintsComponent },
+      { path: 'feedback', component: AdminFeedbackComponent },
       {
         path: 'settings',
         component: AdminSettingsComponent,

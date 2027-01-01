@@ -349,4 +349,24 @@ export class StudentController {
       next(error);
     }
   }
+
+  static async getMyFeedback(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getMyFeedback(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async submitFeedback(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.status(201).json(await studentService.submitFeedback(userId, req.body || {}));
+    } catch (error) {
+      next(error);
+    }
+  }
 }

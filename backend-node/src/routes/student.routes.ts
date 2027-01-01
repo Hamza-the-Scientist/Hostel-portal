@@ -41,5 +41,7 @@ router.get('/room-changes', requireRole('Student'), StudentController.getRoomCha
 router.post('/room-changes', requireRole('Student'), StudentController.createRoomChangeRequest);
 router.get('/complaints', requireRole('Student'), StudentController.getComplaints);
 router.post('/complaints', requireRole('Student'), StudentController.createComplaint);
+router.get('/feedback', requireRole('Student'), StudentController.getMyFeedback);
+router.post('/feedback', requireRole('Student'), StudentController.submitFeedback);
 
 export default router;

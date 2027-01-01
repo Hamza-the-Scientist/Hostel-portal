@@ -1,4 +1,4 @@
-import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators, AbstractControl, ValidationErrors } from '@angular/forms';
 import { ToastService } from '../../core/toast.service';
@@ -13,6 +13,7 @@ import {
 import { StudentPhotoService } from '../../core/student-photo.service';
 import { StudentJourneyService } from '../student-journey.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { AllocationStateService } from '../../core/allocation-state.service';
 
 function pakMobileValidator(ctrl: AbstractControl): ValidationErrors | null {
   const raw = (ctrl.value || '').toString().trim();
@@ -52,8 +53,30 @@ export class ProfileComponent implements OnInit {
   private profileService = inject(StudentProfileService);
   private photoService = inject(StudentPhotoService);
   private journeyService = inject(StudentJourneyService);
+  readonly allocationState = inject(AllocationStateService);
   private fb = inject(FormBuilder);
   private snack = inject(ToastService);
+
+  readonly isAllocationLocked = computed(() => !this.allocationState.accepting());
+  private wasLocked = false;
+
+  constructor() {
+    effect(() => {
+      const locked = this.isAllocationLocked();
+      if (locked) {
+        this.wasLocked = true;
+        this.form.disable({ emitEvent: false });
+      } else if (this.wasLocked) {
+        this.wasLocked = false;
+        this.form.enable({ emitEvent: false });
+        this.loadProfile();
+      }
+    });
+  }
+
+  canUploadDoc(doc: StudentDocumentDto): boolean {
+    return this.allocationState.accepting() || (doc as any).reviewStatus === 'Rejected';
+  }
 
   profile = signal<StudentProfileDto | null>(null);
   loading = signal<boolean>(true);

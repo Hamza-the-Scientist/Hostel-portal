@@ -3,7 +3,8 @@ import { CommonModule } from '@angular/common';
 import { ActivatedRoute, RouterModule } from '@angular/router';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { PublicService } from '../public.service';
-import { HostelDetail, HostelReview } from '../public.model';
+import { HostelDetail } from '../public.model';
+import { AllocationStateService } from '../../core/allocation-state.service';
 
 @Component({
   selector: 'app-hostel-detail',
@@ -234,9 +235,9 @@ export class HostelDetailComponent implements OnInit {
   private publicService = inject(PublicService);
   private sanitizer = inject(DomSanitizer);
   private cdr = inject(ChangeDetectorRef);
+  readonly allocationState = inject(AllocationStateService);
 
   hostel: HostelDetail | null = null;
-  hostelReviews: HostelReview[] = [];
   isLoading = true;
 
   ngOnInit() {
@@ -254,26 +255,10 @@ export class HostelDetailComponent implements OnInit {
           this.cdr.detectChanges();
         }
       });
-
-      this.publicService.getReviews(+id).subscribe({
-        next: (reviews) => {
-          this.hostelReviews = reviews;
-          this.cdr.detectChanges();
-        }
-      });
     } else {
       this.isLoading = false;
       this.cdr.detectChanges();
     }
-  }
-
-  getInitials(name: string): string {
-    if (!name) return 'S';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return parts[0].substring(0, 2).toUpperCase();
   }
 
   getAmenityIcon(amenity: string): SafeHtml {

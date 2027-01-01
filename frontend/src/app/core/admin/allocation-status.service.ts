@@ -5,17 +5,22 @@ import { map, switchMap, tap } from 'rxjs/operators';
 import { AdminService } from './admin.service';
 import { AllocationStatusDto } from '../models/admin.model';
 import { AllocationConfirmDialogComponent } from '../../admin/shared/allocation-confirm/allocation-confirm-dialog.component';
+import { AllocationStateService } from '../allocation-state.service';
 
 @Injectable({ providedIn: 'root' })
 export class AllocationStatusService {
   private admin = inject(AdminService);
   private dialog = inject(MatDialog);
+  private allocState = inject(AllocationStateService);
 
   readonly status = signal<AllocationStatusDto | null>(null);
 
   refresh(): Observable<AllocationStatusDto> {
     return this.admin.getAllocationStatus().pipe(
-      tap((s) => this.status.set(s))
+      tap((s) => {
+        this.status.set(s);
+        this.allocState.applyState(s as any);
+      })
     );
   }
 
@@ -41,6 +46,7 @@ export class AllocationStatusService {
       tap((updated: AllocationStatusDto | null) => {
         if (updated) {
           this.status.set(updated);
+          this.allocState.applyState(updated as any);
         }
       }),
       map((updated) => updated || null)

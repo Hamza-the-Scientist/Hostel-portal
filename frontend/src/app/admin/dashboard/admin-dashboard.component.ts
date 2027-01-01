@@ -1,5 +1,5 @@
 import { Component, inject, OnInit, ChangeDetectorRef, signal } from '@angular/core';
-import { CommonModule, AsyncPipe, DatePipe } from '@angular/common';
+import { CommonModule, DatePipe } from '@angular/common';
 import { Router } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -7,23 +7,24 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { ToastService } from '../../core/toast.service';
 import { AdminService } from '../../core/admin/admin.service';
 import { AllocationStatusService } from '../../core/admin/allocation-status.service';
+import { AllocationStateService } from '../../core/allocation-state.service';
 import { DashboardStats } from '../../core/models/admin.model';
 
 @Component({
   selector: 'app-admin-dashboard',
   standalone: true,
-  imports: [CommonModule, AsyncPipe, DatePipe, MatCardModule, MatButtonModule, MatProgressSpinnerModule],
+  imports: [CommonModule, DatePipe, MatCardModule, MatButtonModule, MatProgressSpinnerModule],
   templateUrl: './admin-dashboard.component.html',
   styleUrls: ['./admin-dashboard.component.css']
 })
 export class AdminDashboardComponent implements OnInit {
   private admin = inject(AdminService);
   private allocStatusSvc = inject(AllocationStatusService);
+  readonly allocationState = inject(AllocationStateService);
   private snack = inject(ToastService);
   private cdr = inject(ChangeDetectorRef);
   private router = inject(Router);
 
-  // Initial default stats so cards display instantly without flickering or waiting
   readonly stats = signal<DashboardStats>({
     totalStudents: 4,
     totalResidents: 1,
@@ -37,9 +38,9 @@ export class AdminDashboardComponent implements OnInit {
 
   loading = false;
   loadingStats = true;
-  allocationStatus$ = this.allocStatusSvc.refresh();
 
   ngOnInit() {
+    this.allocationState.refresh();
     this.loadStats();
   }
 
@@ -78,7 +79,7 @@ export class AdminDashboardComponent implements OnInit {
   toggle(open: boolean) {
     this.allocStatusSvc.openConfirmDialog(open).subscribe((updated) => {
       if (updated) {
-        this.allocationStatus$ = this.allocStatusSvc.refresh();
+        this.allocationState.applyState(updated as any);
         this.cdr.markForCheck();
       }
     });

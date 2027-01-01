@@ -4,9 +4,8 @@ export interface HostelSummary {
   gender: string;
   location?: string;
   mainImageUrl?: string;
+  totalRooms?: number;
   totalCapacity: number;
-  availableBeds: number;
-  rating: number;
   keyAmenities: string[];
 }
 
@@ -16,35 +15,16 @@ export interface HostelDetail {
   gender: string;
   location?: string;
   description?: string;
-  warden?: string;
-  wardenPhone?: string;
+  totalRooms?: number;
   totalCapacity: number;
-  occupiedBeds: number;
-  availableBeds: number;
-  rating: number;
-  reviewCount: number;
   isAllocationOpen: boolean;
   images: string[];
   amenities: string[];
   eligibilitySummary: string[];
 }
 
-export interface Announcement {
+export interface NewsBarItemDto {
   announcementId: number;
-  title: string;
-  content: string;
-  publishedAt?: string;
-}
-
-export interface HostelReview {
-  id: number;
-  hostelId: number;
-  hostelName: string;
-  studentName: string;
-  studentDept: string;
-  avatarUrl?: string;
-  rating: number;
-  date: string;
-  comment: string;
-  helpfulCount: number;
+  text: string;
+  link?: string | null;
 }

@@ -27,11 +27,14 @@ import { Notification } from '../entities/Notification';
 import { AuditLog } from '../entities/AuditLog';
 import { AcademicYear } from '../entities/AcademicYear';
 import { User } from '../entities/User';
+import { Admin } from '../entities/Admin';
 import { StudentHostelForm } from '../entities/StudentHostelForm';
 import { StudentDocument, StudentDocumentType } from '../entities/StudentDocument';
 import { StudentProfile } from '../entities/StudentProfile';
 import { HomeSlide } from '../entities/HomeSlide';
+import { StudentFeedback } from '../entities/StudentFeedback';
 import { UPLOAD_ROOT } from './student-documents.service';
+import { isAllocationAccepting } from './hostel.service';
 import {
   computeValidUptoLabel,
   formatCategoryDisplay,
@@ -238,7 +241,6 @@ export class AdminService {
     if (!settings) {
       settings = this.settingsRepo.create({
         allocationOpen: true,
-        allocationEnabled: true,
         allocationDeadline: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         effectiveFrom: new Date(),
         annualResidentFee: 25000,
@@ -278,6 +280,10 @@ export class AdminService {
     // 8. openComplaints: same query builder as GET /admin/complaints?status=open
     const openComplaints = await this.buildComplaintsQuery('open').getCount();
 
+    const unreadFeedback = await AppDataSource.getRepository(StudentFeedback).count({
+      where: { status: 'New' },
+    });
+
     return {
       totalStudents,
       totalResidents,
@@ -287,6 +293,7 @@ export class AdminService {
       pendingPayments,
       roomChangeRequests,
       openComplaints,
+      unreadFeedback,
     };
   }
 
@@ -301,9 +308,12 @@ export class AdminService {
       await this.settingsRepo.save(settings);
     }
 
+    const now = new Date();
     return {
-      open: settings.allocationOpen,
+      open: Boolean(settings.allocationOpen),
       deadline: settings.allocationDeadline ? settings.allocationDeadline.toISOString() : null,
+      accepting: isAllocationAccepting(settings, now),
+      serverNow: now.toISOString(),
     };
   }
 
@@ -350,13 +360,14 @@ export class AdminService {
     const nextDeadlineIso = nextDeadline ? new Date(nextDeadline).toISOString() : null;
     if (oldOpen === open && oldDeadlineIso === nextDeadlineIso) {
       return {
-        open: settings.allocationOpen,
+        open: Boolean(settings.allocationOpen),
         deadline: oldDeadlineIso,
+        accepting: isAllocationAccepting(settings, now),
+        serverNow: now.toISOString(),
       };
     }
 
     settings.allocationOpen = open;
-    settings.allocationEnabled = open;
     settings.allocationDeadline = nextDeadline;
     await this.settingsRepo.save(settings);
 
@@ -374,8 +385,10 @@ export class AdminService {
     );
 
     return {
-      open: settings.allocationOpen,
+      open: Boolean(settings.allocationOpen),
       deadline: nextDeadlineIso,
+      accepting: isAllocationAccepting(settings, now),
+      serverNow: now.toISOString(),
     };
   }
 
@@ -2854,122 +2867,189 @@ export class AdminService {
     res.sendFile(filePath);
   }
 
-  // ── Homepage Slides ────────────────────────────────────────────────────────
+  // ── News Bar (stored in Announcements + AdminSettings.newsBarEnabled) ───────
   private static stripControlChars(s: unknown): string {
     return String(s ?? '')
       .replace(/[\u0000-\u001F\u007F]/g, ' ')
       .trim();
   }
 
-  async getAdminHomepage() {
-    const [settings, slides] = await Promise.all([
-      this.getOrCreateSettings(),
-      AppDataSource.getRepository(HomeSlide).find({ order: { sortOrder: 'ASC', slideId: 'ASC' } }),
-    ]);
-    return {
-      slideIntervalSeconds: Number(settings.slideIntervalSeconds ?? 6),
-      slides,
-    };
+  private static validateNewsBarLink(raw: unknown): string | null {
+    const val = AdminService.stripControlChars(raw);
+    if (!val) return null;
+    if (val.length > 255) {
+      throw { status: 400, message: 'News bar link cannot exceed 255 characters.' };
+    }
+    if (/^javascript:/i.test(val) || /^data:/i.test(val) || /^vbscript:/i.test(val)) {
+      throw { status: 400, message: 'Invalid link scheme. Only internal paths (/...) or https:// URLs are allowed.' };
+    }
+    if (val.startsWith('/') || /^https:\/\//i.test(val)) {
+      return val;
+    }
+    throw { status: 400, message: 'Link must be an internal path starting with / or an https:// URL.' };
   }
 
-  async getPublicHomepage() {
-    const [settings, slides] = await Promise.all([
+  async getAdminNewsBar() {
+    const [settings, rows] = await Promise.all([
       this.getOrCreateSettings(),
-      AppDataSource.getRepository(HomeSlide).find({
-        where: { isActive: true },
-        order: { sortOrder: 'ASC', slideId: 'ASC' },
-      }),
+      this.announcementRepo.find({ order: { sortOrder: 'ASC', announcementId: 'ASC' } }),
     ]);
     return {
-      slideIntervalSeconds: Number(settings.slideIntervalSeconds ?? 6),
-      slides: slides.map((s) => ({
-        slideId: s.slideId,
-        sortOrder: s.sortOrder,
-        headline: s.headline,
-        subtext: s.subtext,
-        primaryButtonLabel: s.primaryButtonLabel,
-        secondaryButtonLabel: s.secondaryButtonLabel,
+      enabled: Boolean(settings.newsBarEnabled ?? true),
+      items: rows.map((r) => ({
+        announcementId: r.announcementId,
+        text: r.content || r.title || '',
+        link: r.link || null,
+        startDate: r.publishedAt ? r.publishedAt.toISOString().slice(0, 10) : null,
+        endDate: r.expiresAt ? r.expiresAt.toISOString().slice(0, 10) : null,
+        isActive: Boolean(r.isPublished),
+        sortOrder: r.sortOrder || 1,
       })),
     };
   }
 
-  async updateAdminHomepage(
-    body: { slideIntervalSeconds?: number; slides?: Array<Partial<HomeSlide>> },
+  async getPublicNewsBar() {
+    const settings = await this.getOrCreateSettings();
+    const enabled = Boolean(settings.newsBarEnabled ?? true);
+    if (!enabled) {
+      return { enabled: false, items: [] };
+    }
+
+    const now = new Date();
+    const rows = await this.announcementRepo.find({
+      where: { isPublished: true },
+      order: { sortOrder: 'ASC', announcementId: 'ASC' },
+    });
+
+    const visible = rows.filter((r) => {
+      if (r.publishedAt && new Date(r.publishedAt) > now) return false;
+      if (r.expiresAt) {
+        const end = new Date(r.expiresAt);
+        // Treat date-only endDate as inclusive through end of day
+        if (end.getUTCHours() === 0 && end.getUTCMinutes() === 0 && end.getUTCSeconds() === 0) {
+          end.setUTCHours(23, 59, 59, 999);
+        }
+        if (end < now) return false;
+      }
+      return true;
+    });
+
+    return {
+      enabled: true,
+      items: visible.map((r) => ({
+        announcementId: r.announcementId,
+        text: r.content || r.title || '',
+        link: r.link || null,
+      })),
+    };
+  }
+
+  async updateAdminNewsBar(
+    body: {
+      enabled?: boolean;
+      items?: Array<{
+        text?: string;
+        link?: string | null;
+        startDate?: string | null;
+        endDate?: string | null;
+        isActive?: boolean;
+      }>;
+    },
     actor: AdminActor
   ) {
-    const intervalSec = Number(body?.slideIntervalSeconds ?? 6);
-    if (!Number.isInteger(intervalSec) || intervalSec < 3 || intervalSec > 15) {
-      throw { status: 400, message: 'Slide interval must be an integer between 3 and 15 seconds.' };
+    const enabled = body?.enabled !== false;
+    const rawItems = Array.isArray(body?.items) ? body.items : [];
+    if (rawItems.length > 20) {
+      throw { status: 400, message: 'Maximum 20 news bar items are allowed.' };
     }
 
-    const rawSlides = Array.isArray(body?.slides) ? body.slides : [];
-    if (rawSlides.length < 1 || rawSlides.length > 6) {
-      throw { status: 400, message: 'Between 1 and 6 slides are required.' };
-    }
+    const cleaned = rawItems.map((item, idx) => {
+      const text = AdminService.stripControlChars(item?.text);
+      if (!text || text.length > 160) {
+        throw { status: 400, message: `News item #${idx + 1} text is required (max 160 characters).` };
+      }
+      const link = AdminService.validateNewsBarLink(item?.link);
 
-    const cleaned = rawSlides.map((s, idx) => {
-      const headline = AdminService.stripControlChars(s.headline);
-      const subtext = AdminService.stripControlChars(s.subtext);
-      const pLabel = AdminService.stripControlChars(s.primaryButtonLabel) || null;
-      const sLabel = AdminService.stripControlChars(s.secondaryButtonLabel) || null;
+      let startDt: Date | null = null;
+      if (item?.startDate && String(item.startDate).trim()) {
+        startDt = new Date(String(item.startDate).trim());
+        if (isNaN(startDt.getTime())) {
+          throw { status: 400, message: `News item #${idx + 1} has an invalid start date.` };
+        }
+      }
 
-      if (!headline || headline.length > 80) {
-        throw { status: 400, message: `Slide #${idx + 1} headline is required (max 80 characters).` };
+      let endDt: Date | null = null;
+      if (item?.endDate && String(item.endDate).trim()) {
+        endDt = new Date(String(item.endDate).trim());
+        if (isNaN(endDt.getTime())) {
+          throw { status: 400, message: `News item #${idx + 1} has an invalid end date.` };
+        }
       }
-      if (!subtext || subtext.length > 220) {
-        throw { status: 400, message: `Slide #${idx + 1} subtext is required (max 220 characters).` };
-      }
-      if (pLabel && pLabel.length > 30) {
-        throw { status: 400, message: `Slide #${idx + 1} primary button label max 30 characters.` };
-      }
-      if (sLabel && sLabel.length > 30) {
-        throw { status: 400, message: `Slide #${idx + 1} secondary button label max 30 characters.` };
+
+      if (startDt && endDt && startDt > endDt) {
+        throw { status: 400, message: `News item #${idx + 1} start date must be before end date.` };
       }
 
       return {
+        title: text.slice(0, 120),
+        content: text,
+        link,
+        publishedAt: startDt,
+        expiresAt: endDt,
+        isPublished: item?.isActive !== false,
         sortOrder: idx + 1,
-        headline,
-        subtext,
-        primaryButtonLabel: pLabel,
-        secondaryButtonLabel: sLabel,
-        isActive: s.isActive !== false,
       };
     });
 
-    if (!cleaned.some((s) => s.isActive)) {
-      throw { status: 400, message: 'At least 1 active slide must remain.' };
-    }
-
     await AppDataSource.transaction(async (manager) => {
       const setRepo = manager.getRepository(AdminSettings);
-      const slideRepo = manager.getRepository(HomeSlide);
+      const annRepo = manager.getRepository(Announcement);
       const auditRepo = manager.getRepository(AuditLog);
+      const adminRepo = manager.getRepository(Admin);
 
       const settings = await this.getOrCreateSettings();
-      const oldSlides = await slideRepo.find({ order: { sortOrder: 'ASC' } });
+      const oldEnabled = Boolean(settings.newsBarEnabled ?? true);
+      const oldCount = await annRepo.count();
 
-      settings.slideIntervalSeconds = intervalSec;
+      let adminEntity = await adminRepo.findOne({ where: { userId: actor.userId } });
+      if (!adminEntity) {
+        adminEntity = await adminRepo.findOne({ where: {} });
+      }
+      const adminId = adminEntity?.adminId || 1;
+
+      settings.newsBarEnabled = enabled;
       await setRepo.save(settings);
 
-      await slideRepo.createQueryBuilder().delete().from(HomeSlide).execute();
-      for (const s of cleaned) {
-        await slideRepo.save(slideRepo.create(s));
+      await annRepo.createQueryBuilder().delete().from(Announcement).execute();
+      for (const c of cleaned) {
+        await annRepo.save(
+          annRepo.create({
+            adminId,
+            title: c.title,
+            content: c.content,
+            link: c.link,
+            publishedAt: c.publishedAt,
+            expiresAt: c.expiresAt,
+            isPublished: c.isPublished,
+            sortOrder: c.sortOrder,
+          })
+        );
       }
 
       await auditRepo.save(
         auditRepo.create({
-          tableName: 'home_slides',
-          recordId: 'homepage',
+          tableName: 'Announcements',
+          recordId: 'news-bar',
           action: 'UPDATE',
-          oldValues: { slideIntervalSeconds: settings.slideIntervalSeconds, count: oldSlides.length },
-          newValues: { slideIntervalSeconds: intervalSec, count: cleaned.length },
+          oldValues: { enabled: oldEnabled, count: oldCount },
+          newValues: { enabled, count: cleaned.length },
           performedByUserId: actor.userId,
           ipAddress: actor.ipAddress || null,
         })
       );
     });
 
-    return this.getAdminHomepage();
+    return this.getAdminNewsBar();
   }
 
   // ── Announcements ────────────────────────────────────────────────────────────
@@ -3244,5 +3324,177 @@ export class AdminService {
     const built = await this.buildAdminResidentCardPayload(residentId);
     const buffer = await generateResidentCardPdfBuffer(built.cardData);
     return { buffer, filename: `${built.cardData.cardNumber}.pdf` };
+  }
+
+  // ── Admin Feedback Management ─────────────────────────────────────────────
+  async getFeedbackList(filters: {
+    type?: string;
+    hostelId?: number;
+    status?: string;
+    from?: string;
+    to?: string;
+    search?: string;
+  }) {
+    const fbRepo = AppDataSource.getRepository(StudentFeedback);
+    const qb = fbRepo
+      .createQueryBuilder('fb')
+      .leftJoinAndSelect('fb.student', 'st')
+      .leftJoinAndSelect('st.user', 'u')
+      .leftJoinAndSelect('fb.hostel', 'h')
+      .orderBy('fb.createdAt', 'DESC');
+
+    if (filters.type && filters.type !== 'all') {
+      qb.andWhere('fb.type = :ftype', { ftype: filters.type });
+    }
+    if (filters.hostelId && !isNaN(filters.hostelId)) {
+      qb.andWhere('fb.hostelId = :fhid', { fhid: filters.hostelId });
+    }
+    if (filters.status && filters.status !== 'all') {
+      qb.andWhere('fb.status = :fstat', { fstat: filters.status });
+    }
+    if (filters.from) {
+      qb.andWhere('fb.createdAt >= :ffrom', { ffrom: new Date(`${filters.from}T00:00:00`) });
+    }
+    if (filters.to) {
+      qb.andWhere('fb.createdAt <= :fto', { fto: new Date(`${filters.to}T23:59:59`) });
+    }
+    if (filters.search && filters.search.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        "(LOWER(CONCAT(COALESCE(u.firstName,''), ' ', COALESCE(u.lastName,''))) LIKE :fq OR LOWER(COALESCE(st.registrationNumber,'')) LIKE :fq OR LOWER(fb.message) LIKE :fq)",
+        { fq: q }
+      );
+    }
+
+    const [rows, allRows] = await Promise.all([
+      qb.getMany(),
+      fbRepo.createQueryBuilder('fb').leftJoinAndSelect('fb.hostel', 'h').getMany(),
+    ]);
+
+    const studentIds = rows.map((r) => r.studentId).filter(Boolean);
+    const metaMap = await this.getStudentMetaMap(studentIds);
+
+    const avgMap = new Map<number, { hostelId: number; hostelName: string; sum: number; count: number }>();
+    let newCount = 0;
+    for (const r of allRows) {
+      if (r.status === 'New') newCount++;
+      if (r.type === 'Hostel' && r.hostelId && r.rating) {
+        const entry = avgMap.get(r.hostelId) || {
+          hostelId: r.hostelId,
+          hostelName: r.hostel?.name || `Hostel #${r.hostelId}`,
+          sum: 0,
+          count: 0,
+        };
+        entry.sum += r.rating;
+        entry.count++;
+        avgMap.set(r.hostelId, entry);
+      }
+    }
+
+    return {
+      summary: {
+        total: allRows.length,
+        newCount,
+        avgRatingsByHostel: Array.from(avgMap.values()).map((a) => ({
+          hostelId: a.hostelId,
+          hostelName: a.hostelName,
+          avgRating: Math.round((a.sum / a.count) * 10) / 10,
+          count: a.count,
+        })),
+      },
+      items: rows.map((r) => {
+        const meta = metaMap.get(r.studentId);
+        return {
+          feedbackId: r.feedbackId,
+          studentId: r.studentId,
+          studentName: `${r.student?.user?.firstName || ''} ${r.student?.user?.lastName || ''}`.trim() || 'Student',
+          rollNumber: r.student?.registrationNumber || '—',
+          hasPhoto: meta?.hasPhoto ?? false,
+          photoVersion: meta?.photoVersion ?? null,
+          type: r.type,
+          hostelId: r.hostelId,
+          hostelName: r.hostel?.name || null,
+          rating: r.rating,
+          message: r.message,
+          status: r.status,
+          readAt: r.readAt,
+          archivedAt: r.archivedAt,
+          createdAt: r.createdAt,
+        };
+      }),
+    };
+  }
+
+  async getFeedbackDetail(feedbackId: number, actor: AdminActor) {
+    const fbRepo = AppDataSource.getRepository(StudentFeedback);
+    const fb = await fbRepo.findOne({
+      where: { feedbackId },
+      relations: ['student', 'student.user', 'hostel'],
+    });
+    if (!fb) throw { status: 404, message: 'Feedback not found.' };
+
+    if (fb.status === 'New') {
+      fb.status = 'Read';
+      fb.readAt = new Date();
+      await fbRepo.save(fb);
+      await this.writeAuditLog('student_feedback', fb.feedbackId, 'UPDATE', { status: 'New' }, { status: 'Read' }, actor);
+    }
+
+    const metaMap = await this.getStudentMetaMap([fb.studentId]);
+    const meta = metaMap.get(fb.studentId);
+
+    return {
+      feedbackId: fb.feedbackId,
+      studentId: fb.studentId,
+      studentName: `${fb.student?.user?.firstName || ''} ${fb.student?.user?.lastName || ''}`.trim() || 'Student',
+      rollNumber: fb.student?.registrationNumber || '—',
+      email: fb.student?.user?.email || '—',
+      hasPhoto: meta?.hasPhoto ?? false,
+      photoVersion: meta?.photoVersion ?? null,
+      type: fb.type,
+      hostelId: fb.hostelId,
+      hostelName: fb.hostel?.name || null,
+      rating: fb.rating,
+      message: fb.message,
+      status: fb.status,
+      readAt: fb.readAt,
+      archivedAt: fb.archivedAt,
+      createdAt: fb.createdAt,
+    };
+  }
+
+  async updateFeedbackStatus(feedbackId: number, payload: { status?: string }, actor: AdminActor) {
+    const ALLOWED: Record<string, string[]> = {
+      New: ['Read', 'Archived'],
+      Read: ['Archived'],
+      Archived: ['Read'],
+    };
+    const nextStatus = (payload?.status || '').trim() as 'New' | 'Read' | 'Archived';
+    const fbRepo = AppDataSource.getRepository(StudentFeedback);
+    const fb = await fbRepo.findOne({ where: { feedbackId } });
+    if (!fb) throw { status: 404, message: 'Feedback not found.' };
+
+    const allowed = ALLOWED[fb.status] || [];
+    if (!allowed.includes(nextStatus)) {
+      throw { status: 400, message: `Invalid feedback status transition from "${fb.status}" to "${nextStatus}".` };
+    }
+
+    const oldStatus = fb.status;
+    fb.status = nextStatus;
+    if (nextStatus === 'Read' && !fb.readAt) fb.readAt = new Date();
+    if (nextStatus === 'Archived') fb.archivedAt = new Date();
+    if (oldStatus === 'Archived' && nextStatus === 'Read') fb.archivedAt = null;
+    await fbRepo.save(fb);
+
+    await this.writeAuditLog(
+      'student_feedback',
+      fb.feedbackId,
+      'UPDATE',
+      { status: oldStatus },
+      { status: nextStatus },
+      actor
+    );
+
+    return fb;
   }
 }

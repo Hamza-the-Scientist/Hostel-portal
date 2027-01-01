@@ -3,7 +3,8 @@ import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { PublicService } from '../public.service';
-import { HostelSummary, Announcement, HostelReview } from '../public.model';
+import { HostelSummary, NewsBarItemDto } from '../public.model';
+import { AllocationStateService } from '../../core/allocation-state.service';
 
 export interface HeroSlide {
   id: number;
@@ -196,6 +197,13 @@ export interface InfoSlide {
     }
 
     /* Announcements Ticker */
+    .ticker-wrap:hover .ticker { animation-play-state: paused; }
+    .ticker-link { color: #015C3A; font-weight: 700; text-decoration: underline; }
+    .card--clickable { position: relative; cursor: pointer; transition: transform 0.2s ease, box-shadow 0.2s ease; }
+    .card--clickable:hover { transform: translateY(-4px); box-shadow: 0 12px 26px rgba(1, 56, 40, 0.14); }
+    .card--clickable:focus-within { outline: 2.5px solid #015C3A; outline-offset: 2px; }
+    .card-stretched-link { color: inherit; text-decoration: none; }
+    .card-stretched-link::after { content: ''; position: absolute; inset: 0; z-index: 1; }
     .ticker-wrap {
       background: #FFFFFF;
       border-bottom: 1px solid var(--color-border);
@@ -935,13 +943,13 @@ export class HomeComponent implements OnInit, OnDestroy {
   private publicService = inject(PublicService);
   private sanitizer = inject(DomSanitizer);
   private cdr = inject(ChangeDetectorRef);
+  readonly allocationState = inject(AllocationStateService);
 
   @ViewChild('sliderContainer') sliderContainer!: ElementRef<HTMLDivElement>;
-  @ViewChild('reviewsSliderContainer') reviewsSliderContainer!: ElementRef<HTMLDivElement>;
 
   hostels: HostelSummary[] = [];
-  announcements: Announcement[] = [];
-  randomReviews: HostelReview[] = [];
+  newsBarItems: NewsBarItemDto[] = [];
+  newsBarEnabled = false;
   activeFilter: 'All' | 'Male' | 'Female' = 'All';
 
   // Hero Text Slider Dataset (5 Variants)
@@ -1050,30 +1058,6 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.startHeroAutoSlide();
     this.startInfoBannerTimer();
 
-    this.publicService.getHomepageSlides().subscribe({
-      next: (res) => {
-        if (res?.slides && res.slides.length > 0) {
-          this.heroSlides = res.slides.map((s: any, idx: number) => ({
-            id: s.slideId || idx + 1,
-            theme: `Slide ${idx + 1}`,
-            header: s.headline,
-            subheader: s.subtext,
-            primaryButtonLabel: s.primaryButtonLabel,
-            secondaryButtonLabel: s.secondaryButtonLabel,
-          }));
-          if (res.slideIntervalSeconds >= 3 && res.slideIntervalSeconds <= 15) {
-            this.slideIntervalMs = res.slideIntervalSeconds * 1000;
-            this.startHeroAutoSlide();
-          }
-          this.currentSlideIndex = 0;
-          this.cdr.detectChanges();
-        }
-      },
-      error: () => {
-        // Fallback to built-in default heroSlides
-      },
-    });
-
     this.publicService.getHostels().subscribe({
       next: (data) => {
         this.hostels = data || [];
@@ -1082,14 +1066,16 @@ export class HomeComponent implements OnInit, OnDestroy {
       error: (err) => console.error('Failed to load hostels', err)
     });
 
-    this.publicService.getAnnouncements().subscribe({
-      next: (data) => this.announcements = data,
-      error: (err) => console.error('Failed to load announcements', err)
-    });
-
-    this.publicService.getRandomReviews(10).subscribe({
-      next: (data) => this.randomReviews = data,
-      error: (err) => console.error('Failed to load random reviews', err)
+    this.publicService.getNewsBar().subscribe({
+      next: (res) => {
+        this.newsBarEnabled = Boolean(res?.enabled);
+        this.newsBarItems = res?.items || [];
+        this.cdr.detectChanges();
+      },
+      error: () => {
+        this.newsBarEnabled = false;
+        this.newsBarItems = [];
+      }
     });
 
     this.publicService.getPublishedMeritLists().subscribe({
@@ -1240,24 +1226,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     return this.sanitizer.bypassSecurityTrustHtml(svg);
   }
 
-  scrollReviewSlider(direction: 'left' | 'right') {
-    if (this.reviewsSliderContainer) {
-      const scrollAmount = 400;
-      const currentScroll = this.reviewsSliderContainer.nativeElement.scrollLeft;
-      this.reviewsSliderContainer.nativeElement.scrollTo({
-        left: direction === 'left' ? currentScroll - scrollAmount : currentScroll + scrollAmount,
-        behavior: 'smooth'
-      });
-    }
-  }
-
-  getInitials(name: string): string {
-    if (!name) return 'S';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return parts[0].substring(0, 2).toUpperCase();
+  isExternalLink(link: string | null | undefined): boolean {
+    return /^https:\/\//i.test(String(link || ''));
   }
 }
 

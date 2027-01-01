@@ -25,6 +25,7 @@ import { transition } from './application-transition.service';
 import { AllocationEngineService } from './allocation-engine.service';
 import { Allocation } from '../entities/Allocation';
 import { generateChallanPdfBuffer, generateReceiptPdfBuffer } from './challan-pdf.service';
+import { isAllocationAccepting } from './hostel.service';
 import {
   computeValidUptoLabel,
   formatCategoryDisplay,
@@ -36,6 +37,7 @@ import { Hostel } from '../entities/Hostel';
 import { MeritResult } from '../entities/MeritResult';
 import { RoomChangeRequest } from '../entities/RoomChangeRequest';
 import { Complaint } from '../entities/Complaint';
+import { StudentFeedback } from '../entities/StudentFeedback';
 import { UPLOAD_ROOT } from './student-documents.service';
 import {
   StudentDocumentsService,
@@ -436,7 +438,6 @@ export class StudentService {
     if (!settings) {
       settings = settingsRepo.create({
         allocationOpen: true,
-        allocationEnabled: true,
         effectiveFrom: new Date(),
       });
       await settingsRepo.save(settings);
@@ -460,6 +461,10 @@ export class StudentService {
 
   /** PUT /api/students/hostel-form — save draft (or keep submitted form complete). */
   async saveHostelFormDraft(userId: number, body: any) {
+    const { settings } = await this.getCurrentCycleLabel();
+    if (!isAllocationAccepting(settings)) {
+      throw { status: 423, code: 'ALLOCATION_CLOSED', message: 'Hostel allocation is closed. Your profile is locked.' };
+    }
     const { student, applicantType } = await this.loadStudentContext(userId);
     const existing = await this.formRepo.findOne({ where: { studentId: student.studentId } });
     const lockedApp = await this.getLockedCycleApplication(student.studentId);
@@ -531,6 +536,10 @@ export class StudentService {
 
   /** POST /api/students/hostel-form/submit — full validation + required documents. */
   async submitHostelForm(userId: number, body: any) {
+    const { settings } = await this.getCurrentCycleLabel();
+    if (!isAllocationAccepting(settings)) {
+      throw { status: 423, code: 'ALLOCATION_CLOSED', message: 'Hostel allocation is closed. Your profile is locked.' };
+    }
     const { student, applicantType } = await this.loadStudentContext(userId);
     const lockedApp = await this.getLockedCycleApplication(student.studentId);
     if (lockedApp) {
@@ -599,10 +608,17 @@ export class StudentService {
   }
 
   async uploadDocument(userId: number, docType: StudentDocumentType, file: Express.Multer.File) {
+    const { settings } = await this.getCurrentCycleLabel();
     const { student, applicantType } = await this.loadStudentContext(userId);
+    const existingDoc = await this.docRepo.findOne({ where: { studentId: student.studentId, type: docType } });
+    const isRejectedDoc = existingDoc?.reviewStatus === 'Rejected';
+
+    if (!isAllocationAccepting(settings) && !isRejectedDoc) {
+      throw { status: 423, code: 'ALLOCATION_CLOSED', message: 'Hostel allocation is closed. Document uploads are locked.' };
+    }
+
     const lockedApp = await this.getLockedCycleApplication(student.studentId);
     if (lockedApp) {
-      const existingDoc = await this.docRepo.findOne({ where: { studentId: student.studentId, type: docType } });
       if (!existingDoc || existingDoc.reviewStatus !== 'Rejected') {
         throw { status: 409, message: 'Your details are locked for this admission cycle.' };
       }
@@ -1016,8 +1032,7 @@ export class StudentService {
     }
 
     const { academicYear, settings, academicYearEntity } = await this.getCurrentCycleLabel();
-    const now = new Date();
-    if (!settings.allocationOpen || (settings.allocationDeadline && now > new Date(settings.allocationDeadline))) {
+    if (!isAllocationAccepting(settings)) {
       throw { status: 400, message: 'Hostel allocation is currently closed.' };
     }
 
@@ -1055,6 +1070,7 @@ export class StudentService {
       const aRepo = manager.getRepository(Application);
       const hRepo = manager.getRepository(ApplicationStatusHistory);
       const nRepo = manager.getRepository(Notification);
+      const now = new Date();
 
       const app = aRepo.create({
         studentId: student.studentId,
@@ -1457,7 +1473,7 @@ export class StudentService {
         branchName: settings?.branchName || 'Jamshoro Campus Branch',
         paymentInstructions: settings?.paymentInstructions || '',
       },
-      allocationOpen: settings?.allocationOpen ?? true,
+      allocationOpen: settings ? isAllocationAccepting(settings) : true,
       applicationDeadline: settings?.allocationDeadline ? settings.allocationDeadline.toISOString() : null,
       annualChallans,
       finalHostelChallan,
@@ -1546,10 +1562,7 @@ export class StudentService {
     const settings = await AppDataSource.getRepository(AdminSettings).findOne({ where: {} });
     const nowCheck = new Date();
     if (challan.type === 'ProcessingFee') {
-      if (
-        !settings?.allocationOpen ||
-        (settings.allocationDeadline && nowCheck > new Date(settings.allocationDeadline))
-      ) {
+      if (!isAllocationAccepting(settings, nowCheck)) {
         throw { status: 400, message: 'Hostel allocation is currently closed.' };
       }
     } else if (challan.type === 'FinalAllocationFee') {
@@ -2119,5 +2132,96 @@ export class StudentService {
       isDeleted: false,
     });
     return repo.save(entity);
+  }
+
+  // ── Student Feedback (private to student & admin) ──────────────────────────
+  async getMyFeedback(userId: number) {
+    const student = await this.studentRepo.findOne({ where: { userId } });
+    if (!student) throw { status: 404, message: 'Student not found.' };
+
+    const [rows, hostels] = await Promise.all([
+      AppDataSource.getRepository(StudentFeedback)
+        .createQueryBuilder('fb')
+        .leftJoinAndSelect('fb.hostel', 'h')
+        .where('fb.studentId = :sid', { sid: student.studentId })
+        .orderBy('fb.createdAt', 'DESC')
+        .getMany(),
+      AppDataSource.getRepository(Hostel).find({
+        where: { isActive: true, isDeleted: false },
+        order: { name: 'ASC' },
+      }),
+    ]);
+
+    return {
+      hostels: hostels.map((h) => ({ hostelId: h.hostelId, name: h.name })),
+      items: rows.map((r) => ({
+        feedbackId: r.feedbackId,
+        type: r.type,
+        hostelId: r.hostelId,
+        hostelName: r.hostel?.name || null,
+        rating: r.rating,
+        message: r.message,
+        status: r.status,
+        createdAt: r.createdAt,
+      })),
+    };
+  }
+
+  async submitFeedback(
+    userId: number,
+    body: { type?: string; hostelId?: number | null; rating?: number | null; message?: string }
+  ) {
+    const student = await this.studentRepo.findOne({ where: { userId } });
+    if (!student) throw { status: 404, message: 'Student not found.' };
+
+    const type = body?.type === 'Hostel' ? 'Hostel' : 'Portal';
+    const message = (body?.message || '').replace(/[\u0000-\u001F\u007F]/g, ' ').trim();
+    if (!message || message.length > 2000) {
+      throw { status: 400, message: 'Feedback message is required (max 2000 characters).' };
+    }
+
+    let hostelId: number | null = null;
+    if (type === 'Hostel') {
+      const hid = Number(body?.hostelId);
+      if (!hid || isNaN(hid)) {
+        throw { status: 400, message: 'Please select a hostel for hostel feedback.' };
+      }
+      const hostel = await AppDataSource.getRepository(Hostel).findOne({
+        where: { hostelId: hid, isDeleted: false },
+      });
+      if (!hostel) throw { status: 404, message: 'Selected hostel not found.' };
+      hostelId = hostel.hostelId;
+    }
+
+    let rating: number | null = null;
+    if (body?.rating !== undefined && body?.rating !== null && String(body.rating) !== '') {
+      const rNum = Number(body.rating);
+      if (!Number.isInteger(rNum) || rNum < 1 || rNum > 5) {
+        throw { status: 400, message: 'Rating must be between 1 and 5.' };
+      }
+      rating = rNum;
+    }
+
+    const repo = AppDataSource.getRepository(StudentFeedback);
+    const saved = await repo.save(
+      repo.create({
+        studentId: student.studentId,
+        type,
+        hostelId,
+        rating,
+        message,
+        status: 'New',
+      })
+    );
+
+    return {
+      feedbackId: saved.feedbackId,
+      type: saved.type,
+      hostelId: saved.hostelId,
+      rating: saved.rating,
+      message: saved.message,
+      status: saved.status,
+      createdAt: saved.createdAt,
+    };
   }
 }
