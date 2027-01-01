@@ -6,7 +6,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { MatDialog, MatDialogModule, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { finalize, timeout } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
@@ -526,7 +526,7 @@ export class StudentViewDialogComponent implements OnInit {
 export class StudentManagementComponent implements OnInit {
   private admin = inject(AdminService);
   private fb = inject(FormBuilder);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private dialog = inject(MatDialog);
 
   filterForm = this.fb.group({
@@ -582,7 +582,7 @@ export class StudentManagementComponent implements OnInit {
             ? 'Request timed out after 15 seconds. Please check if the backend is running.'
             : (err?.error?.message || err?.message || 'Failed to load students.');
           this.errorMessage.set(msg);
-          this.snack.open(msg, 'Dismiss', { duration: 4000 });
+          this.snack.error(msg);
         }
       });
   }

@@ -1,8 +1,9 @@
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
@@ -10,7 +11,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 @Component({
   selector: 'app-seat-distribution',
   standalone: true,
-  imports: [CommonModule, FormsModule, DecimalPipe, DatePipe, MatButtonModule, MatSnackBarModule, ModalShellComponent],
+  imports: [CommonModule, FormsModule, DecimalPipe, DatePipe, MatButtonModule, ModalShellComponent],
   template: `
     <div class="sd-page">
       <div class="page-header">
@@ -24,7 +25,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
           <div class="round-sel-wrap" *ngIf="rounds().length > 0">
             <label for="sd-round-select">Round:</label>
             <select id="sd-round-select" [ngModel]="selectedRoundNumber()" (ngModelChange)="onRoundChange($event)">
-              <option *ngFor="let r of rounds()" [ngValue]="r.roundNumber">
+              <option *ngFor="let r of rounds(); trackBy: trackByRound" [ngValue]="r.roundNumber">
                 Round {{ r.roundNumber }} ({{ r.status }})
               </option>
             </select>
@@ -42,6 +43,20 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
           </button>
         </div>
       </div>
+
+      <!-- Loading Skeleton -->
+      <ng-container *ngIf="loading() && !summary()">
+        <div class="summary-grid">
+          <div class="sum-card skeleton-card" *ngFor="let n of [1,2,3,4]">
+            <div class="skeleton-line sm"></div>
+            <div class="skeleton-line lg"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="skeleton-line md"></div>
+          <div class="skeleton-line full" *ngFor="let n of [1,2,3,4,5]"></div>
+        </div>
+      </ng-container>
 
       <!-- Top Summary Cards -->
       <div class="summary-grid" *ngIf="summary() as s">
@@ -66,7 +81,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
       </div>
 
       <!-- Per-Hostel Overview Table + Selector -->
-      <div class="card">
+      <div class="card" *ngIf="!loading() || summary()">
         <div class="card-head">
           <h3>Hostel Overview</h3>
           <div class="selector-wrap" *ngIf="hostels().length > 0">
@@ -76,7 +91,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
               [ngModel]="selectedHostelId()"
               (ngModelChange)="selectHostel($event)"
             >
-              <option *ngFor="let h of hostels()" [ngValue]="h.hostelId">
+              <option *ngFor="let h of hostels(); trackBy: trackByHostel" [ngValue]="h.hostelId">
                 {{ h.name }} ({{ h.gender }}) &mdash; {{ h.status }}
               </option>
             </select>
@@ -98,7 +113,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
             </thead>
             <tbody>
               <tr
-                *ngFor="let h of hostels()"
+                *ngFor="let h of hostels(); trackBy: trackByHostel"
                 class="clickable-row"
                 [class.selected-row]="h.hostelId === selectedHostelId()"
                 (click)="selectHostel(h.hostelId)"
@@ -129,6 +144,11 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
       </div>
 
       <!-- Selected Hostel Detail & Quota Breakdown -->
+      <div class="card" *ngIf="previewLoading() && !preview()">
+        <div class="skeleton-line md"></div>
+        <div class="skeleton-line full" *ngFor="let n of [1,2,3,4]"></div>
+      </div>
+
       <div class="card" *ngIf="preview() as p">
         <div class="card-head">
           <div>
@@ -151,6 +171,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
                   District seats ({{ p.sumFinalSeats }}) + Open Pool ({{ p.openPoolSeats }}) = Capacity ({{ p.capacity }})
                 </ng-template>
               </span>
+              <span class="muted" *ngIf="previewLoading()">Updating...</span>
             </div>
             <p class="muted" *ngIf="p.lastDistributedAt">
               Last distributed on {{ p.lastDistributedAt | date:'medium' }}
@@ -202,7 +223,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let d of p.districts" [class.blocked-row]="d.isBlockedDistrict">
+              <tr *ngFor="let d of p.districts; trackBy: trackByDistrict" [class.blocked-row]="d.isBlockedDistrict">
                 <td>
                   <span class="bold">{{ d.districtName }}</span>
                   <span class="badge badge-red ml-6" *ngIf="d.isBlockedDistrict">Blocked by rule</span>
@@ -297,6 +318,14 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
     .sum-val.blue { color: #1d4ed8; }
     .sum-val.red { color: #b91c1c; }
 
+    .skeleton-card { gap: 0.5rem; }
+    .skeleton-line { height: 14px; border-radius: 6px; background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%); background-size: 200% 100%; animation: skel 1.2s infinite linear; }
+    .skeleton-line.sm { width: 55%; height: 11px; }
+    .skeleton-line.md { width: 32%; height: 18px; }
+    .skeleton-line.lg { width: 42%; height: 26px; }
+    .skeleton-line.full { width: 100%; height: 32px; }
+    @keyframes skel { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
     .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.15rem; display: flex; flex-direction: column; gap: 0.9rem; }
     .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
     .card-head h3 { margin: 0; color: #013828; font-size: 1.1rem; font-weight: 800; }
@@ -337,10 +366,6 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 
     .empty-state { padding: 2rem; text-align: center; color: #64748b; background: #f8fafc; border-radius: 10px; }
 
-    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-    .modal-card { background: #fff; border-radius: 14px; padding: 1.5rem; max-width: 490px; width: 92%; box-shadow: 0 12px 32px rgba(0,0,0,0.2); display: flex; flex-direction: column; gap: 0.75rem; }
-    .modal-card h3 { margin: 0; color: #013828; }
-    .modal-card p { margin: 0; color: #334155; font-size: 0.9rem; }
     .formula-note { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.65rem 0.8rem; font-size: 0.82rem; color: #475569; }
     .warn-box { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 0.65rem 0.8rem; font-size: 0.83rem; font-weight: 600; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 0.65rem; margin-top: 0.35rem; }
@@ -348,7 +373,8 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 })
 export class SeatDistributionComponent implements OnInit {
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
+  private route = inject(ActivatedRoute);
 
   readonly academicYear = signal('2025-2026');
   readonly rounds = signal<any[]>([]);
@@ -358,6 +384,7 @@ export class SeatDistributionComponent implements OnInit {
   readonly selectedHostelId = signal<number | null>(null);
   readonly preview = signal<any>(null);
   readonly loading = signal(false);
+  readonly previewLoading = signal(false);
   readonly acting = signal(false);
   readonly confirmMode = signal<'single' | 'all' | null>(null);
 
@@ -373,7 +400,15 @@ export class SeatDistributionComponent implements OnInit {
     return p.districts.reduce((s: number, d: any) => s + (d.seatsAllocated || 0), 0);
   });
 
+  trackByHostel = (_: number, h: any) => h.hostelId;
+  trackByDistrict = (_: number, d: any) => d.districtId ?? d.districtName;
+  trackByRound = (_: number, r: any) => r.roundNumber;
+
   ngOnInit() {
+    const qRound = Number(this.route.snapshot.queryParamMap.get('roundNumber'));
+    if (Number.isFinite(qRound) && qRound > 0) {
+      this.selectedRoundNumber.set(qRound);
+    }
     this.loadAll();
   }
 
@@ -402,7 +437,7 @@ export class SeatDistributionComponent implements OnInit {
           }
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to load seat distribution summary', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to load seat distribution summary');
         },
       });
   }
@@ -414,12 +449,16 @@ export class SeatDistributionComponent implements OnInit {
 
   selectHostel(hostelId: number) {
     this.selectedHostelId.set(hostelId);
-    this.admin.getSeatDistributionPreview(hostelId, this.academicYear(), this.selectedRoundNumber()).subscribe({
-      next: (res) => this.preview.set(res),
-      error: (err) => {
-        this.snack.open(err?.error?.message || 'Failed to load hostel quota preview', 'Close', { duration: 4000 });
-      },
-    });
+    this.previewLoading.set(true);
+    this.admin
+      .getSeatDistributionPreview(hostelId, this.academicYear(), this.selectedRoundNumber())
+      .pipe(finalize(() => this.previewLoading.set(false)))
+      .subscribe({
+        next: (res) => this.preview.set(res),
+        error: (err) => {
+          this.snack.error(err?.error?.message || 'Failed to load hostel quota preview');
+        },
+      });
   }
 
   openConfirm(all: boolean) {
@@ -451,12 +490,12 @@ export class SeatDistributionComponent implements OnInit {
       .subscribe({
         next: (res) => {
           this.confirmMode.set(null);
-          this.snack.open(res?.message || 'Seats distributed successfully', 'Close', { duration: 4000 });
+          this.snack.success(res?.message || 'Seats distributed successfully');
           this.loadAll();
         },
         error: (err) => {
           this.confirmMode.set(null);
-          this.snack.open(err?.error?.message || 'Seat distribution failed', 'Close', { duration: 5000 });
+          this.snack.error(err?.error?.message || 'Seat distribution failed');
         },
       });
   }

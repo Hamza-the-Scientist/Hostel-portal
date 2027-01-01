@@ -11,11 +11,20 @@ export class RoomChangeRequest {
   @Column({ name: 'RequestedRoomId', type: 'int', nullable: true })
   requestedRoomId!: number | null;
 
+  @Column({ name: 'NewBedId', type: 'int', nullable: true })
+  newBedId!: number | null;
+
   @Column({ name: 'Reason', type: 'varchar', length: 1000, nullable: true })
   reason!: string | null;
 
-  @Column({ name: 'Status', type: 'varchar', length: 20, default: 'Pending' })
+  @Column({ name: 'Status', type: 'varchar', length: 20, default: 'Submitted' })
   status!: string;
+
+  @Column({ name: 'AdminNote', type: 'text', nullable: true })
+  adminNote!: string | null;
+
+  @Column({ name: 'StatusHistory', type: 'json', nullable: true })
+  statusHistory!: Array<{ from: string | null; to: string; note: string | null; by: string; at: string }> | null;
 
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;

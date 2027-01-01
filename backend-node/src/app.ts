@@ -81,6 +81,9 @@ AppDataSource.initialize()
     // Ensure schema extensions (status history, challan & fee columns, unique constraint)
     await ensureSchema();
 
+    // Warm up DB connection pool so first request is fast
+    await AppDataSource.query('SELECT 1');
+
     // Seed initial demo & admin data
     try {
       await seedDatabase();

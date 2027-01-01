@@ -5,12 +5,13 @@ import { FormsModule } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { MatDialog, MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { ResidentChallanDto, ResidentDetailDto, ResidentDto } from '../../core/models/admin.model';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { ResidentCardPreviewComponent, ResidentCardPreviewData } from '../../shared/resident-card-preview/resident-card-preview.component';
 import { StudentDetailsDialogComponent } from '../shared/student-details/student-details.component';
 import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
@@ -18,7 +19,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 @Component({
   selector: 'app-resident-detail-dialog',
   standalone: true,
-  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent, ModalShellComponent],
+  imports: [CommonModule, DatePipe, DecimalPipe, FormsModule, MatIconModule, MatButtonModule, MatDialogModule, StudentAvatarComponent, ResidentCardPreviewComponent, ModalShellComponent],
   template: `
     <app-modal-shell
       [title]="detail()?.studentName || data.studentName || 'Resident Profile'"
@@ -27,6 +28,14 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
       [overlay]="false"
       (closed)="close()"
     >
+      <app-student-avatar
+        modal-header-extra
+        [studentId]="data.studentId"
+        [name]="detail()?.studentName || data.studentName || 'Resident'"
+        [hasPhoto]="data.hasPhoto"
+        [photoVersion]="data.photoVersion"
+        [size]="46"
+      ></app-student-avatar>
       <div class="loading-bar" *ngIf="loading()">
         <div class="loading-bar-inner"></div>
       </div>
@@ -157,17 +166,32 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
               </button>
             </div>
           </div>
+          <!-- Resident Card Preview -->
+          <div style="margin-top: 1.15rem;" *ngIf="cardPreview() as cp">
+            <h4 style="margin: 0 0 0.6rem; color: #013828; font-size: 0.92rem; font-weight: 800;">Resident Card Preview</h4>
+            <app-resident-card-preview [card]="cp"></app-resident-card-preview>
+          </div>
         </ng-container>
 
-      <div modal-footer style="display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px;">
-        <button
-          type="button"
-          class="btn-close"
-          *ngIf="detail()?.studentId || data.studentId"
-          (click)="openFullProfile()"
-        >
-          Full Student Details
-        </button>
+      <div modal-footer style="display:flex; width:100%; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button
+            type="button"
+            class="btn-close"
+            *ngIf="detail()?.studentId || data.studentId"
+            (click)="openFullProfile()"
+          >
+            Full Student Details
+          </button>
+          <button
+            type="button"
+            class="btn-close"
+            [disabled]="downloadingCard()"
+            (click)="downloadCard()"
+          >
+            {{ downloadingCard() ? 'Generating PDF...' : 'Download card' }}
+          </button>
+        </div>
         <button class="btn-close" style="margin-left:auto;" (click)="close()">Close</button>
       </div>
     </app-modal-shell>
@@ -242,13 +266,15 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 })
 export class ResidentDetailDialogComponent implements OnInit {
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private dialog = inject(MatDialog);
   private dialogRef = inject(MatDialogRef<ResidentDetailDialogComponent>);
 
   detail = signal<ResidentDetailDto | null>(null);
+  cardPreview = signal<ResidentCardPreviewData | null>(null);
   loading = signal(false);
   acting = signal(false);
+  downloadingCard = signal(false);
   verifyTarget = signal<ResidentChallanDto | null>(null);
   rejectTarget = signal<ResidentChallanDto | null>(null);
   verifyForm = { transactionReference: '', paymentDate: new Date().toISOString().split('T')[0], notes: '' };
@@ -268,7 +294,32 @@ export class ResidentDetailDialogComponent implements OnInit {
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: (d) => this.detail.set(d),
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to load resident details', 'Close', { duration: 4000 })
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to load resident details')
+      });
+    this.admin.getResidentCardPreview(this.data.residentId).subscribe({
+      next: (cp) => this.cardPreview.set(cp),
+      error: () => {},
+    });
+  }
+
+  downloadCard() {
+    if (!this.data.residentId || this.downloadingCard()) return;
+    const fileName = `${this.cardPreview()?.cardNumber || 'ResidentCard-' + this.data.residentId}.pdf`;
+    this.downloadingCard.set(true);
+    this.snack.info('Download started...');
+    this.admin.downloadResidentCardPdf(this.data.residentId)
+      .pipe(finalize(() => this.downloadingCard.set(false)))
+      .subscribe({
+        next: (blob) => {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          a.click();
+          URL.revokeObjectURL(url);
+          this.snack.success(`Downloaded ${fileName}`);
+        },
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to download resident card.'),
       });
   }
 
@@ -292,7 +343,7 @@ export class ResidentDetailDialogComponent implements OnInit {
     const target = this.verifyTarget();
     if (!target) return;
     if (!this.verifyForm.transactionReference.trim()) {
-      this.snack.open('Receipt or reference number is required.', 'Close', { duration: 3000 });
+      this.snack.error('Receipt or reference number is required.');
       return;
     }
     this.acting.set(true);
@@ -306,10 +357,10 @@ export class ResidentDetailDialogComponent implements OnInit {
         next: () => {
           this.verifyTarget.set(null);
           this.changed = true;
-          this.snack.open('Challan marked as Paid and Verified', '✓', { duration: 3000 });
+          this.snack.success('Challan marked as Paid and Verified');
           this.loadDetails();
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Verification failed', 'Close', { duration: 4000 })
+        error: (err) => this.snack.error(err?.error?.message || 'Verification failed')
       });
   }
 
@@ -317,7 +368,7 @@ export class ResidentDetailDialogComponent implements OnInit {
     const target = this.rejectTarget();
     if (!target) return;
     if (!this.rejectReason.trim()) {
-      this.snack.open('Rejection reason is required.', 'Close', { duration: 3000 });
+      this.snack.error('Rejection reason is required.');
       return;
     }
     this.acting.set(true);
@@ -327,10 +378,10 @@ export class ResidentDetailDialogComponent implements OnInit {
         next: () => {
           this.rejectTarget.set(null);
           this.changed = true;
-          this.snack.open('Challan payment rejected', '✓', { duration: 3000 });
+          this.snack.success('Challan payment rejected');
           this.loadDetails();
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Rejection failed', 'Close', { duration: 4000 })
+        error: (err) => this.snack.error(err?.error?.message || 'Rejection failed')
       });
   }
 
@@ -634,7 +685,7 @@ export class ResidentDetailDialogComponent implements OnInit {
 })
 export class ResidentManagementComponent implements OnInit {
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private dialog = inject(MatDialog);
 
   residents = signal<ResidentDto[]>([]);
@@ -673,7 +724,7 @@ export class ResidentManagementComponent implements OnInit {
         next: (data) => this.residents.set(data || []),
         error: (err) => {
           console.error('Failed to load residents from API:', err);
-          this.snack.open('Failed to load residents: ' + (err?.error?.message || err.message || 'Unknown error'), 'Close', { duration: 4000 });
+          this.snack.error('Failed to load residents: ' + (err?.error?.message || err.message || 'Unknown error'), { duration: 4000 });
         }
       });
   }
@@ -704,12 +755,12 @@ export class ResidentManagementComponent implements OnInit {
       .subscribe({
         next: (res: any) => {
           this.assignTarget.set(null);
-          this.snack.open(res?.message || 'Annual challan assigned successfully!', '✓', { duration: 3500 });
+          this.snack.success(res?.message || 'Annual challan assigned successfully!');
           this.load();
         },
         error: (err) => {
           this.assignTarget.set(null);
-          this.snack.open(err?.error?.message || 'Error assigning challan', 'Close', { duration: 4500 });
+          this.snack.error(err?.error?.message || 'Error assigning challan');
         }
       });
   }
@@ -728,11 +779,11 @@ export class ResidentManagementComponent implements OnInit {
       .subscribe({
         next: (res) => {
           this.regenTarget.set(null);
-          this.snack.open(res?.message || 'Resident card QR regenerated!', '✓', { duration: 3500 });
+          this.snack.success(res?.message || 'Resident card QR regenerated!');
         },
         error: (err) => {
           this.regenTarget.set(null);
-          this.snack.open(err?.error?.message || 'Failed to regenerate card QR', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to regenerate card QR');
         },
       });
   }

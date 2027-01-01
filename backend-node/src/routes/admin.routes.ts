@@ -18,6 +18,8 @@ router.get('/residents', AdminController.getResidents);
 router.get('/residents/:id/details', AdminController.getResidentDetails);
 router.post('/residents/:id/challan', AdminController.assignResidentChallan);
 router.post('/residents/:id/regenerate-card', AdminController.regenerateResidentCard);
+router.get('/residents/:id/card/preview', AdminController.getResidentCardPreview);
+router.get('/residents/:id/card/pdf', AdminController.downloadResidentCardPdf);
 
 router.post('/challans/:id/verify', AdminController.verifyChallan);
 router.post('/challans/:id/reject', AdminController.rejectChallan);
@@ -53,7 +55,11 @@ router.get('/payments/:submissionId/slip', AdminController.getPaymentSubmissionS
 router.post('/payments/:submissionId/verify', AdminController.verifyPaymentSubmission);
 router.post('/payments/:submissionId/reject', AdminController.rejectPaymentSubmission);
 router.get('/room-changes', AdminController.getRoomChangeRequests);
+router.get('/room-changes/available-beds', AdminController.getAvailableBedsForRoomChange);
+router.put('/room-changes/:id/status', AdminController.updateRoomChangeStatus);
 router.get('/complaints', AdminController.getComplaints);
+router.put('/complaints/:id/status', AdminController.updateComplaintStatus);
+router.get('/complaints/:id/attachment', AdminController.getComplaintAttachment);
 
 router.get('/announcements', AdminController.getAnnouncements);
 router.post('/announcements', AdminController.createAnnouncement);
@@ -61,8 +67,11 @@ router.delete('/announcements/:id', AdminController.deleteAnnouncement);
 
 router.get('/settings', AdminController.getSettings);
 router.put('/settings', AdminController.updateSettings);
+router.get('/homepage', AdminController.getHomepage);
+router.put('/homepage', AdminController.updateHomepage);
 
 router.post('/merit/run-eligibility', AdminController.runEligibilityCheck);
+router.get('/merit/rounds/:roundId/readiness', AdminController.getMeritRoundReadiness);
 router.post('/merit/generate', AdminController.generateMeritList);
 router.post('/merit/allocate', AdminController.allocateRooms);
 router.get('/merit/results', AdminController.getMeritResults);

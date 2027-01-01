@@ -28,6 +28,9 @@ export class HostelDistributionRun {
   @Column({ name: 'OpenPoolSeats', type: 'int', default: 0 })
   openPoolSeats!: number;
 
+  @Column({ name: 'PoolSignature', type: 'varchar', length: 64, nullable: true })
+  poolSignature!: string | null;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

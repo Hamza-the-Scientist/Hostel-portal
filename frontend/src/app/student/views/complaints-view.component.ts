@@ -3,7 +3,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
@@ -12,6 +12,7 @@ interface ComplaintDto {
   category: string;
   description: string;
   status: string;
+  adminNote?: string | null;
   createdAt: string;
 }
 
@@ -62,6 +63,9 @@ interface ComplaintDto {
             <span class="date">{{ c.createdAt | date:'mediumDate' }}</span>
           </div>
           <p class="complaint-desc">{{ c.description }}</p>
+          <div *ngIf="c.adminNote" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:0.85rem;color:#065f46;">
+            <strong>Admin Note:</strong> {{ c.adminNote }}
+          </div>
         </div>
       </div>
     </div>
@@ -92,7 +96,7 @@ interface ComplaintDto {
 })
 export class ComplaintsViewComponent implements OnInit {
   private http = inject(HttpClient);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
 
   category = 'Electrical';
   description = '';
@@ -130,13 +134,13 @@ export class ComplaintsViewComponent implements OnInit {
       .subscribe({
         next: () => {
           this.description = '';
-          this.snack.open('Complaint submitted successfully.', 'OK', { duration: 3000 });
+          this.snack.success('Complaint submitted successfully.');
           this.loadComplaints();
         },
         error: (err) => {
           const msg = err?.error?.message || 'Failed to submit complaint.';
           this.errorMessage.set(msg);
-          this.snack.open(msg, 'OK', { duration: 4000 });
+          this.snack.error(msg);
         },
       });
   }

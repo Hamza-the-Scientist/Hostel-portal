@@ -5,7 +5,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { HostelDto } from '../../core/models/admin.model';
@@ -444,7 +444,7 @@ import { HostelFormComponent } from './hostel-form.component';
 export class HostelListComponent implements OnInit {
   private admin = inject(AdminService);
   private dialog = inject(MatDialog);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private cdr = inject(ChangeDetectorRef);
 
   hostels = signal<HostelDto[]>([]);
@@ -472,7 +472,7 @@ export class HostelListComponent implements OnInit {
         console.error('Failed to load hostels:', err);
         this.loading.set(false);
         this.cdr.markForCheck();
-        this.snack.open('Failed to load hostels', 'Dismiss', { duration: 3000 });
+        this.snack.error('Failed to load hostels');
       }
     });
   }
@@ -487,11 +487,7 @@ export class HostelListComponent implements OnInit {
     });
     ref.afterClosed().subscribe((result) => {
       if (result) {
-        this.snack.open(
-          hostel ? 'Hostel updated successfully' : 'Hostel added successfully',
-          '✓',
-          { duration: 3000, panelClass: ['success-snack'] }
-        );
+        this.snack.success(hostel ? 'Hostel updated successfully' : 'Hostel added successfully');
       }
       this.load();
     });
@@ -510,12 +506,12 @@ export class HostelListComponent implements OnInit {
       .subscribe({
         next: () => {
           this.confirmTarget.set(null);
-          this.snack.open('Hostel deleted successfully', '✓', { duration: 3000 });
+          this.snack.success('Hostel deleted successfully');
           this.load();
         },
         error: (err) => {
           const msg = err?.error?.message || 'Failed to delete hostel';
-          this.snack.open(msg, 'Dismiss', { duration: 4500 });
+          this.snack.error(msg);
         }
       });
   }

@@ -2,16 +2,18 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth.service';
+import { StudentJourneyService } from '../student-journey.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
+import { ResidentCardPreviewComponent } from '../../shared/resident-card-preview/resident-card-preview.component';
 
 @Component({
   selector: 'app-hostel-view',
   standalone: true,
-  imports: [CommonModule, DatePipe, DecimalPipe, RouterLink, StudentAvatarComponent],
+  imports: [CommonModule, DatePipe, DecimalPipe, RouterLink, StudentAvatarComponent, ResidentCardPreviewComponent],
   template: `
     <div class="view-container">
       <div class="view-header">
@@ -75,26 +77,9 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
             </div>
           </div>
 
-          <!-- On-Screen CR80 Resident Card Preview -->
+          <!-- On-Screen CR80 Resident Card Preview (Front & Back) -->
           <div class="card-preview-box">
-            <div class="cr80-preview">
-              <div class="cr80-head">
-                <div>
-                  <div class="cr80-uni">UNIVERSITY OF SINDH</div>
-                  <div class="cr80-sub">RESIDENT CARD</div>
-                </div>
-                <span class="cr80-session">{{ r.session }}</span>
-              </div>
-              <div class="cr80-body">
-                <app-student-avatar [name]="studentName()" [size]="52"></app-student-avatar>
-                <div class="cr80-meta">
-                  <strong>{{ studentName() }}</strong>
-                  <span>{{ r.hostelName }}</span>
-                  <span>Room {{ r.roomNumber }} &bull; Bed {{ r.bedLabel }}</span>
-                  <span class="mono">{{ r.cardNumber }}</span>
-                </div>
-              </div>
-            </div>
+            <app-resident-card-preview *ngIf="r.cardPreview" [card]="r.cardPreview"></app-resident-card-preview>
             <div class="card-actions">
               <button type="button" class="btn-primary full" [disabled]="downloadingCard()" (click)="downloadResidentCard()">
                 {{ downloadingCard() ? 'Generating PDF...' : 'Download Resident Card (PDF)' }}
@@ -247,7 +232,8 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
 export class HostelViewComponent implements OnInit {
   private http = inject(HttpClient);
   private auth = inject(AuthService);
-  private snack = inject(MatSnackBar);
+  private journeyService = inject(StudentJourneyService);
+  private snack = inject(ToastService);
 
   readonly loading = signal(true);
   readonly downloadingCard = signal(false);
@@ -266,17 +252,41 @@ export class HostelViewComponent implements OnInit {
   loadMyHostel() {
     this.loading.set(true);
     this.errorMessage.set('');
-    this.http
-      .get<any>(`${environment.apiBaseUrl}/students/my-hostel`)
-      .pipe(finalize(() => this.loading.set(false)))
+    this.journeyService
+      .loadJourney()
       .subscribe({
-        next: (res) => this.data.set(res),
-        error: (err) => this.errorMessage.set(err?.error?.message || 'Failed to load My Hostel.'),
+        next: (j) => {
+          if (j?.sidebarLocks?.myHostel?.locked) {
+            this.data.set({
+              locked: true,
+              statusKey: j.statusKey,
+              statusLabel: j.statusLabel,
+              badgeColor: j.badgeColor,
+              nextAction: j.nextAction,
+              residency: null,
+            });
+            this.loading.set(false);
+            return;
+          }
+          this.http
+            .get<any>(`${environment.apiBaseUrl}/students/my-hostel`)
+            .pipe(finalize(() => this.loading.set(false)))
+            .subscribe({
+              next: (res) => this.data.set(res),
+              error: (err) => this.errorMessage.set(err?.error?.message || 'Failed to load My Hostel.'),
+            });
+        },
+        error: (err) => {
+          this.loading.set(false);
+          this.errorMessage.set(err?.error?.message || 'Failed to load residency status.');
+        },
       });
   }
 
   downloadResidentCard() {
+    const fileName = `${this.data()?.residency?.cardNumber || 'ResidentCard'}.pdf`;
     this.downloadingCard.set(true);
+    this.snack.info('Download started...');
     this.http
       .get(`${environment.apiBaseUrl}/students/resident-card/pdf`, { responseType: 'blob' })
       .pipe(finalize(() => this.downloadingCard.set(false)))
@@ -285,17 +295,20 @@ export class HostelViewComponent implements OnInit {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `${this.data()?.residency?.cardNumber || 'ResidentCard'}.pdf`;
+          a.download = fileName;
           a.click();
           URL.revokeObjectURL(url);
+          this.snack.success(`Downloaded ${fileName}`);
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Resident Card is not available.', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Resident Card is not available.');
         },
       });
   }
 
   downloadReceipt(c: any) {
+    const fileName = `Receipt-${c.challanNumber}.pdf`;
+    this.snack.info('Download started...');
     this.http
       .get(`${environment.apiBaseUrl}/students/challans/${c.challanId}/receipt`, { responseType: 'blob' })
       .subscribe({
@@ -303,11 +316,12 @@ export class HostelViewComponent implements OnInit {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `Receipt-${c.challanNumber}.pdf`;
+          a.download = fileName;
           a.click();
           URL.revokeObjectURL(url);
+          this.snack.success(`Downloaded ${fileName}`);
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to download receipt.', 'Close', { duration: 3500 }),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to download receipt.'),
       });
   }
 

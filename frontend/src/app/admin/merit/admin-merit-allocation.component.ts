@@ -1,9 +1,9 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RouterModule } from '@angular/router';
+import { Router, RouterModule } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
@@ -19,7 +19,6 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
     DecimalPipe,
     DatePipe,
     MatButtonModule,
-    MatSnackBarModule,
     StudentAvatarComponent,
     ModalShellComponent,
   ],
@@ -63,11 +62,11 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
             <button
               type="button"
               class="btn-outline"
-              [disabled]="acting() || !canGenerateMerit()"
+              [disabled]="acting() || readinessLoading() || !canGenerateMerit()"
               [title]="meritBtnTooltip()"
               (click)="promptAction('merit')"
             >
-              Generate Merit List
+              {{ readinessLoading() ? 'Checking Seats...' : 'Generate Merit List' }}
             </button>
 
             <button
@@ -80,20 +79,15 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
               Allocate Rooms
             </button>
 
-            <div class="pdf-menu-wrap">
-              <button
-                type="button"
-                class="btn-gold"
-                [disabled]="acting() || !currentRound()"
-                (click)="pdfMenuOpen.set(!pdfMenuOpen())"
-              >
-                Download PDF &#9662;
-              </button>
-              <div class="pdf-dropdown" *ngIf="pdfMenuOpen()">
-                <button type="button" (click)="downloadPdf('full')">Full Merit List (Admin)</button>
-                <button type="button" (click)="downloadPdf('public')">Public Notice (Masked CNIC)</button>
-              </div>
-            </div>
+            <button
+              type="button"
+              class="btn-gold"
+              [disabled]="acting() || !canDownloadPdf()"
+              [title]="canDownloadPdf() ? 'Download full merit list PDF' : 'Generate the merit list first'"
+              (click)="downloadPdf()"
+            >
+              Download PDF
+            </button>
 
             <button
               *ngIf="!publishedInfo()?.isActive || publishedInfo()?.needsRepublish"
@@ -128,6 +122,14 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
           </div>
           <div class="pub-meta-row" *ngIf="publishedInfo() as pi">
             <span class="pub-badge">Published v{{ pi.version }} on {{ pi.publishedAt | date:'mediumDate' }}</span>
+          </div>
+          <div class="sd-status-line" *ngIf="readiness() as rd" [class.sd-ok]="rd.ready" [class.sd-warn]="!rd.ready">
+            <ng-container *ngIf="rd.ready; else sdNotDoneTpl">
+              Seat distribution: Done for {{ rd.hostels.length }} of {{ rd.hostels.length }} hostels
+            </ng-container>
+            <ng-template #sdNotDoneTpl>
+              Seat distribution: Not done ({{ countReadyHostels(rd.hostels) }} of {{ rd.hostels.length }} hostels ready)
+            </ng-template>
           </div>
         </div>
       </div>
@@ -518,6 +520,58 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
         </div>
       </app-modal-shell>
 
+      <!-- Run Seat Distribution First Modal -->
+      <app-modal-shell
+        *ngIf="readinessModalOpen()"
+        title="Run Seat Distribution first"
+        size="detail"
+        (closed)="readinessModalOpen.set(false)"
+      >
+        <p style="margin:0;color:#334155;">
+          Every active hostel in Round {{ currentRound()?.roundNumber || 1 }} must have an up-to-date seat distribution before generating the merit list.
+        </p>
+        <div class="table-wrapper" *ngIf="readiness()?.hostels?.length">
+          <table class="sd-table">
+            <thead>
+              <tr>
+                <th>Hostel</th>
+                <th>Gender</th>
+                <th>Status</th>
+                <th>Applicants (Then vs Now)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let h of readiness()?.hostels">
+                <td class="bold">{{ h.name }}</td>
+                <td>{{ h.gender }}</td>
+                <td>
+                  <span
+                    class="badge"
+                    [class.badge-green]="h.state === 'DONE'"
+                    [class.badge-amber]="h.state === 'OUTDATED'"
+                    [class.badge-red]="h.state === 'NOT_DISTRIBUTED'"
+                  >
+                    {{ h.state === 'DONE' ? 'Done' : (h.state === 'OUTDATED' ? 'Outdated' : 'Not distributed') }}
+                  </span>
+                </td>
+                <td>
+                  <ng-container *ngIf="h.state === 'NOT_DISTRIBUTED'">
+                    &mdash; vs {{ h.applicantsNow }}
+                  </ng-container>
+                  <ng-container *ngIf="h.state !== 'NOT_DISTRIBUTED'">
+                    {{ h.applicantsAtDistribution ?? 0 }} vs {{ h.applicantsNow }}
+                  </ng-container>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div modal-footer class="modal-actions">
+          <button type="button" class="btn-outline" (click)="readinessModalOpen.set(false)">Cancel</button>
+          <button type="button" class="btn-primary" (click)="goToSeatDistribution()">Go to Seat Distribution</button>
+        </div>
+      </app-modal-shell>
+
       <!-- Cycle Reset Modal -->
       <app-modal-shell
         *ngIf="resetModalOpen()"
@@ -628,10 +682,9 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
     .btn-disabled-pub { background: #e2e8f0; color: #64748b; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.45rem 0.9rem; font-weight: 700; cursor: not-allowed; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
 
-    .pdf-menu-wrap { position: relative; }
-    .pdf-dropdown { position: absolute; right: 0; top: 108%; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; box-shadow: 0 8px 20px rgba(0,0,0,0.14); min-width: 215px; z-index: 30; display: flex; flex-direction: column; overflow: hidden; }
-    .pdf-dropdown button { background: #fff; border: none; text-align: left; padding: 0.65rem 0.9rem; font-size: 0.85rem; font-weight: 600; color: #0f172a; cursor: pointer; }
-    .pdf-dropdown button:hover { background: #f0fdf4; color: #015C3A; }
+    .sd-status-line { font-size: 0.82rem; font-weight: 700; padding: 0.28rem 0.65rem; border-radius: 8px; display: inline-block; margin-top: 0.25rem; }
+    .sd-status-line.sd-ok { background: #dcfce7; color: #166534; }
+    .sd-status-line.sd-warn { background: #fee2e2; color: #991b1b; }
 
     .round-badge { padding: 0.22rem 0.7rem; border-radius: 999px; font-size: 0.76rem; font-weight: 800; background: #e2e8f0; color: #1e293b; }
     .r-status-EligibilityDone, .r-status-MeritGenerated { background: #dbeafe; color: #1e40af; }
@@ -710,7 +763,8 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 })
 export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
+  private router = inject(Router);
 
   readonly academicYear = signal('2025-2026');
   readonly rounds = signal<any[]>([]);
@@ -736,7 +790,9 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
   readonly activeTab = signal<'merit' | 'excluded' | 'fees'>('merit');
   readonly loading = signal(false);
   readonly acting = signal(false);
-  readonly pdfMenuOpen = signal(false);
+  readonly readinessLoading = signal(false);
+  readonly readinessModalOpen = signal(false);
+  readonly readiness = signal<{ ready: boolean; hostels: any[] } | null>(null);
   readonly needsSeatDistribution = signal(false);
   readonly countdownText = signal('');
   readonly confirmState = signal<{ key: 'eligibility' | 'merit' | 'allocate'; title: string; message: string } | null>(null);
@@ -765,6 +821,10 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
   });
 
   readonly canAllocate = computed(() => this.currentRound()?.status === 'MeritGenerated');
+  readonly canDownloadPdf = computed(() => {
+    const st = this.currentRound()?.status;
+    return st === 'MeritGenerated' || st === 'Allocated' || st === 'Closed';
+  });
   readonly canPublish = computed(() => {
     const st = this.currentRound()?.status;
     return st === 'Allocated' || st === 'Closed';
@@ -827,9 +887,14 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
           this.feeTracking.set(res.feeTracking || []);
           this.quotaUsage.set(res.quotaUsage || []);
           this.updateCountdown();
+          if (res.currentRound?.roundId) {
+            this.loadReadiness(res.currentRound.roundId);
+          } else {
+            this.readiness.set(null);
+          }
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to load merit & allocation data', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to load merit & allocation data');
         },
       });
   }
@@ -905,6 +970,25 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
     return 'Generate Merit List first';
   }
 
+  loadReadiness(roundId: number) {
+    this.admin.getMeritRoundReadiness(roundId).subscribe({
+      next: (res) => this.readiness.set(res),
+      error: () => {},
+    });
+  }
+
+  countReadyHostels(hostels: any[]): number {
+    return (hostels || []).filter((h) => h.state === 'DONE').length;
+  }
+
+  goToSeatDistribution() {
+    this.readinessModalOpen.set(false);
+    const rn = this.currentRound()?.roundNumber || this.selectedRoundNumber();
+    this.router.navigate(['/admin/seat-distribution'], {
+      queryParams: rn ? { roundNumber: rn } : {},
+    });
+  }
+
   promptAction(key: 'eligibility' | 'merit' | 'allocate') {
     const cr = this.currentRound();
     const rn = cr?.roundNumber || 1;
@@ -924,11 +1008,28 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
         });
       }
     } else if (key === 'merit') {
-      this.confirmState.set({
-        key,
-        title: `Generate Merit List (Round ${rn})`,
-        message: 'Rank all eligible pool applicants by CPN descending (tie-break: Rs. 100 verification time, then roll number) and compute district ranks.',
-      });
+      if (!cr?.roundId) return;
+      this.readinessLoading.set(true);
+      this.admin
+        .getMeritRoundReadiness(cr.roundId)
+        .pipe(finalize(() => this.readinessLoading.set(false)))
+        .subscribe({
+          next: (rd) => {
+            this.readiness.set(rd);
+            if (!rd.ready) {
+              this.readinessModalOpen.set(true);
+              return;
+            }
+            this.confirmState.set({
+              key,
+              title: `Generate Merit List (Round ${rn})`,
+              message: 'Rank all eligible pool applicants by CPN descending (tie-break: Rs. 100 verification time, then roll number) and compute district ranks.',
+            });
+          },
+          error: (err) => {
+            this.snack.error(err?.error?.message || 'Failed to check seat distribution readiness');
+          },
+        });
     } else {
       this.confirmState.set({
         key,
@@ -962,42 +1063,45 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
             : res?.action === 'ELIGIBILITY_CHECK'
               ? `Eligibility checked: ${res.eligible} eligible, ${res.excluded} excluded.`
               : `Merit list generated: ${res.rankedEligible} ranked.`);
-        this.snack.open(msg, 'Close', { duration: 5000 });
+        this.snack.success(msg);
         if (res?.nextRoundNumber) this.selectedRoundNumber.set(res.nextRoundNumber);
         this.loadResults();
         this.checkCompliance();
       },
       error: (err) => {
         this.confirmState.set(null);
-        if (err?.error?.code === 'DISTRIBUTE_SEATS_FIRST') {
+        if (err?.error?.code === 'SEAT_DISTRIBUTION_REQUIRED') {
+          this.readiness.set({ ready: false, hostels: err.error.hostels || [] });
+          this.readinessModalOpen.set(true);
+        } else if (err?.error?.code === 'DISTRIBUTE_SEATS_FIRST') {
           this.needsSeatDistribution.set(true);
         }
-        this.snack.open(err?.error?.message || 'Action failed', 'Close', { duration: 5000 });
+        this.snack.error(err?.error?.message || 'Action failed');
       },
     });
   }
 
-  downloadPdf(format: 'full' | 'public') {
-    this.pdfMenuOpen.set(false);
+  downloadPdf() {
     const cr = this.currentRound();
     if (!cr) return;
 
     this.acting.set(true);
     this.admin
-      .downloadMeritRoundPdf(cr.roundId, format)
+      .downloadMeritRoundPdf(cr.roundId)
       .pipe(finalize(() => this.acting.set(false)))
       .subscribe({
         next: (blob) => {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `merit-list-round-${cr.roundNumber}-${this.academicYear()}-${format}.pdf`;
+          const fileName = `merit-list-round-${cr.roundNumber}-${this.academicYear()}.pdf`;
+          a.download = fileName;
           a.click();
           URL.revokeObjectURL(url);
-          this.snack.open(`Downloaded ${format} PDF`, 'Close', { duration: 3000 });
+          this.snack.success(`Downloaded ${fileName}`);
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'PDF download failed', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'PDF download failed');
         },
       });
   }
@@ -1017,7 +1121,7 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (res) => this.publishPreview.set(res),
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to load publish preview', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to load publish preview');
         },
       });
   }
@@ -1032,11 +1136,11 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (res) => {
           this.publishPreview.set(null);
-          this.snack.open(`Round ${cr.roundNumber} published (v${res.version})`, 'Close', { duration: 4000 });
+          this.snack.error(`Round ${cr.roundNumber} published (v${res.version})`);
           this.loadResults();
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Publish failed', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Publish failed');
         },
       });
   }
@@ -1051,12 +1155,12 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (res) => {
           this.confirmUnpublishOpen.set(false);
-          this.snack.open(res?.message || 'Merit list unpublished', 'Close', { duration: 4000 });
+          this.snack.error(res?.message || 'Merit list unpublished');
           this.loadResults();
         },
         error: (err) => {
           this.confirmUnpublishOpen.set(false);
-          this.snack.open(err?.error?.message || 'Unpublish failed', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Unpublish failed');
         },
       });
   }
@@ -1077,7 +1181,7 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
         next: (res) => this.resetPreview.set(res),
         error: (err) => {
           this.resetPreview.set(null);
-          this.snack.open(err?.error?.message || 'Failed to load reset preview', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to load reset preview');
         },
       });
   }
@@ -1091,13 +1195,13 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
         next: (res) => {
           this.resetModalOpen.set(false);
           const appCount = this.resetMode === 'merit_only' ? `${res.applicationsReverted} applications back to Under Process` : `${res.applicationsDeleted} applications deleted`;
-          this.snack.open(`${appCount}, ${res.allocationsRemoved} allocations removed, ${res.bedsFreed} beds freed`, 'Close', { duration: 5000 });
+          this.snack.error(`${appCount}, ${res.allocationsRemoved} allocations removed, ${res.bedsFreed} beds freed`);
           this.selectedRoundNumber.set(1);
           this.loadResults();
           this.checkCompliance();
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Reset failed', 'Close', { duration: 5000 });
+          this.snack.error(err?.error?.message || 'Reset failed');
         },
       });
   }

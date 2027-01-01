@@ -1,25 +1,28 @@
 // student/student.routes.ts
 import { inject } from '@angular/core';
 import { CanActivateFn, Router, Routes } from '@angular/router';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../core/toast.service';
 import { catchError, map, of } from 'rxjs';
 import { ResidencyService } from './residency.service';
 
 export const residentOnlyGuard: CanActivateFn = () => {
   const residencyService = inject(ResidencyService);
   const router = inject(Router);
-  const snack = inject(MatSnackBar);
+  const snack = inject(ToastService);
 
   return residencyService.getResidencyStatus().pipe(
     map((res) => {
       if (res?.isExistingResident) {
         return true;
       }
-      snack.open('Available after you become a hostel resident.', 'OK', { duration: 3500 });
+      snack.warning('Available after you become a hostel resident.');
       return router.createUrlTree(['/student/dashboard']);
     }),
-    catchError(() => {
-      snack.open('Available after you become a hostel resident.', 'OK', { duration: 3500 });
+    catchError((err) => {
+      if (err?.status === 401) {
+        return of(router.createUrlTree(['/auth/student-login']));
+      }
+      snack.warning('Available after you become a hostel resident.');
       return of(router.createUrlTree(['/student/dashboard']));
     })
   );

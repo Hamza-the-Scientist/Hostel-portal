@@ -180,7 +180,7 @@ import { HostelSummary } from '../public.model';
               <!-- Image Banner -->
               <div 
                 class="card-image" 
-                [style.background-image]="'url(&quot;' + (hostel.mainImageUrl || 'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=1200&q=80') + '&quot;)'"
+                [style.background-image]="'url(&quot;' + (hostel.mainImageUrl || '/images/hostel-1.svg') + '&quot;)'"
               >
                 <div class="badge-overlay">
                   <span class="gender-badge" [ngClass]="hostel.gender.toLowerCase()">{{ hostel.gender }}</span>

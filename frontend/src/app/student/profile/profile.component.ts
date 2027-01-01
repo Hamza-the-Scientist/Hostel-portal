@@ -1,7 +1,7 @@
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators, AbstractControl, ValidationErrors } from '@angular/forms';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import {
   HostelFormDto,
@@ -53,7 +53,7 @@ export class ProfileComponent implements OnInit {
   private photoService = inject(StudentPhotoService);
   private journeyService = inject(StudentJourneyService);
   private fb = inject(FormBuilder);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
 
   profile = signal<StudentProfileDto | null>(null);
   loading = signal<boolean>(true);
@@ -162,7 +162,7 @@ export class ProfileComponent implements OnInit {
         error: (err) => {
           const msg = err?.error?.message || 'Failed to load profile from server.';
           this.loadError.set(msg);
-          this.snack.open(msg, 'Close', { duration: 4000 });
+          this.snack.error(msg);
         },
       });
   }
@@ -235,7 +235,7 @@ export class ProfileComponent implements OnInit {
       const msg = type === 'AdmissionChallan'
         ? 'Admission Challan must be 5 MB or smaller.'
         : `${type} must be 2 MB or smaller.`;
-      this.snack.open(msg, 'Close', { duration: 4000 });
+      this.snack.error(msg);
       return;
     }
 
@@ -252,12 +252,12 @@ export class ProfileComponent implements OnInit {
         next: (res) => {
           this.applyProfile(res.profile);
           this.journeyService.loadJourney().subscribe({ error: () => {} });
-          this.snack.open('Document uploaded successfully', '✓', { duration: 3000 });
+          this.snack.success('Document uploaded successfully');
         },
         error: (err) => {
           const msg = err?.error?.message || 'Failed to upload document.';
           this.formErrorBanner.set(msg);
-          this.snack.open(msg, 'Close', { duration: 4500 });
+          this.snack.error(msg);
         },
       });
   }
@@ -319,7 +319,7 @@ export class ProfileComponent implements OnInit {
           isPdf: doc.mimeType === 'application/pdf',
         });
       },
-      error: () => this.snack.open('Unable to open document preview.', 'Close', { duration: 3000 }),
+      error: () => this.snack.error('Unable to open document preview.'),
     });
   }
 
@@ -341,12 +341,12 @@ export class ProfileComponent implements OnInit {
         next: (updated) => {
           this.applyProfile(updated);
           this.journeyService.loadJourney().subscribe({ error: () => {} });
-          this.snack.open('Draft saved successfully', '✓', { duration: 3000 });
+          this.snack.success('Draft saved successfully');
         },
         error: (err) => {
           const msg = err?.error?.message || 'Failed to save draft.';
           this.formErrorBanner.set(msg);
-          this.snack.open(msg, 'Close', { duration: 4500 });
+          this.snack.error(msg);
         },
       });
   }
@@ -384,7 +384,7 @@ export class ProfileComponent implements OnInit {
     if (clientMissing.length > 0) {
       this.submitMissingList.set(clientMissing);
       this.formErrorBanner.set('Please complete all missing required items before submitting.');
-      this.snack.open('Form is incomplete. Please review missing items.', 'Close', { duration: 4000 });
+      this.snack.error('Form is incomplete. Please review missing items.');
       return;
     }
 
@@ -397,14 +397,14 @@ export class ProfileComponent implements OnInit {
           this.applyProfile(updated);
           this.submitMissingList.set([]);
           this.journeyService.loadJourney().subscribe({ error: () => {} });
-          this.snack.open('Hostel Application Form (SUH-1) submitted successfully!', '✓', { duration: 4000 });
+          this.snack.success('Hostel Application Form (SUH-1) submitted successfully!');
         },
         error: (err) => {
           const msg = err?.error?.message || 'Failed to submit form.';
           const missing = err?.error?.missing;
           if (Array.isArray(missing)) this.submitMissingList.set(missing);
           this.formErrorBanner.set(msg);
-          this.snack.open(msg, 'Close', { duration: 5000 });
+          this.snack.error(msg);
         },
       });
   }

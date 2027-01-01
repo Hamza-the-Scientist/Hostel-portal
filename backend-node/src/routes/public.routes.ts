@@ -6,6 +6,9 @@ import { Resident } from '../entities/Resident';
 import { StudentDocument } from '../entities/StudentDocument';
 import { PublishedMeritService } from '../services/published-merit.service';
 import { UPLOAD_ROOT } from '../services/student-documents.service';
+import { AdminService } from '../services/admin.service';
+
+const adminService = new AdminService();
 
 const router = Router();
 
@@ -148,6 +151,15 @@ router.get('/merit-lists/:roundNumber', meritRateLimit, async (req: Request, res
         q: typeof req.query.q === 'string' ? req.query.q : undefined,
       })
     );
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/homepage', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await adminService.getPublicHomepage());
   } catch (err) {
     next(err);
   }

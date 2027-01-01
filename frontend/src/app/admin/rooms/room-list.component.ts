@@ -6,7 +6,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import {
@@ -959,7 +959,7 @@ export class RoomListComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private dialog = inject(MatDialog);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
 
   level = signal<1 | 2>(1);
   loading = signal(false);
@@ -1210,7 +1210,7 @@ export class RoomListComponent implements OnInit {
       .pipe(finalize(() => this.savingRoom.set(false)))
       .subscribe({
         next: (updated) => {
-          this.snack.open('Room updated successfully', '✓', { duration: 3000 });
+          this.snack.success('Room updated successfully');
           this.closeEditRoom();
           if (this.roomDetailOpen() && this.roomDetail()?.roomId === target.roomId) {
             this.roomDetail.set(updated);
@@ -1221,7 +1221,7 @@ export class RoomListComponent implements OnInit {
         error: (err) => {
           const msg = err?.error?.message || 'Failed to update room.';
           this.editRoomError.set(msg);
-          this.snack.open(msg, 'Close', { duration: 4000 });
+          this.snack.error(msg);
         },
       });
   }
@@ -1239,7 +1239,7 @@ export class RoomListComponent implements OnInit {
       .pipe(finalize(() => this.savingRoom.set(false)))
       .subscribe({
         next: () => {
-          this.snack.open('Room deactivated successfully', '✓', { duration: 3000 });
+          this.snack.success('Room deactivated successfully');
           this.deleteRoomTarget.set(null);
           this.closeEditRoom();
           if (this.roomDetailOpen() && this.roomDetail()?.roomId === target.roomId) {
@@ -1250,7 +1250,7 @@ export class RoomListComponent implements OnInit {
         },
         error: (err) => {
           const msg = err?.error?.message || 'Failed to remove room.';
-          this.snack.open(msg, 'Close', { duration: 4000 });
+          this.snack.error(msg);
         },
       });
   }

@@ -358,6 +358,8 @@ async function main() {
     const simRepo = AppDataSource.getRepository(SimulatedUniversityRecord);
     let sim = await simRepo.findOne({ where: { cnic: p.cnic } });
     if (!sim) sim = await simRepo.findOne({ where: { rollNumber: p.rollNumber } });
+    const bgOptions = ['A+', 'B+', 'O+', 'AB+', 'O-', 'A-', 'B-', null];
+    const seedBg = bgOptions[(Number(p.cnic.slice(-2)) || 0) % bgOptions.length];
     if (!sim) {
       sim = simRepo.create({
         fullName: `${p.firstName} ${p.lastName}`,
@@ -376,6 +378,7 @@ async function main() {
         gender: p.gender,
         academicYear: String(p.academicYear),
         admissionCategory: p.admissionCategory,
+        bloodGroup: seedBg,
       });
     } else {
       sim.fullName = `${p.firstName} ${p.lastName}`;
@@ -388,6 +391,7 @@ async function main() {
       sim.gender = p.gender;
       sim.academicYear = String(p.academicYear);
       sim.admissionCategory = p.admissionCategory;
+      if (!sim.bloodGroup && seedBg) sim.bloodGroup = seedBg;
     }
     await simRepo.save(sim);
 

@@ -6,7 +6,7 @@ import { ResidencyService, StudentResidencyDto } from '../residency.service';
 import { StudentProfileService } from '../student-profile.service';
 import { StudentJourneyService } from '../student-journey.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 
 @Component({
   selector: 'app-student-layout',
@@ -20,7 +20,7 @@ export class LayoutComponent {
   private residencyService = inject(ResidencyService);
   private profileService = inject(StudentProfileService);
   private journeyService = inject(StudentJourneyService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private router = inject(Router);
 
   readonly journey = this.journeyService.journey;
@@ -81,7 +81,7 @@ export class LayoutComponent {
   onLockedClick(event: Event, reason: string | null | undefined) {
     event.preventDefault();
     event.stopPropagation();
-    this.snack.open(reason || 'This section is currently locked.', 'OK', { duration: 3500 });
+    this.snack.warning(reason || 'This section is currently locked.');
   }
 
   toggleSidebar(): void {

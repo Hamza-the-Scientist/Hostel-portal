@@ -1,26 +1,10 @@
 import PDFDocument from 'pdfkit';
 import { AppDataSource } from '../config/database';
-import { AdminSettings } from '../entities/AdminSettings';
 import { Allocation } from '../entities/Allocation';
 import { AllocationRound } from '../entities/AllocationRound';
 import { Application } from '../entities/Application';
 import { Hostel } from '../entities/Hostel';
 import { MeritResult } from '../entities/MeritResult';
-
-export type MeritPdfFormat = 'full' | 'public';
-
-function maskCnic(rawCnic: string | null | undefined, maskPattern?: string | null): string {
-  const digits = String(rawCnic || '').replace(/\D/g, '');
-  if (digits.length !== 13) return rawCnic || '—';
-  // Default / standard Sindh mask: 41301-****567-1
-  const p1 = digits.slice(0, 5);
-  const p2Last3 = digits.slice(9, 12);
-  const p3 = digits.slice(12, 13);
-  if (maskPattern && maskPattern.includes('***')) {
-    return `${p1}-****${p2Last3}-${p3}`;
-  }
-  return `${p1}-****${p2Last3}-${p3}`;
-}
 
 function formatCnicDashes(rawCnic: string | null | undefined): string {
   const d = String(rawCnic || '').replace(/\D/g, '');
@@ -37,7 +21,6 @@ interface ColDef {
 export class MeritPdfService {
   static async generatePdf(
     roundId: number,
-    format: MeritPdfFormat,
     adminName: string
   ): Promise<{ buffer: Buffer; filename: string }> {
     const round = await AppDataSource.getRepository(AllocationRound).findOne({
@@ -47,8 +30,7 @@ export class MeritPdfService {
       throw { status: 404, message: 'Allocation round not found.' };
     }
 
-    const [settings, merits, apps, allocs, hostels] = await Promise.all([
-      AppDataSource.getRepository(AdminSettings).findOne({ where: {} }),
+    const [merits, apps, allocs, hostels] = await Promise.all([
       AppDataSource.getRepository(MeritResult).find({
         where: { academicYear: round.academicYear, roundNumber: round.roundNumber },
       }),
@@ -80,7 +62,6 @@ export class MeritPdfService {
     const appById = new Map(apps.map((a) => [a.applicationId, a]));
     const allocByAppId = new Map(allocs.map((al) => [al.applicationId, al]));
     const hostelNameMap = new Map(hostels.map((h) => [h.hostelId, h.name]));
-    const cnicMask = (settings as any)?.cnicMaskFormat || 'XXXXX-****XXX-X';
 
     // Build unified row objects
     const allRows = merits.map((mr) => {
@@ -100,7 +81,6 @@ export class MeritPdfService {
         name: `${st?.user?.firstName || ''} ${st?.user?.lastName || ''}`.trim() || 'Student',
         rollNo: st?.registrationNumber || '—',
         cnic: formatCnicDashes(st?.cnic),
-        maskedCnic: maskCnic(st?.cnic, cnicMask),
         department: st?.universityRecord?.department?.name || '—',
         district: st?.district?.name || '—',
         category: (st as any)?.admissionCategory || 'Merit',
@@ -141,11 +121,7 @@ export class MeritPdfService {
       doc.save();
       doc.rect(30, 24, 782, 42).fill('#015C3A');
       doc.fillColor('#D4AF37').font('Helvetica-Bold').fontSize(13).text('UNIVERSITY OF SINDH — DORMITORY PORTAL', 40, 31);
-      doc.fillColor('#FFFFFF').font('Helvetica').fontSize(9).text(
-        `${title}  (${format === 'public' ? 'Public Notice' : 'Full Admin Copy'})`,
-        40,
-        49
-      );
+      doc.fillColor('#FFFFFF').font('Helvetica').fontSize(9).text(title, 40, 49);
       doc.restore();
     };
 
@@ -172,34 +148,7 @@ export class MeritPdfService {
     drawPageBanner();
     let y = 76;
 
-    if (format === 'public') {
-      const cols: ColDef[] = [
-        { label: 'Sr', x: 30, w: 45 },
-        { label: 'CNIC', x: 75, w: 155 },
-        { label: 'Department', x: 230, w: 185 },
-        { label: 'Hostel', x: 415, w: 185 },
-        { label: 'Room', x: 600, w: 100 },
-        { label: 'Status', x: 700, w: 112 },
-      ];
-      y = drawTableHead(cols, y);
-      const pubRows = [...allocatedRows, ...waitlistedRows];
-      if (pubRows.length === 0) {
-        doc.fillColor('#475569').font('Helvetica').fontSize(9).text('No records in this round yet.', 36, y + 10);
-      } else {
-        pubRows.forEach((r, idx) => {
-          y = checkPage(y, 18, cols);
-          if (idx % 2 === 1) doc.rect(30, y, 782, 17).fill('#F8FAFC');
-          doc.fillColor('#0F172A').font('Helvetica').fontSize(7.8);
-          doc.text(String(idx + 1), 33, y + 4, { width: 39 });
-          doc.text(r.cnic, 78, y + 4, { width: 149 });
-          doc.text(r.department, 233, y + 4, { width: 179, ellipsis: true });
-          doc.text(r.hostel, 418, y + 4, { width: 179, ellipsis: true });
-          doc.text(r.roomOnly, 603, y + 4, { width: 94 });
-          doc.text(r.status, 703, y + 4, { width: 106, ellipsis: true });
-          y += 17;
-        });
-      }
-    } else {
+    {
       const fullCols: ColDef[] = [
         { label: 'Sr', x: 30, w: 26 },
         { label: 'Rank', x: 56, w: 34 },
@@ -347,7 +296,7 @@ export class MeritPdfService {
       doc.on('error', reject);
     });
 
-    const filename = `merit-list-round-${round.roundNumber}-${round.academicYear}-${format}.pdf`;
+    const filename = `merit-list-round-${round.roundNumber}-${round.academicYear}.pdf`;
     return { buffer, filename };
   }
 }

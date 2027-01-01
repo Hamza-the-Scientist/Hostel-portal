@@ -2,7 +2,7 @@ import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { JourneyResponseDto, StudentJourneyService } from '../student-journey.service';
 import { StudentProfileDto, StudentProfileService } from '../student-profile.service';
@@ -221,7 +221,7 @@ import { StudentAvatarComponent } from '../../shared/student-avatar/student-avat
 export class ApplicationWizardComponent implements OnInit, OnDestroy {
   private journeyService = inject(StudentJourneyService);
   private profileService = inject(StudentProfileService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
 
   readonly loading = signal(true);
   readonly errorMessage = signal<string | null>(null);
@@ -280,10 +280,10 @@ export class ApplicationWizardComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (j) => {
           this.journey.set(j);
-          this.snack.open('Application submitted. Please confirm your details.', 'Close', { duration: 4000 });
+          this.snack.error('Application submitted. Please confirm your details.');
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Submission failed', 'Close', { duration: 5000 });
+          this.snack.error(err?.error?.message || 'Submission failed');
         },
       });
   }
@@ -296,10 +296,10 @@ export class ApplicationWizardComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (j) => {
           this.journey.set(j);
-          this.snack.open('Details confirmed and Rs. 100 challan issued.', 'Close', { duration: 4000 });
+          this.snack.error('Details confirmed and Rs. 100 challan issued.');
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Confirmation failed', 'Close', { duration: 5000 });
+          this.snack.error(err?.error?.message || 'Confirmation failed');
         },
       });
   }

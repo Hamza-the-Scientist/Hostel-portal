@@ -2,7 +2,7 @@ import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { StudentJourneyService } from '../student-journey.service';
@@ -260,7 +260,7 @@ export interface StudentChallansResponseDto {
 })
 export class ChallansViewComponent implements OnInit, OnDestroy {
   private http = inject(HttpClient);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   readonly journeyService = inject(StudentJourneyService);
   private base = `${environment.apiBaseUrl}/students/challans`;
 
@@ -369,7 +369,9 @@ export class ChallansViewComponent implements OnInit, OnDestroy {
   }
 
   downloadPdf(challan: StudentChallanItemDto, kind: 'pdf' | 'receipt') {
+    const fileName = `${kind === 'receipt' ? 'Receipt-' : ''}${challan.challanNumber}.pdf`;
     this.downloadingId.set(challan.challanId);
+    this.snack.info('Download started...');
     this.http
       .get(`${this.base}/${challan.challanId}/${kind}`, { responseType: 'blob' })
       .pipe(finalize(() => this.downloadingId.set(null)))
@@ -378,12 +380,13 @@ export class ChallansViewComponent implements OnInit, OnDestroy {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `${kind === 'receipt' ? 'Receipt-' : ''}${challan.challanNumber}.pdf`;
+          a.download = fileName;
           a.click();
           URL.revokeObjectURL(url);
+          this.snack.success(`Downloaded ${fileName}`);
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to download PDF.', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to download PDF.');
         },
       });
   }
@@ -392,15 +395,15 @@ export class ChallansViewComponent implements OnInit, OnDestroy {
     const st = this.formState[challan.challanId];
     const txRef = (st?.transactionRef || '').trim();
     if (!/^[A-Za-z0-9]{6,30}$/.test(txRef)) {
-      this.snack.open('Transaction ID must be 6 to 30 alphanumeric characters.', 'Close', { duration: 3500 });
+      this.snack.error('Transaction ID must be 6 to 30 alphanumeric characters.');
       return;
     }
     if (!st?.depositDate) {
-      this.snack.open('Please select the deposit date.', 'Close', { duration: 3500 });
+      this.snack.error('Please select the deposit date.');
       return;
     }
     if (!st?.file) {
-      this.snack.open('Please select a deposit slip file (JPG, PNG, or PDF).', 'Close', { duration: 3500 });
+      this.snack.error('Please select a deposit slip file (JPG, PNG, or PDF).');
       return;
     }
 
@@ -415,12 +418,12 @@ export class ChallansViewComponent implements OnInit, OnDestroy {
       .pipe(finalize(() => this.submittingId.set(null)))
       .subscribe({
         next: () => {
-          this.snack.open('Deposit slip submitted for verification.', '✓', { duration: 3500 });
+          this.snack.success('Deposit slip submitted for verification.');
           this.loadChallans();
           this.journeyService.loadJourney().subscribe({ error: () => {} });
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to submit deposit slip.', 'Close', { duration: 4500 });
+          this.snack.error(err?.error?.message || 'Failed to submit deposit slip.');
         },
       });
   }

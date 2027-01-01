@@ -29,6 +29,16 @@ import { AcademicYear } from '../entities/AcademicYear';
 import { User } from '../entities/User';
 import { StudentHostelForm } from '../entities/StudentHostelForm';
 import { StudentDocument, StudentDocumentType } from '../entities/StudentDocument';
+import { StudentProfile } from '../entities/StudentProfile';
+import { HomeSlide } from '../entities/HomeSlide';
+import { UPLOAD_ROOT } from './student-documents.service';
+import {
+  computeValidUptoLabel,
+  formatCategoryDisplay,
+  formatResidentCardNumber,
+  generateQrDataUrl,
+  generateResidentCardPdfBuffer,
+} from './resident-card-pdf.service';
 import {
   ChallanPaymentWorkflow,
   ManualVerificationProvider,
@@ -88,8 +98,9 @@ const naturalCompare = (a: string, b: string) =>
 
 /** Application statuses that are NOT pending. Everything else counts as pending. */
 const COMPLETED_APPLICATION_STATUSES: string[] = TERMINAL_NON_PENDING_STATUSES;
-/** Complaint statuses treated as "open" (needs action). */
-const OPEN_COMPLAINT_STATUSES = ['Open', 'Submitted'];
+/** Complaint statuses treated as pending/open (needs action). */
+const OPEN_COMPLAINT_STATUSES = ['Submitted', 'Under Review', 'Open'];
+const PENDING_ROOM_CHANGE_STATUSES = ['Submitted', 'Under Review', 'Pending'];
 
 export class AdminService {
   private studentRepo = AppDataSource.getRepository(Student);
@@ -261,8 +272,8 @@ export class AdminService {
     // 6. pendingPayments: same query builder as GET /admin/payments?status=pending
     const pendingPayments = await this.buildPaymentsQuery('pending').getCount();
 
-    // 7. roomChangeRequests: same query builder as GET /admin/room-changes (all requests)
-    const roomChangeRequests = await this.buildRoomChangesQuery().getCount();
+    // 7. roomChangeRequests: same query builder as GET /admin/room-changes?status=pending
+    const roomChangeRequests = await this.buildRoomChangesQuery('pending').getCount();
 
     // 8. openComplaints: same query builder as GET /admin/complaints?status=open
     const openComplaints = await this.buildComplaintsQuery('open').getCount();
@@ -2513,7 +2524,9 @@ export class AdminService {
       .orderBy('rcr.createdAt', 'DESC');
 
     const st = (status || '').trim().toLowerCase();
-    if (st && st !== 'all') {
+    if (st === 'pending' || st === 'open') {
+      qb.andWhere('rcr.status IN (:...pendingRcrStatuses)', { pendingRcrStatuses: PENDING_ROOM_CHANGE_STATUSES });
+    } else if (st && st !== 'all') {
       qb.andWhere('LOWER(rcr.status) = :rcrStatus', { rcrStatus: st });
     }
     return qb;
@@ -2521,26 +2534,180 @@ export class AdminService {
 
   async getRoomChangeRequests(status?: string) {
     const rows = await this.buildRoomChangesQuery(status).getMany();
+    const studentIds = rows.map((r: any) => r.resident?.allocation?.studentId).filter((x: any) => Boolean(x));
+    const photoMap = await this.getStudentMetaMap(studentIds);
     return rows.map((r: any) => {
       const a = r.resident?.allocation;
+      const sid = a?.studentId ?? null;
+      const photo = sid ? photoMap.get(sid) : undefined;
       const curRoom = a?.bed?.room;
       const req = r.requestedRoom;
       return {
         requestId: r.requestId,
         residentId: r.residentId,
-        studentId: a?.studentId ?? null,
+        studentId: sid,
         studentName: `${a?.student?.user?.firstName || ''} ${a?.student?.user?.lastName || ''}`.trim(),
         rollNumber: a?.student?.registrationNumber || '',
+        gender: a?.student?.gender || null,
+        hasPhoto: photo?.hasPhoto ?? false,
+        photoVersion: photo?.photoVersion ?? null,
         currentHostel: curRoom?.floor?.block?.hostel?.name || null,
         currentRoom: curRoom?.roomNumber || null,
         currentBed: a?.bed?.bedLabel || null,
         requestedHostel: req?.floor?.block?.hostel?.name || null,
         requestedRoom: req?.roomNumber || null,
+        newBedId: r.newBedId ?? null,
         reason: r.reason,
+        adminNote: r.adminNote ?? null,
+        statusHistory: r.statusHistory ?? [],
         status: r.status,
         createdAt: r.createdAt,
       };
     });
+  }
+
+  async getAvailableBedsForResident(residentId: number) {
+    const resident = await this.residentRepo.findOne({
+      where: { residentId },
+      relations: ['allocation', 'allocation.student'],
+    });
+    const gender = resident?.allocation?.student?.gender;
+    if (!resident || !gender) {
+      throw { status: 404, message: 'Resident or gender not found.' };
+    }
+
+    const beds = await this.bedRepo
+      .createQueryBuilder('b')
+      .innerJoinAndSelect('b.room', 'r')
+      .innerJoinAndSelect('r.floor', 'f')
+      .innerJoinAndSelect('f.block', 'bl')
+      .innerJoinAndSelect('bl.hostel', 'h')
+      .where("b.status = 'Available'")
+      .andWhere('b.isActive = 1 AND b.isDeleted = 0')
+      .andWhere('r.isActive = 1 AND r.isDeleted = 0')
+      .andWhere('h.isActive = 1 AND h.isDeleted = 0')
+      .andWhere('LOWER(h.gender) = :gender', { gender: gender.toLowerCase() })
+      .orderBy('h.name', 'ASC')
+      .addOrderBy('r.roomNumber', 'ASC')
+      .addOrderBy('b.bedLabel', 'ASC')
+      .getMany();
+
+    return beds.map((b) => ({
+      bedId: b.bedId,
+      bedLabel: b.bedLabel,
+      roomNumber: b.room?.roomNumber || '',
+      blockName: b.room?.floor?.block?.blockName || '',
+      hostelName: b.room?.floor?.block?.hostel?.name || '',
+    }));
+  }
+
+  async updateRoomChangeStatus(
+    requestId: number,
+    payload: { status?: string; note?: string; newBedId?: number },
+    actor: AdminActor
+  ) {
+    const ALLOWED: Record<string, string[]> = {
+      Submitted: ['Under Review', 'In Progress', 'Approved', 'Rejected'],
+      Pending: ['Under Review', 'In Progress', 'Approved', 'Rejected'],
+      'Under Review': ['In Progress', 'Approved', 'Rejected'],
+      'In Progress': ['Approved', 'Rejected'],
+    };
+
+    const nextStatus = (payload.status || '').trim();
+    const note = (payload.note || '').trim() || null;
+    const adminName = await this.getActorDisplayName(actor);
+
+    const updated = await AppDataSource.transaction(async (manager) => {
+      const rcrRepo = manager.getRepository(RoomChangeRequest);
+      const resRepo = manager.getRepository(Resident);
+      const allocRepo = manager.getRepository(Allocation);
+      const bedRepo = manager.getRepository(Bed);
+      const auditRepo = manager.getRepository(AuditLog);
+      const notifRepo = manager.getRepository(Notification);
+
+      const reqRow = await rcrRepo.findOne({ where: { requestId } });
+      if (!reqRow) throw { status: 404, message: 'Room change request not found.' };
+
+      const allowedNext = ALLOWED[reqRow.status] || [];
+      if (!allowedNext.includes(nextStatus)) {
+        throw { status: 400, message: `Invalid status transition from "${reqRow.status}" to "${nextStatus}".` };
+      }
+
+      if (nextStatus === 'Rejected' && !note) {
+        throw { status: 400, message: 'A rejection reason is required.' };
+      }
+
+      const resident = await resRepo.findOne({
+        where: { residentId: reqRow.residentId },
+        relations: ['allocation', 'allocation.student'],
+      });
+      if (!resident || !resident.allocation) {
+        throw { status: 404, message: 'Resident allocation not found.' };
+      }
+
+      const alloc = resident.allocation;
+      const oldStatus = reqRow.status;
+
+      if (nextStatus === 'Approved') {
+        const newBedId = Number(payload.newBedId);
+        if (!newBedId || isNaN(newBedId)) {
+          throw { status: 400, message: 'Selecting an available bed is required to approve a room change.' };
+        }
+        const newBed = await bedRepo.findOne({
+          where: { bedId: newBedId },
+          relations: ['room', 'room.floor', 'room.floor.block', 'room.floor.block.hostel'],
+        });
+        if (!newBed || !newBed.isActive || newBed.isDeleted || newBed.status !== 'Available') {
+          throw { status: 400, message: 'Selected bed is not available.' };
+        }
+        const hostelGender = newBed.room?.floor?.block?.hostel?.gender || '';
+        const stuGender = alloc.student?.gender || '';
+        if (hostelGender.toLowerCase() !== stuGender.toLowerCase()) {
+          throw { status: 400, message: 'Selected bed must belong to a hostel of the same gender.' };
+        }
+
+        const oldBedId = alloc.bedId;
+        await bedRepo.update({ bedId: oldBedId }, { status: 'Available' });
+        await bedRepo.update({ bedId: newBedId }, { status: 'Occupied' });
+        alloc.bedId = newBedId;
+        await allocRepo.save(alloc);
+        reqRow.newBedId = newBedId;
+      }
+
+      const hist = Array.isArray(reqRow.statusHistory) ? [...reqRow.statusHistory] : [];
+      hist.push({ from: oldStatus, to: nextStatus, note, by: adminName, at: new Date().toISOString() });
+      reqRow.status = nextStatus;
+      reqRow.adminNote = note ?? reqRow.adminNote;
+      reqRow.statusHistory = hist;
+      await rcrRepo.save(reqRow);
+
+      await auditRepo.save(
+        auditRepo.create({
+          tableName: 'RoomChangeRequests',
+          recordId: String(reqRow.requestId),
+          action: 'UPDATE',
+          oldValues: { status: oldStatus },
+          newValues: { status: nextStatus, note, newBedId: reqRow.newBedId },
+          performedByUserId: actor.userId,
+          ipAddress: actor.ipAddress || null,
+        })
+      );
+
+      if (alloc.student?.userId) {
+        await notifRepo.save(
+          notifRepo.create({
+            userId: alloc.student.userId,
+            title: `Room Change Request: ${nextStatus}`,
+            message: note ? `Status updated to ${nextStatus}. Note: ${note}` : `Your room change request is now ${nextStatus}.`,
+            isRead: false,
+          })
+        );
+      }
+
+      return reqRow;
+    });
+
+    return updated;
   }
 
   // ── Complaints ──────────────────────────────────────────────────────────────
@@ -2561,7 +2728,7 @@ export class AdminService {
       .orderBy('complaint.createdAt', 'DESC');
 
     const st = (status || '').trim().toLowerCase();
-    if (st === 'open') {
+    if (st === 'open' || st === 'pending') {
       qb.andWhere('complaint.status IN (:...openStatuses)', { openStatuses: OPEN_COMPLAINT_STATUSES });
     } else if (st && st !== 'all') {
       qb.andWhere('LOWER(complaint.status) = :complaintStatus', { complaintStatus: st });
@@ -2571,23 +2738,238 @@ export class AdminService {
 
   async getComplaints(status?: string) {
     const rows = await this.buildComplaintsQuery(status).getMany();
+    const studentIds = rows.map((c: any) => c.resident?.allocation?.studentId).filter((x: any) => Boolean(x));
+    const photoMap = await this.getStudentMetaMap(studentIds);
     return rows.map((c: any) => {
       const a = c.resident?.allocation;
+      const sid = a?.studentId ?? null;
+      const photo = sid ? photoMap.get(sid) : undefined;
       const room = a?.bed?.room;
       return {
         complaintId: c.complaintId,
         residentId: c.residentId,
-        studentId: a?.studentId ?? null,
+        studentId: sid,
         studentName: `${a?.student?.user?.firstName || ''} ${a?.student?.user?.lastName || ''}`.trim(),
         rollNumber: a?.student?.registrationNumber || '',
+        hasPhoto: photo?.hasPhoto ?? false,
+        photoVersion: photo?.photoVersion ?? null,
         hostel: room?.floor?.block?.hostel?.name || null,
         room: room?.roomNumber || null,
         category: c.category,
         description: c.description,
         status: c.status,
+        adminNote: c.adminNote ?? null,
+        statusHistory: c.statusHistory ?? [],
+        hasAttachment: Boolean(c.attachmentStoredName),
         createdAt: c.createdAt,
       };
     });
+  }
+
+  async updateComplaintStatus(
+    complaintId: number,
+    payload: { status?: string; note?: string },
+    actor: AdminActor
+  ) {
+    const ALLOWED: Record<string, string[]> = {
+      Submitted: ['Under Review', 'In Progress', 'Completed', 'Rejected'],
+      Open: ['Under Review', 'In Progress', 'Completed', 'Rejected'],
+      'Under Review': ['In Progress', 'Completed', 'Rejected'],
+      'In Progress': ['Completed', 'Rejected'],
+    };
+
+    const nextStatus = (payload.status || '').trim();
+    const note = (payload.note || '').trim() || null;
+    const adminName = await this.getActorDisplayName(actor);
+
+    return AppDataSource.transaction(async (manager) => {
+      const cmpRepo = manager.getRepository(Complaint);
+      const resRepo = manager.getRepository(Resident);
+      const auditRepo = manager.getRepository(AuditLog);
+      const notifRepo = manager.getRepository(Notification);
+
+      const cmp = await cmpRepo.findOne({ where: { complaintId, isDeleted: false } });
+      if (!cmp) throw { status: 404, message: 'Complaint not found.' };
+
+      const allowedNext = ALLOWED[cmp.status] || [];
+      if (!allowedNext.includes(nextStatus)) {
+        throw { status: 400, message: `Invalid status transition from "${cmp.status}" to "${nextStatus}".` };
+      }
+
+      if ((nextStatus === 'Completed' || nextStatus === 'Rejected') && !note) {
+        throw { status: 400, message: `A resolution note is required when marking a complaint ${nextStatus}.` };
+      }
+
+      const oldStatus = cmp.status;
+      const hist = Array.isArray(cmp.statusHistory) ? [...cmp.statusHistory] : [];
+      hist.push({ from: oldStatus, to: nextStatus, note, by: adminName, at: new Date().toISOString() });
+      cmp.status = nextStatus;
+      cmp.adminNote = note ?? cmp.adminNote;
+      cmp.statusHistory = hist;
+      await cmpRepo.save(cmp);
+
+      await auditRepo.save(
+        auditRepo.create({
+          tableName: 'Complaints',
+          recordId: String(cmp.complaintId),
+          action: 'UPDATE',
+          oldValues: { status: oldStatus },
+          newValues: { status: nextStatus, note },
+          performedByUserId: actor.userId,
+          ipAddress: actor.ipAddress || null,
+        })
+      );
+
+      const resident = await resRepo.findOne({
+        where: { residentId: cmp.residentId },
+        relations: ['allocation', 'allocation.student'],
+      });
+      if (resident?.allocation?.student?.userId) {
+        await notifRepo.save(
+          notifRepo.create({
+            userId: resident.allocation.student.userId,
+            title: `Complaint Update: ${nextStatus}`,
+            message: note ? `Your complaint is now ${nextStatus}. Note: ${note}` : `Your complaint status changed to ${nextStatus}.`,
+            isRead: false,
+          })
+        );
+      }
+
+      return cmp;
+    });
+  }
+
+  async streamComplaintAttachment(complaintId: number, res: Response) {
+    const cmp = await this.complaintRepo.findOne({ where: { complaintId, isDeleted: false } });
+    if (!cmp || !cmp.attachmentStoredName) {
+      throw { status: 404, message: 'Complaint attachment not found.' };
+    }
+    const filePath = path.resolve(__dirname, '..', '..', 'uploads', 'complaints', cmp.attachmentStoredName);
+    if (!fs.existsSync(filePath)) {
+      throw { status: 404, message: 'Attachment file missing on disk.' };
+    }
+    res.setHeader('Content-Type', cmp.attachmentMimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${cmp.attachmentOriginalName || cmp.attachmentStoredName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(filePath);
+  }
+
+  // ── Homepage Slides ────────────────────────────────────────────────────────
+  private static stripControlChars(s: unknown): string {
+    return String(s ?? '')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .trim();
+  }
+
+  async getAdminHomepage() {
+    const [settings, slides] = await Promise.all([
+      this.getOrCreateSettings(),
+      AppDataSource.getRepository(HomeSlide).find({ order: { sortOrder: 'ASC', slideId: 'ASC' } }),
+    ]);
+    return {
+      slideIntervalSeconds: Number(settings.slideIntervalSeconds ?? 6),
+      slides,
+    };
+  }
+
+  async getPublicHomepage() {
+    const [settings, slides] = await Promise.all([
+      this.getOrCreateSettings(),
+      AppDataSource.getRepository(HomeSlide).find({
+        where: { isActive: true },
+        order: { sortOrder: 'ASC', slideId: 'ASC' },
+      }),
+    ]);
+    return {
+      slideIntervalSeconds: Number(settings.slideIntervalSeconds ?? 6),
+      slides: slides.map((s) => ({
+        slideId: s.slideId,
+        sortOrder: s.sortOrder,
+        headline: s.headline,
+        subtext: s.subtext,
+        primaryButtonLabel: s.primaryButtonLabel,
+        secondaryButtonLabel: s.secondaryButtonLabel,
+      })),
+    };
+  }
+
+  async updateAdminHomepage(
+    body: { slideIntervalSeconds?: number; slides?: Array<Partial<HomeSlide>> },
+    actor: AdminActor
+  ) {
+    const intervalSec = Number(body?.slideIntervalSeconds ?? 6);
+    if (!Number.isInteger(intervalSec) || intervalSec < 3 || intervalSec > 15) {
+      throw { status: 400, message: 'Slide interval must be an integer between 3 and 15 seconds.' };
+    }
+
+    const rawSlides = Array.isArray(body?.slides) ? body.slides : [];
+    if (rawSlides.length < 1 || rawSlides.length > 6) {
+      throw { status: 400, message: 'Between 1 and 6 slides are required.' };
+    }
+
+    const cleaned = rawSlides.map((s, idx) => {
+      const headline = AdminService.stripControlChars(s.headline);
+      const subtext = AdminService.stripControlChars(s.subtext);
+      const pLabel = AdminService.stripControlChars(s.primaryButtonLabel) || null;
+      const sLabel = AdminService.stripControlChars(s.secondaryButtonLabel) || null;
+
+      if (!headline || headline.length > 80) {
+        throw { status: 400, message: `Slide #${idx + 1} headline is required (max 80 characters).` };
+      }
+      if (!subtext || subtext.length > 220) {
+        throw { status: 400, message: `Slide #${idx + 1} subtext is required (max 220 characters).` };
+      }
+      if (pLabel && pLabel.length > 30) {
+        throw { status: 400, message: `Slide #${idx + 1} primary button label max 30 characters.` };
+      }
+      if (sLabel && sLabel.length > 30) {
+        throw { status: 400, message: `Slide #${idx + 1} secondary button label max 30 characters.` };
+      }
+
+      return {
+        sortOrder: idx + 1,
+        headline,
+        subtext,
+        primaryButtonLabel: pLabel,
+        secondaryButtonLabel: sLabel,
+        isActive: s.isActive !== false,
+      };
+    });
+
+    if (!cleaned.some((s) => s.isActive)) {
+      throw { status: 400, message: 'At least 1 active slide must remain.' };
+    }
+
+    await AppDataSource.transaction(async (manager) => {
+      const setRepo = manager.getRepository(AdminSettings);
+      const slideRepo = manager.getRepository(HomeSlide);
+      const auditRepo = manager.getRepository(AuditLog);
+
+      const settings = await this.getOrCreateSettings();
+      const oldSlides = await slideRepo.find({ order: { sortOrder: 'ASC' } });
+
+      settings.slideIntervalSeconds = intervalSec;
+      await setRepo.save(settings);
+
+      await slideRepo.createQueryBuilder().delete().from(HomeSlide).execute();
+      for (const s of cleaned) {
+        await slideRepo.save(slideRepo.create(s));
+      }
+
+      await auditRepo.save(
+        auditRepo.create({
+          tableName: 'home_slides',
+          recordId: 'homepage',
+          action: 'UPDATE',
+          oldValues: { slideIntervalSeconds: settings.slideIntervalSeconds, count: oldSlides.length },
+          newValues: { slideIntervalSeconds: intervalSec, count: cleaned.length },
+          performedByUserId: actor.userId,
+          ipAddress: actor.ipAddress || null,
+        })
+      );
+    });
+
+    return this.getAdminHomepage();
   }
 
   // ── Announcements ────────────────────────────────────────────────────────────
@@ -2752,5 +3134,115 @@ export class AdminService {
     );
 
     return newValues;
+  }
+
+  private async buildAdminResidentCardPayload(residentId: number) {
+    const resident = await this.residentRepo
+      .createQueryBuilder('r')
+      .innerJoinAndSelect('r.allocation', 'alloc')
+      .innerJoinAndSelect('alloc.student', 'st')
+      .innerJoinAndSelect('st.user', 'u')
+      .leftJoinAndSelect('st.universityRecord', 'ur')
+      .leftJoinAndSelect('ur.department', 'dept')
+      .leftJoinAndSelect('ur.program', 'prog')
+      .innerJoinAndSelect('alloc.bed', 'bed')
+      .innerJoinAndSelect('bed.room', 'room')
+      .innerJoinAndSelect('room.floor', 'floor')
+      .innerJoinAndSelect('floor.block', 'block')
+      .innerJoinAndSelect('block.hostel', 'hostel')
+      .where('r.residentId = :rid', { rid: residentId })
+      .getOne();
+
+    if (!resident || !resident.allocation?.student) {
+      throw { status: 404, message: 'Resident not found.' };
+    }
+
+    if (!resident.cardToken) {
+      resident.cardToken = crypto.randomBytes(32).toString('hex');
+      await this.residentRepo.save(resident);
+    }
+
+    const st = resident.allocation.student;
+    const [formRow, profileRow, photoDoc, settingsRow, appRow, verifiedInfo] = await Promise.all([
+      this.hostelFormRepo.findOne({ where: { studentId: st.studentId } }),
+      AppDataSource.getRepository(StudentProfile).findOne({ where: { studentId: st.studentId } }),
+      this.studentDocRepo.findOne({ where: { studentId: st.studentId, type: 'Photo' } }),
+      this.settingsRepo.findOne({ where: {} }),
+      resident.allocation.applicationId
+        ? AppDataSource.getRepository(Application).findOne({ where: { applicationId: resident.allocation.applicationId } })
+        : Promise.resolve(null),
+      universityVerificationService.findByCnicOrRoll(st.cnic, st.registrationNumber),
+    ]);
+
+    let photoPath: string | null = null;
+    if (photoDoc && (photoDoc.mimeType === 'image/jpeg' || photoDoc.mimeType === 'image/png')) {
+      const p = path.join(UPLOAD_ROOT, String(st.studentId), photoDoc.storedName);
+      if (fs.existsSync(p)) photoPath = p;
+    }
+
+    const settingsYear = (settingsRow as any)?.academicYear || (settingsRow as any)?.academicYearLabel;
+    const session = appRow?.academicYear || settingsYear || '2025-2026';
+    const cardNumber = formatResidentCardNumber(session, resident.residentId);
+    const validUpto = computeValidUptoLabel(settingsYear || session);
+    const bed = resident.allocation.bed;
+    const room = bed?.room;
+    const block = room?.floor?.block;
+    const hostel = block?.hostel;
+    const fullName =
+      verifiedInfo?.fullName ||
+      `${st.user?.firstName || ''} ${st.user?.lastName || ''}`.trim() ||
+      'Student';
+    const yearLabel = verifiedInfo?.academicYear
+      ? `YEAR ${verifiedInfo.academicYear}`
+      : `SEM ${st.universityRecord?.semester || 1}`;
+
+    return {
+      studentId: st.studentId,
+      hasPhoto: Boolean(photoDoc),
+      photoVersion: photoDoc?.updatedAt ? photoDoc.updatedAt.getTime() : null,
+      cardData: {
+        cardNumber,
+        cardToken: resident.cardToken,
+        fullName,
+        fatherName: formRow?.fatherName || '—',
+        surname: formRow?.surname || '—',
+        bloodGroup: verifiedInfo?.bloodGroup || profileRow?.bloodGroup || '—',
+        permanentAddress: formRow?.permanentAddress || (profileRow as any)?.address || (profileRow as any)?.permanentAddress || '—',
+        category: formatCategoryDisplay(verifiedInfo?.admissionCategory),
+        cnic: st.cnic || verifiedInfo?.cnic || '',
+        rollNumber: verifiedInfo?.rollNumber || st.registrationNumber || '—',
+        department: verifiedInfo?.department || st.universityRecord?.department?.name || '—',
+        program: verifiedInfo?.academicProgram || st.universityRecord?.program?.name || '—',
+        yearLabel,
+        hostelName: hostel?.name || 'Hostel',
+        blockName: block?.blockName || '—',
+        roomNumber: room?.roomNumber || '—',
+        bedLabel: bed?.bedLabel || '—',
+        session,
+        validUpto,
+        wardenName: hostel?.warden || null,
+        wardenPhone: hostel?.wardenPhone || null,
+        photoPath,
+      },
+    };
+  }
+
+  async getResidentCardPreview(residentId: number) {
+    const built = await this.buildAdminResidentCardPayload(residentId);
+    const qrDataUrl = await generateQrDataUrl(built.cardData.cardToken);
+    const { photoPath: _omit, ...rest } = built.cardData;
+    return {
+      ...rest,
+      qrDataUrl,
+      studentId: built.studentId,
+      hasPhoto: built.hasPhoto,
+      photoVersion: built.photoVersion,
+    };
+  }
+
+  async getResidentCardPdf(residentId: number): Promise<{ buffer: Buffer; filename: string }> {
+    const built = await this.buildAdminResidentCardPayload(residentId);
+    const buffer = await generateResidentCardPdfBuffer(built.cardData);
+    return { buffer, filename: `${built.cardData.cardNumber}.pdf` };
   }
 }

@@ -45,6 +45,7 @@ import { CommonModule } from '@angular/common';
     <ng-template #innerTpl>
       <header class="sd-modal-header">
         <div class="sd-modal-title-wrap">
+          <ng-content select="[modal-header-extra]"></ng-content>
           <div *ngIf="icon" class="sd-modal-icon" aria-hidden="true">{{ icon }}</div>
           <div class="sd-modal-titles">
             <h3 class="sd-modal-title">{{ title }}</h3>

@@ -2,7 +2,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { forkJoin } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 import {
@@ -30,7 +30,7 @@ export interface UnifiedRuleRow {
 @Component({
   selector: 'app-eligibility',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatIconModule, MatSnackBarModule, ModalShellComponent],
+  imports: [CommonModule, FormsModule, MatIconModule, ModalShellComponent],
   template: `
     <div class="elig-page">
       <div class="page-header">
@@ -331,7 +331,7 @@ export interface UnifiedRuleRow {
 })
 export class EligibilityComponent implements OnInit {
   private elig = inject(EligibilityService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
 
   readonly hostels = signal<any[]>([]);
   readonly districts = signal<Array<{ districtId: number; name: string; province: string }>>([]);
@@ -532,12 +532,12 @@ export class EligibilityComponent implements OnInit {
           .pipe(finalize(() => this.acting.set(false)))
           .subscribe({
             next: () => this.afterRuleChange('District rule updated.'),
-            error: (err) => this.snack.open(err?.error?.message || 'Failed to update rule.', 'Close', { duration: 4000 }),
+            error: (err) => this.snack.error(err?.error?.message || 'Failed to update rule.'),
           });
       } else {
         const districtIds = this.ruleForm.allOther ? [null] : this.ruleForm.districtIds;
         if (districtIds.length === 0) {
-          this.snack.open('Select at least one district or "All other districts".', 'Close', { duration: 3000 });
+          this.snack.error('Select at least one district or "All other districts".');
           return;
         }
         this.acting.set(true);
@@ -552,7 +552,7 @@ export class EligibilityComponent implements OnInit {
           .pipe(finalize(() => this.acting.set(false)))
           .subscribe({
             next: () => this.afterRuleChange('District rule(s) saved.'),
-            error: (err) => this.snack.open(err?.error?.message || 'Failed to save rule.', 'Close', { duration: 4000 }),
+            error: (err) => this.snack.error(err?.error?.message || 'Failed to save rule.'),
           });
       }
     } else {
@@ -569,14 +569,14 @@ export class EligibilityComponent implements OnInit {
         .pipe(finalize(() => this.acting.set(false)))
         .subscribe({
           next: () => this.afterRuleChange('Admission category rule saved.'),
-          error: (err) => this.snack.open(err?.error?.message || 'Failed to save category rule.', 'Close', { duration: 4000 }),
+          error: (err) => this.snack.error(err?.error?.message || 'Failed to save category rule.'),
         });
     }
   }
 
   private afterRuleChange(msg: string) {
     this.ruleModal.set(null);
-    this.snack.open(msg, '✓', { duration: 2500 });
+    this.snack.success(msg);
     this.loadGlobalRules();
     if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
   }
@@ -585,7 +585,7 @@ export class EligibilityComponent implements OnInit {
     if (r.kind === 'district') {
       this.elig.updateDistrictRule(r.ruleId, { isActive: !r.isActive }).subscribe({
         next: () => this.afterRuleChange('Rule updated.'),
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to update rule.', 'Close', { duration: 3500 }),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to update rule.'),
       });
     } else if (r.rawCategory) {
       this.elig
@@ -599,7 +599,7 @@ export class EligibilityComponent implements OnInit {
         })
         .subscribe({
           next: () => this.afterRuleChange('Rule updated.'),
-          error: (err) => this.snack.open(err?.error?.message || 'Failed to update rule.', 'Close', { duration: 3500 }),
+          error: (err) => this.snack.error(err?.error?.message || 'Failed to update rule.'),
         });
     }
   }
@@ -629,11 +629,11 @@ export class EligibilityComponent implements OnInit {
       .subscribe({
         next: () => {
           this.pendingDelete.set(null);
-          this.snack.open('Rule deleted.', '✓', { duration: 2500 });
+          this.snack.success('Rule deleted.');
           this.loadGlobalRules();
           if (this.selectedHostelId()) this.onHostelChange(this.selectedHostelId()!);
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to delete rule.', 'Close', { duration: 3500 }),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to delete rule.'),
       });
   }
 
@@ -646,9 +646,9 @@ export class EligibilityComponent implements OnInit {
         next: (res) => {
           this.confirmRunCheck.set(false);
           this.runSummary.set(res);
-          this.snack.open(`Checked ${res.checked} application(s); ${res.movedToIneligible} moved to Not Eligible.`, '✓', { duration: 4000 });
+          this.snack.success(`Checked ${res.checked} application(s); ${res.movedToIneligible} moved to Not Eligible.`, { duration: 4000 });
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Eligibility check failed.', 'Close', { duration: 4000 }),
+        error: (err) => this.snack.error(err?.error?.message || 'Eligibility check failed.'),
       });
   }
 }

@@ -81,8 +81,8 @@ export class HostelService {
       if (!mainImg) {
         mainImg =
           h.gender === 'Female'
-            ? 'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=1200&q=80'
-            : 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=1200&q=80';
+            ? '/images/hostel-1.svg'
+            : '/images/hostel-2.svg';
       }
 
       const occ = occMap.get(h.hostelId) || {
@@ -140,8 +140,8 @@ export class HostelService {
     if (images.length === 0) {
       images.push(
         hostel.gender === 'Female'
-          ? 'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=1200&q=80'
-          : 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=1200&q=80'
+          ? '/images/hostel-3.svg'
+          : '/images/hostel-4.svg'
       );
     }
 

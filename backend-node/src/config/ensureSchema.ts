@@ -617,4 +617,87 @@ export async function ensureSchema(): Promise<void> {
   await ensureUniqueIndex('Students', 'UQ_Students_Cnic', 'Cnic');
   await ensureUniqueIndex('Students', 'UQ_Students_RegistrationNumber', 'RegistrationNumber');
   await ensureUniqueIndex('Users', 'UQ_Users_Email', 'Email');
+
+  // ── Complaints & RoomChangeRequests workflow columns ──────────────────────
+  const addColIfMissing = async (table: string, col: string, defSql: string) => {
+    const exists: Array<{ COLUMN_NAME: string }> = await AppDataSource.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+      [table, col]
+    );
+    if (exists.length === 0) {
+      await AppDataSource.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${col}\` ${defSql}`);
+    }
+  };
+  await addColIfMissing('Complaints', 'AdminNote', 'TEXT NULL');
+  await addColIfMissing('Complaints', 'StatusHistory', 'JSON NULL');
+  await addColIfMissing('Complaints', 'AttachmentStoredName', 'VARCHAR(255) NULL');
+  await addColIfMissing('Complaints', 'AttachmentOriginalName', 'VARCHAR(255) NULL');
+  await addColIfMissing('Complaints', 'AttachmentMimeType', 'VARCHAR(100) NULL');
+  await addColIfMissing('RoomChangeRequests', 'NewBedId', 'INT NULL');
+  await addColIfMissing('RoomChangeRequests', 'AdminNote', 'TEXT NULL');
+  await addColIfMissing('RoomChangeRequests', 'StatusHistory', 'JSON NULL');
+  await addColIfMissing('AdminSettings', 'SlideIntervalSeconds', 'INT NOT NULL DEFAULT 6');
+  await addColIfMissing('SimulatedUniversityRecords', 'BloodGroup', 'VARCHAR(10) NULL');
+
+  // ── home_slides table & initial seed ──────────────────────────────────────
+  await AppDataSource.query(`
+    CREATE TABLE IF NOT EXISTS \`home_slides\` (
+      \`SlideId\` INT NOT NULL AUTO_INCREMENT,
+      \`SortOrder\` INT NOT NULL DEFAULT 1,
+      \`Headline\` VARCHAR(80) NOT NULL,
+      \`Subtext\` VARCHAR(220) NOT NULL,
+      \`PrimaryButtonLabel\` VARCHAR(30) NULL,
+      \`SecondaryButtonLabel\` VARCHAR(30) NULL,
+      \`IsActive\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`CreatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      \`UpdatedAt\` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+      PRIMARY KEY (\`SlideId\`),
+      KEY \`IDX_home_slides_order\` (\`SortOrder\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  const existingSlides: Array<{ cnt: number }> = await AppDataSource.query(
+    `SELECT COUNT(*) AS cnt FROM \`home_slides\``
+  );
+  if (Number(existingSlides[0]?.cnt || 0) === 0) {
+    const defaults = [
+      ['Your Hostel. Your Place. Your University.', 'Apply for hostel accommodation through a transparent, merit-based digital system. Experience comfortable living at the University of Sindh.'],
+      ['Smart Living. Seamless Allotment. Campus Life.', 'Easily apply for on-campus housing through an automated, fair, and digital portal designed for students of the University of Sindh.'],
+      ['Find Your Home Away From Home.', 'Secure your hostel accommodation with a fast, merit-driven online process and step into an engaging, supportive campus community.'],
+      ['Effortless Allotment. Guaranteed Fairness.', 'A unified digital platform ensuring seamless, merit-based hostel reservations and safe, comfortable living across all university blocks.'],
+      ['Your Room. Your Community. Simplified.', 'Eliminate paperwork with our automated allotment system connecting you to secure, modern student housing in just a few clicks.'],
+    ];
+    for (let i = 0; i < defaults.length; i++) {
+      await AppDataSource.query(
+        `INSERT INTO \`home_slides\` (\`SortOrder\`, \`Headline\`, \`Subtext\`, \`PrimaryButtonLabel\`, \`SecondaryButtonLabel\`, \`IsActive\`) VALUES (?, ?, ?, ?, ?, 1)`,
+        [i + 1, defaults[i][0], defaults[i][1], 'Apply for Hostel', 'Explore Hostels']
+      );
+    }
+  }
+
+  // ── PoolSignature on hostel_distribution_runs & performance indexes ─────────
+  await addColIfMissing('hostel_distribution_runs', 'PoolSignature', 'VARCHAR(64) NULL');
+
+  const ensureIndex = async (table: string, indexName: string, colsSql: string) => {
+    const exists: Array<{ INDEX_NAME: string }> = await AppDataSource.query(
+      `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+      [table, indexName]
+    );
+    if (exists.length === 0) {
+      try {
+        await AppDataSource.query(`CREATE INDEX \`${indexName}\` ON \`${table}\` (${colsSql})`);
+      } catch (err) {
+        console.warn(`[ensureSchema] Could not create index ${indexName} on ${table}:`, (err as any)?.message);
+      }
+    }
+  };
+
+  await ensureIndex('applications', 'IDX_applications_year_status', '`AcademicYear`, `Status`');
+  await ensureIndex('students', 'IDX_students_gender_district', '`Gender`, `DistrictId`');
+  await ensureIndex('district_rules', 'IDX_district_rules_scope_hostel', '`Scope`, `HostelId`');
+  await ensureIndex('category_rules', 'IDX_category_rules_scope_hostel', '`Scope`, `HostelId`');
+  await ensureIndex('beds', 'IDX_beds_status_room', '`Status`, `RoomId`');
+  await ensureIndex('allocations', 'IDX_allocations_active_bed', '`IsActive`, `BedId`');
+  await ensureIndex('hostel_district_quotas', 'IDX_hdq_hostel_year_round', '`HostelId`, `AcademicYear`, `RoundNumber`');
+  await ensureIndex('merit_results', 'IDX_merit_results_year_round', '`AcademicYear`, `RoundNumber`');
 }

@@ -49,8 +49,8 @@
 
   <!-- Persistent Static CTA Buttons -->
   <div class="hero-btn-group">
-    <a routerLink="/auth/register" class="btn-cta-teal">Apply for Hostel</a>
-    <a routerLink="/hostels" class="btn-cta-teal">Explore Hostels</a>
+    <a routerLink="/auth/register" class="btn-cta-teal">{{ heroSlides[currentSlideIndex]?.primaryButtonLabel || 'Apply for Hostel' }}</a>
+    <a routerLink="/hostels" class="btn-cta-teal">{{ heroSlides[currentSlideIndex]?.secondaryButtonLabel || 'Explore Hostels' }}</a>
   </div>
 </section>
 

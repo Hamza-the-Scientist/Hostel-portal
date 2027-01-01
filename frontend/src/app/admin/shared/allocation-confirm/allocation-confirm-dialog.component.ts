@@ -6,7 +6,7 @@ import { MatDatepickerModule } from '@angular/material/datepicker';
 import { MatNativeDateModule } from '@angular/material/core';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../../core/admin/admin.service';
 import { ModalShellComponent } from '../../../shared/modal-shell/modal-shell.component';
@@ -157,7 +157,7 @@ export interface AllocationConfirmDialogData {
 export class AllocationConfirmDialogComponent implements OnInit {
   private dialogRef = inject(MatDialogRef<AllocationConfirmDialogComponent>);
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
 
   readonly quickChips = [7, 14, 30];
   readonly minDate = this.startOfToday();
@@ -280,11 +280,7 @@ export class AllocationConfirmDialogComponent implements OnInit {
       .pipe(finalize(() => this.acting.set(false)))
       .subscribe({
         next: (updated) => {
-          this.snack.open(
-            `Hostel allocation ${updated.open ? 'opened' : 'closed'}.`,
-            'OK',
-            { duration: 3000 }
-          );
+          this.snack.success(`Hostel allocation ${updated.open ? 'opened' : 'closed'}.`);
           this.dialogRef.close(updated);
         },
         error: (err) => {

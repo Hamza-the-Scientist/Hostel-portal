@@ -59,6 +59,9 @@ export class SimulatedUniversityRecord {
   @Column({ name: 'DateOfBirth', type: 'date' })
   dateOfBirth!: string;
 
+  @Column({ name: 'BloodGroup', type: 'varchar', length: 10, nullable: true })
+  bloodGroup!: string | null;
+
   @Column({ name: 'ProfilePictureUrl', type: 'varchar', length: 500, nullable: true })
   profilePictureUrl!: string | null;
 

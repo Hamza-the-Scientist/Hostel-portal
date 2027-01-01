@@ -15,4 +15,9 @@ export const AppDataSource = new DataSource({
   synchronize: false,  // Set to false to use existing database schema without table recreation conflicts
   logging: false,
   charset: 'utf8mb4',
+  extra: {
+    connectionLimit: 15,
+    waitForConnections: true,
+    enableKeepAlive: true,
+  },
 });

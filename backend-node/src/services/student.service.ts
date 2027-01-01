@@ -25,7 +25,13 @@ import { transition } from './application-transition.service';
 import { AllocationEngineService } from './allocation-engine.service';
 import { Allocation } from '../entities/Allocation';
 import { generateChallanPdfBuffer, generateReceiptPdfBuffer } from './challan-pdf.service';
-import { generateResidentCardPdfBuffer } from './resident-card-pdf.service';
+import {
+  computeValidUptoLabel,
+  formatCategoryDisplay,
+  formatResidentCardNumber,
+  generateQrDataUrl,
+  generateResidentCardPdfBuffer,
+} from './resident-card-pdf.service';
 import { Hostel } from '../entities/Hostel';
 import { MeritResult } from '../entities/MeritResult';
 import { RoomChangeRequest } from '../entities/RoomChangeRequest';
@@ -1751,6 +1757,7 @@ export class StudentService {
     if (!resident || app?.status !== ApplicationStatus.ResidentActive) {
       throw {
         status: 403,
+        code: 'NOT_RESIDENT',
         message: 'Resident Card is only available once your residency is active.',
       };
     }
@@ -1760,28 +1767,48 @@ export class StudentService {
       await resRepo.save(resident);
     }
 
-    const formRow = await this.formRepo.findOne({ where: { studentId: student.studentId } });
-    const photoDoc = await this.docRepo.findOne({ where: { studentId: student.studentId, type: 'Photo' } });
+    const [formRow, profileRow, photoDoc, settingsRow] = await Promise.all([
+      this.formRepo.findOne({ where: { studentId: student.studentId } }),
+      this.profileRepo.findOne({ where: { studentId: student.studentId } }),
+      this.docRepo.findOne({ where: { studentId: student.studentId, type: 'Photo' } }),
+      AppDataSource.getRepository(AdminSettings).findOne({ where: {} }),
+    ]);
     let photoPath: string | null = null;
     if (photoDoc && (photoDoc.mimeType === 'image/jpeg' || photoDoc.mimeType === 'image/png')) {
       const p = path.join(UPLOAD_ROOT, String(student.studentId), photoDoc.storedName);
       if (fs.existsSync(p)) photoPath = p;
     }
 
-    const session = app?.academicYear || academicYear;
-    const cardNumber = `SUH-${session.slice(0, 4)}-${String(resident.residentId).padStart(5, '0')}`;
+    const settingsYear = (settingsRow as any)?.academicYear || (settingsRow as any)?.academicYearLabel;
+    const session = app?.academicYear || settingsYear || academicYear;
+    const cardNumber = formatResidentCardNumber(session, resident.residentId);
+    const validUpto = computeValidUptoLabel(settingsYear || session);
+    const hostel = resident.allocation.bed?.room?.floor?.block?.hostel;
+    const yearLabel = verifiedInfo.academicYear ? `YEAR ${verifiedInfo.academicYear}` : `SEM ${verifiedInfo.currentSemester || 1}`;
+    const simRec = await universityVerificationService.findByCnicOrRoll(student.cnic, student.registrationNumber);
 
     const pdfBuf = await generateResidentCardPdfBuffer({
       cardNumber,
       cardToken: resident.cardToken,
       fullName: verifiedInfo.fullName,
       fatherName: formRow?.fatherName || '—',
+      surname: formRow?.surname || '—',
+      bloodGroup: simRec?.bloodGroup || profileRow?.bloodGroup || '—',
+      permanentAddress: formRow?.permanentAddress || (profileRow as any)?.address || (profileRow as any)?.permanentAddress || '—',
+      category: formatCategoryDisplay(verifiedInfo.admissionCategory),
+      cnic: student.cnic || verifiedInfo.cnic || '',
       rollNumber: verifiedInfo.rollNumber,
       department: verifiedInfo.department,
-      hostelName: resident.allocation.bed?.room?.floor?.block?.hostel?.name || 'Hostel',
+      program: verifiedInfo.academicProgram || '—',
+      yearLabel,
+      hostelName: hostel?.name || 'Hostel',
+      blockName: resident.allocation.bed?.room?.floor?.block?.blockName || '—',
       roomNumber: resident.allocation.bed?.room?.roomNumber || '—',
       bedLabel: resident.allocation.bed?.bedLabel || '—',
       session,
+      validUpto,
+      wardenName: hostel?.warden || null,
+      wardenPhone: hostel?.wardenPhone || null,
       photoPath,
     });
 
@@ -1874,9 +1901,22 @@ export class StudentService {
       };
     });
 
-    const challansRes = await this.getChallans(userId);
-    const session = journey.application?.academicYear || '2025-2026';
-    const cardNumber = `SUH-${session.slice(0, 4)}-${String(resident.residentId).padStart(5, '0')}`;
+    const [challansRes, formRow, profileRow, myPhotoDoc, settingsRow, verifiedInfo, qrDataUrl] = await Promise.all([
+      this.getChallans(userId),
+      this.formRepo.findOne({ where: { studentId: student.studentId } }),
+      this.profileRepo.findOne({ where: { studentId: student.studentId } }),
+      this.docRepo.findOne({ where: { studentId: student.studentId, type: 'Photo' } }),
+      AppDataSource.getRepository(AdminSettings).findOne({ where: {} }),
+      universityVerificationService.findByCnicOrRoll(student.cnic, student.registrationNumber),
+      generateQrDataUrl(resident.cardToken),
+    ]);
+    const settingsYear = (settingsRow as any)?.academicYear || (settingsRow as any)?.academicYearLabel;
+    const session = journey.application?.academicYear || settingsYear || '2025-2026';
+    const cardNumber = formatResidentCardNumber(session, resident.residentId);
+    const validUpto = computeValidUptoLabel(settingsYear || session);
+    const yearLabel = verifiedInfo?.academicYear
+      ? `YEAR ${verifiedInfo.academicYear}`
+      : `SEM ${verifiedInfo?.currentSemester || 1}`;
 
     return {
       locked: false,
@@ -1886,6 +1926,7 @@ export class StudentService {
       nextAction: null,
       residency: {
         residentId: resident.residentId,
+        studentId: student.studentId,
         cardNumber,
         cardToken: resident.cardToken,
         session,
@@ -1904,8 +1945,74 @@ export class StudentService {
         },
         roommates,
         challans: challansRes.challans,
+        cardPreview: {
+          cardNumber,
+          cardToken: resident.cardToken,
+          qrDataUrl,
+          studentId: student.studentId,
+          hasPhoto: Boolean(myPhotoDoc),
+          photoVersion: myPhotoDoc?.updatedAt ? myPhotoDoc.updatedAt.getTime() : null,
+          fullName: verifiedInfo?.fullName || `${student.user?.firstName || ''} ${student.user?.lastName || ''}`.trim() || 'Student',
+          fatherName: formRow?.fatherName || '—',
+          surname: formRow?.surname || '—',
+          bloodGroup: verifiedInfo?.bloodGroup || profileRow?.bloodGroup || '—',
+          permanentAddress: formRow?.permanentAddress || (profileRow as any)?.address || (profileRow as any)?.permanentAddress || '—',
+          category: formatCategoryDisplay(verifiedInfo?.admissionCategory),
+          cnic: student.cnic || verifiedInfo?.cnic || '',
+          rollNumber: verifiedInfo?.rollNumber || student.registrationNumber || '—',
+          department: verifiedInfo?.department || '—',
+          program: verifiedInfo?.academicProgram || '—',
+          yearLabel,
+          hostelName: hostel.name,
+          blockName: block.blockName,
+          roomNumber: room.roomNumber,
+          bedLabel: bed.bedLabel,
+          session,
+          validUpto,
+          wardenName: hostel.warden || null,
+          wardenPhone: hostel.wardenPhone || null,
+        },
       },
     };
+  }
+
+  /** GET /api/students/roommates/:studentId/photo — Stream photo of a roommate in the same room */
+  async getRoommatePhoto(userId: number, roommateStudentId: number, res: Response) {
+    const myResident = await this.requireCurrentResident(userId);
+    const myRoomId = myResident.allocation?.bed?.roomId;
+    if (!myRoomId) {
+      throw { status: 403, code: 'NOT_ROOMMATE', message: 'Roommate photo unavailable.' };
+    }
+
+    const resRepo = AppDataSource.getRepository(Resident);
+    const match = await resRepo
+      .createQueryBuilder('r')
+      .innerJoin('r.allocation', 'alloc')
+      .innerJoin('alloc.bed', 'b')
+      .where('alloc.studentId = :sid', { sid: roommateStudentId })
+      .andWhere('b.roomId = :roomId', { roomId: myRoomId })
+      .andWhere('r.isCurrentResident = 1')
+      .andWhere('alloc.isActive = 1 AND alloc.isDeleted = 0')
+      .getOne();
+
+    if (!match) {
+      throw { status: 403, code: 'NOT_ROOMMATE', message: 'Not a roommate in your room.' };
+    }
+
+    const photoDoc = await this.docRepo.findOne({ where: { studentId: roommateStudentId, type: 'Photo' } });
+    if (!photoDoc) {
+      throw { status: 404, message: 'Photo not found.' };
+    }
+
+    const filePath = path.join(UPLOAD_ROOT, String(roommateStudentId), photoDoc.storedName);
+    if (!fs.existsSync(filePath)) {
+      throw { status: 404, message: 'Photo file missing.' };
+    }
+
+    res.setHeader('Content-Type', photoDoc.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.sendFile(filePath);
   }
 
   // ── Room Change Requests (Resident-only) ──────────────────────────────────
@@ -1947,6 +2054,8 @@ export class StudentService {
       requestedRoomId: r.requestedRoomId,
       reason: r.reason || '',
       status: r.status,
+      adminNote: r.adminNote ?? null,
+      adminRemarks: r.adminNote ?? null,
       createdAt: r.createdAt,
     }));
   }
@@ -1970,7 +2079,8 @@ export class StudentService {
       residentId: resident.residentId,
       requestedRoomId: body?.requestedRoomId ? Number(body.requestedRoomId) : null,
       reason: fullReason.slice(0, 1000),
-      status: 'Pending',
+      status: 'Submitted',
+      statusHistory: [{ from: null, to: 'Submitted', note: null, by: 'Student', at: new Date().toISOString() }],
     });
     const saved = await repo.save(entity);
     return {
@@ -2004,7 +2114,8 @@ export class StudentService {
       residentId: resident.residentId,
       category: category.slice(0, 20),
       description: description.slice(0, 2000),
-      status: 'Open',
+      status: 'Submitted',
+      statusHistory: [{ from: null, to: 'Submitted', note: null, by: 'Student', at: new Date().toISOString() }],
       isDeleted: false,
     });
     return repo.save(entity);

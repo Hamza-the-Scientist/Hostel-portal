@@ -504,6 +504,15 @@ export class AdminController {
     }
   }
 
+  static async getMeritRoundReadiness(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roundId = parseInt(req.params.roundId, 10);
+      res.json(await SeatDistributionService.getRoundReadiness(roundId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async generateMeritList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const actor = actorFromReq(req);
@@ -563,10 +572,9 @@ export class AdminController {
         res.status(400).json({ message: 'Invalid roundId' });
         return;
       }
-      const format = req.query.format === 'public' ? 'public' : 'full';
       const actor = actorFromReq(req);
       const adminName = `${actor.firstName || ''} ${actor.lastName || ''}`.trim() || actor.email || 'Admin';
-      const { buffer, filename } = await MeritPdfService.generatePdf(roundId, format, adminName);
+      const { buffer, filename } = await MeritPdfService.generatePdf(roundId, adminName);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -655,6 +663,30 @@ export class AdminController {
     }
   }
 
+  static async getResidentCardPreview(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid resident id' }); return; }
+      res.json(await adminService.getResidentCardPreview(id));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async downloadResidentCardPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) { res.status(400).json({ message: 'Invalid resident id' }); return; }
+      const { buffer, filename } = await adminService.getResidentCardPdf(id);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getSeatDistributionSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const academicYear = typeof req.query.academicYear === 'string' ? req.query.academicYear : undefined;
@@ -726,6 +758,65 @@ export class AdminController {
           { userId: actor.userId, ipAddress: actor.ipAddress }
         )
       );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getAvailableBedsForRoomChange(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const residentId = parseInt(String(req.query.residentId || ''), 10);
+      if (isNaN(residentId)) {
+        res.status(400).json({ message: 'Valid residentId is required.' });
+        return;
+      }
+      res.json(await adminService.getAvailableBedsForResident(residentId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateRoomChangeStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const actor = actorFromReq(req);
+      res.json(await adminService.updateRoomChangeStatus(id, req.body || {}, actor));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateComplaintStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const actor = actorFromReq(req);
+      res.json(await adminService.updateComplaintStatus(id, req.body || {}, actor));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getComplaintAttachment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      await adminService.streamComplaintAttachment(id, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getHomepage(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await adminService.getAdminHomepage());
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateHomepage(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = actorFromReq(req);
+      res.json(await adminService.updateAdminHomepage(req.body || {}, actor));
     } catch (error) {
       next(error);
     }

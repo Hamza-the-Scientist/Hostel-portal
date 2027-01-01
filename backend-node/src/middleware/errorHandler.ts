@@ -16,6 +16,7 @@ export const errorHandler = (err: any, req: Request, res: Response, next: NextFu
     ...(err.code ? { code: err.code } : {}),
     ...(err.reasons ? { reasons: err.reasons } : {}),
     ...(err.missing ? { missing: err.missing } : {}),
+    ...(err.hostels ? { hostels: err.hostels } : {}),
     details: process.env.NODE_ENV === 'development' ? err.stack : undefined
   });
 };

@@ -298,6 +298,18 @@ export class StudentController {
     }
   }
 
+  static async getRoommatePhoto(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      const sid = parseInt(req.params.studentId, 10);
+      if (isNaN(sid)) { res.status(400).json({ message: 'Invalid studentId' }); return; }
+      await studentService.getRoommatePhoto(userId, sid, res);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getRoomChangeRequests(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = req.user?.userId;

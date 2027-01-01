@@ -6,7 +6,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialogModule, MatDialog, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { ApplicationDetailDto } from '../../core/models/admin.model';
@@ -63,6 +63,14 @@ function mapBadgeColorToClass(status: string): string {
       [overlay]="false"
       (closed)="close()"
     >
+      <app-student-avatar
+        modal-header-extra
+        [studentId]="detail()?.student?.studentId || data.studentId"
+        [name]="detail()?.student?.name || data.name"
+        [hasPhoto]="data.hasPhoto"
+        [photoVersion]="data.photoVersion"
+        [size]="46"
+      ></app-student-avatar>
       <div class="loading-bar" *ngIf="loading()">
         <div class="loading-bar-inner"></div>
       </div>
@@ -430,7 +438,7 @@ function mapBadgeColorToClass(status: string): string {
 })
 export class AdminApplicationDetailDialogComponent implements OnInit {
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private dialog = inject(MatDialog);
   private dialogRef = inject(MatDialogRef<AdminApplicationDetailDialogComponent>);
 
@@ -462,7 +470,7 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: (d) => this.detail.set(d),
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to load application details', 'Close', { duration: 4000 })
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to load application details')
       });
   }
 
@@ -518,9 +526,9 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
           this.rejectDocType.set(null);
           this.docRejectReason = '';
           this.changed = true;
-          this.snack.open(`Document ${docType} ${decision.toLowerCase()}.`, '✓', { duration: 2500 });
+          this.snack.success(`Document ${docType} ${decision.toLowerCase()}.`);
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to review document', 'Close', { duration: 4000 }),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to review document'),
       });
   }
 
@@ -546,10 +554,10 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
           this.showExtendPanel.set(false);
           this.extendReason = '';
           this.changed = true;
-          this.snack.open('Deadline extended.', '✓', { duration: 3000 });
+          this.snack.success('Deadline extended.');
           this.loadDetails();
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to extend deadline', 'Close', { duration: 4000 }),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to extend deadline'),
       });
   }
 
@@ -564,10 +572,10 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
           this.showRequeuePanel.set(false);
           this.requeueReason = '';
           this.changed = true;
-          this.snack.open('Application re-queued to waitlist.', '✓', { duration: 3000 });
+          this.snack.success('Application re-queued to waitlist.');
           this.loadDetails();
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to re-queue application', 'Close', { duration: 4000 }),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to re-queue application'),
       });
   }
 
@@ -589,9 +597,9 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
         next: (updated) => {
           this.detail.set(updated);
           this.changed = true;
-          this.snack.open('Processing fee verified & moved to Under Process', '✓', { duration: 3000 });
+          this.snack.success('Processing fee verified & moved to Under Process');
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to verify fee', 'Close', { duration: 4000 })
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to verify fee')
       });
   }
 
@@ -604,7 +612,7 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
     const pa = this.pendingAction();
     if (!pa) return;
     if (!this.actionReason.trim()) {
-      this.snack.open('Please enter a reason.', 'Close', { duration: 3000 });
+      this.snack.error('Please enter a reason.');
       return;
     }
     this.setStatus(pa.target, this.actionReason.trim());
@@ -620,9 +628,9 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
           this.pendingAction.set(null);
           this.actionReason = '';
           this.changed = true;
-          this.snack.open(`Application updated to ${getStatusMeta(status).label}`, '✓', { duration: 3000 });
+          this.snack.success(`Application updated to ${getStatusMeta(status).label}`);
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to update status', 'Close', { duration: 4000 })
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to update status')
       });
   }
 
@@ -637,9 +645,9 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
           this.detail.set(updated);
           this.remarkText = '';
           this.changed = true;
-          this.snack.open('Remark added', '✓', { duration: 2500 });
+          this.snack.success('Remark added');
         },
-        error: (err) => this.snack.open(err?.error?.message || 'Failed to add remark', 'Close', { duration: 4000 })
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to add remark')
       });
   }
 

@@ -1,8 +1,9 @@
 // src/app/core/admin/admin.service.ts
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { environment } from '../../environments/environment';
 import { Observable } from 'rxjs';
+import { SILENT_HTTP_ERROR } from '../../interceptors/error.interceptor';
 import {
   DashboardStats,
   AllocationStatusDto,
@@ -31,8 +32,9 @@ export class AdminService {
   private readonly base = `${environment.apiBaseUrl ? environment.apiBaseUrl + '/admin' : environment.apiUrl + '/api/admin'}`;
 
   // Dashboard
-  getDashboardStats(): Observable<DashboardStats> {
-    return this.http.get<DashboardStats>(`${this.base}/dashboard`);
+  getDashboardStats(silent = false): Observable<DashboardStats> {
+    const options = silent ? { context: new HttpContext().set(SILENT_HTTP_ERROR, true) } : {};
+    return this.http.get<DashboardStats>(`${this.base}/dashboard`, options);
   }
 
   // Allocation status
@@ -158,6 +160,14 @@ export class AdminService {
   regenerateResidentCard(residentId: number): Observable<{ message: string; cardToken: string }> {
     return this.http.post<{ message: string; cardToken: string }>(`${this.base}/residents/${residentId}/regenerate-card`, {});
   }
+  getResidentCardPreview(residentId: number): Observable<any> {
+    return this.http.get<any>(`${this.base}/residents/${residentId}/card/preview`);
+  }
+  downloadResidentCardPdf(residentId: number): Observable<Blob> {
+    return this.http.get(`${this.base}/residents/${residentId}/card/pdf`, {
+      responseType: 'blob',
+    });
+  }
   verifyChallan(
     challanId: number,
     dto: { transactionReference: string; paymentDate?: string; notes?: string }
@@ -221,6 +231,9 @@ export class AdminService {
   runEligibilityCheck(roundNumber?: number): Observable<any> {
     return this.http.post<any>(`${this.base}/merit/run-eligibility`, roundNumber ? { roundNumber } : {});
   }
+  getMeritRoundReadiness(roundId: number): Observable<any> {
+    return this.http.get<any>(`${this.base}/merit/rounds/${roundId}/readiness`);
+  }
   generateMerit(roundNumber?: number): Observable<any> {
     return this.http.post<any>(`${this.base}/merit/generate`, roundNumber ? { roundNumber } : {});
   }
@@ -230,9 +243,8 @@ export class AdminService {
   getMeritResults(filters: Record<string, string> = {}): Observable<any> {
     return this.http.get<any>(`${this.base}/merit/results`, { params: filters });
   }
-  downloadMeritRoundPdf(roundId: number, format: 'full' | 'public'): Observable<Blob> {
+  downloadMeritRoundPdf(roundId: number): Observable<Blob> {
     return this.http.get(`${this.base}/merit/rounds/${roundId}/pdf`, {
-      params: { format },
       responseType: 'blob',
     });
   }
@@ -283,5 +295,27 @@ export class AdminService {
   }
   updateSettings(dto: Partial<AdminSettingsDto>): Observable<AdminSettingsDto> {
     return this.http.put<AdminSettingsDto>(`${this.base}/settings`, dto);
+  }
+
+  // Room Change & Complaints actions
+  getAvailableBedsForResident(residentId: number): Observable<Array<{ bedId: number; bedLabel: string; roomNumber: string; blockName: string; hostelName: string }>> {
+    return this.http.get<any[]>(`${this.base}/room-changes/available-beds`, { params: { residentId: String(residentId) } });
+  }
+  updateRoomChangeStatus(requestId: number, payload: { status: string; note?: string; newBedId?: number }): Observable<any> {
+    return this.http.put(`${this.base}/room-changes/${requestId}/status`, payload);
+  }
+  updateComplaintStatus(complaintId: number, payload: { status: string; note?: string }): Observable<any> {
+    return this.http.put(`${this.base}/complaints/${complaintId}/status`, payload);
+  }
+  getComplaintAttachmentUrl(complaintId: number): string {
+    return `${this.base}/complaints/${complaintId}/attachment`;
+  }
+
+  // Homepage slides
+  getAdminHomepage(): Observable<{ slideIntervalSeconds: number; slides: any[] }> {
+    return this.http.get<any>(`${this.base}/homepage`);
+  }
+  updateAdminHomepage(payload: { slideIntervalSeconds: number; slides: any[] }): Observable<{ slideIntervalSeconds: number; slides: any[] }> {
+    return this.http.put<any>(`${this.base}/homepage`, payload);
   }
 }

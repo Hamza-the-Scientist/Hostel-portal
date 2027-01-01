@@ -161,7 +161,7 @@ export const seedDatabase = async (): Promise<void> => {
       amenities: ['High-Speed WiFi', '24/7 Female Security', 'In-House Mess', 'Lush Green Lawn', 'Reading Room'],
       images: [
         '/images/marvi-hostel.jpeg',
-        'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-1.svg',
       ],
     },
     {
@@ -176,7 +176,7 @@ export const seedDatabase = async (): Promise<void> => {
       amenities: ['High-Speed WiFi', 'Reading Hall', 'Cafeteria', 'Sports Ground', 'Guarded Gate'],
       images: [
         '/images/lal-shahbaz-hostel.jpeg',
-        'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-2.svg',
       ],
     },
     {
@@ -190,7 +190,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 333 9876542',
       amenities: ['24/7 Security & CCTV', 'Subsidized Mess', 'Laundry Area', 'Indoor Games', 'Generator'],
       images: [
-        'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-3.svg',
       ],
     },
     {
@@ -204,7 +204,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 300 1122334',
       amenities: ['WiFi', 'Quiet Study Area', 'Filtered Water', 'Security Guard', 'Common Room'],
       images: [
-        'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-4.svg',
       ],
     },
     {
@@ -218,7 +218,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 301 2345671',
       amenities: ['WiFi', 'Mess & Dining', '24/7 Security', 'Study Room', 'Water Plant'],
       images: [
-        'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-1.svg',
       ],
     },
     {
@@ -232,7 +232,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 305 6677889',
       amenities: ['WiFi', 'Dedicated Dining Hall', '24/7 Power Backup', 'Parking Space', 'Gardens'],
       images: [
-        'https://images.unsplash.com/photo-1570129477492-45c003edd2be?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-2.svg',
       ],
     },
     {
@@ -246,7 +246,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 305 6677889',
       amenities: ['WiFi', 'Dedicated Dining Hall', '24/7 Power Backup', 'Parking Space', 'Gardens'],
       images: [
-        'https://images.unsplash.com/photo-1570129477492-45c003edd2be?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-3.svg',
       ],
     },
     {
@@ -260,7 +260,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 334 5544332',
       amenities: ['Mess Facility', 'RO Water Plant', 'Study Room', 'Night Security', 'Badminton Court'],
       images: [
-        'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-4.svg',
       ],
     },
     {
@@ -274,7 +274,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 313 7766554',
       amenities: ['Air Conditioned Rooms', 'International Mess', '24/7 Security & Access Control', 'High-Speed WiFi', 'Laundry Service'],
       images: [
-        'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-1.svg',
       ],
     },
     {
@@ -288,7 +288,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 303 5566778',
       amenities: ['WiFi', 'Study Lounge', 'Clean Dining', '24/7 Security Gate', 'Medical First Aid'],
       images: [
-        'https://images.unsplash.com/photo-1512918728675-ed5a9ecdebfd?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-2.svg',
       ],
     },
     {
@@ -302,7 +302,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 315 8899001',
       amenities: ['High-Speed WiFi', 'Nutritious Mess Menu', 'Computer Room', 'Courtyard Garden', '24/7 Guarded Gate'],
       images: [
-        'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-3.svg',
       ],
     },
     {
@@ -316,7 +316,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 307 1122445',
       amenities: ['WiFi', 'Silent Study Library', 'Solar Power Generator', 'Purified Water Plant', 'Guarding Staff'],
       images: [
-        'https://images.unsplash.com/photo-1600566753376-12c8ab7fb75b?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-4.svg',
       ],
     },
     {
@@ -330,7 +330,7 @@ export const seedDatabase = async (): Promise<void> => {
       wardenPhone: '+92 336 9900112',
       amenities: ['WiFi', 'Central Mess', 'Tuck Shop', 'Medical Room', '24/7 Security Gate'],
       images: [
-        'https://images.unsplash.com/photo-1600585154526-990dced4db0d?auto=format&fit=crop&w=1200&q=80',
+        '/images/hostel-1.svg',
       ],
     },
   ];
@@ -535,7 +535,7 @@ export const seedDatabase = async (): Promise<void> => {
         degreeType: 'BS',
         academicYear: '2025-2026',
         admissionCategory: category,
-        profilePictureUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${rec.fullName.replace(/\s+/g, '')}`,
+        profilePictureUrl: null,
         isActive: true,
       });
       await simRepo.save(sim);
@@ -684,7 +684,7 @@ export const seedDatabase = async (): Promise<void> => {
         guardianPhone: '+92 300 7654321',
         guardianRelation: 'Father',
         bloodGroup: 'O+',
-        photoUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${acc.firstName}${acc.lastName}`,
+        photoUrl: null,
       });
       await profileRepo.save(profile);
 

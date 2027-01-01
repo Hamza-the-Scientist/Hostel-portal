@@ -1,12 +1,15 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { Observable, of } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
 import { environment } from '../environments/environment';
+import { AuthService } from './auth.service';
+import { SILENT_HTTP_ERROR } from '../interceptors/error.interceptor';
 
 @Injectable({ providedIn: 'root' })
 export class StudentPhotoService {
   private http = inject(HttpClient);
+  private auth = inject(AuthService);
   private cache = new Map<string, string>();
   private refCounts = new Map<string, number>();
 
@@ -43,11 +46,18 @@ export class StudentPhotoService {
       return of(cached);
     }
 
-    const url = studentId
+    const role = this.auth.userRole();
+    const isAdmin = role === 'Admin' || role === 'SuperAdmin';
+    const url = isAdmin && studentId
       ? `${environment.apiBaseUrl}/admin/students/${studentId}/documents/Photo/file?size=${size}&v=${ver}`
-      : `${environment.apiBaseUrl}/students/documents/Photo/file?size=${size}&v=${ver}`;
+      : studentId
+        ? `${environment.apiBaseUrl}/students/roommates/${studentId}/photo?size=${size}&v=${ver}`
+        : `${environment.apiBaseUrl}/students/documents/Photo/file?size=${size}&v=${ver}`;
 
-    return this.http.get(url, { responseType: 'blob' }).pipe(
+    return this.http.get(url, {
+      responseType: 'blob',
+      context: new HttpContext().set(SILENT_HTTP_ERROR, true),
+    }).pipe(
       map((blob) => URL.createObjectURL(blob)),
       tap((objUrl) => {
         this.cache.set(cacheKey, objUrl);

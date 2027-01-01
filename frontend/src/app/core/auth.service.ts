@@ -1,11 +1,12 @@
 // ============================================================
 // core/auth.service.ts — Core authentication service
 // ============================================================
-import { Injectable, signal, computed } from '@angular/core';
+import { Injectable, signal, computed, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { environment } from '../../environments/environment';
 import { StudentLoginRequest, AdminLoginRequest, RegisterStudentRequest, AuthResponse } from '../models/auth.model';
+import { ToastService } from './toast.service';
 import { tap } from 'rxjs';
 
 const TOKEN_KEY = 'access_token';
@@ -39,6 +40,9 @@ export class AuthService {
     }
     return null;
   });
+
+  private toast = inject(ToastService);
+  private handlingExpiry = false;
 
   constructor(private http: HttpClient, private router: Router) {}
 
@@ -74,12 +78,42 @@ export class AuthService {
     }
   }
 
+  handleSessionExpired(returnUrl?: string): void {
+    if (this.handlingExpiry) return;
+    this.handlingExpiry = true;
+
+    const prevRole = this.userRole();
+    const isAdminUrl = (returnUrl || this.router.url || '').startsWith('/admin');
+    const targetLogin =
+      isAdminUrl || prevRole === 'Admin' || prevRole === 'SuperAdmin'
+        ? '/auth/admin-login'
+        : '/auth/student-login';
+
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(ROLE_KEY);
+    this._currentUser.set(null);
+
+    this.toast.warning('Your session has expired. Please sign in again.', {
+      title: 'Session Expired',
+    });
+
+    const queryParams =
+      returnUrl && !returnUrl.startsWith('/auth/') ? { returnUrl } : undefined;
+    this.router.navigate([targetLogin], { queryParams }).finally(() => {
+      setTimeout(() => {
+        this.handlingExpiry = false;
+      }, 1000);
+    });
+  }
+
   getToken(): string | null {
     return localStorage.getItem(TOKEN_KEY);
   }
 
   private handleAuthResponse(rawResponse: any) {
     if (!rawResponse) return;
+    this.handlingExpiry = false;
 
     // Handle direct properties (res.token, res.accessToken) or nested response (res.data)
     const res = rawResponse.data ? { ...rawResponse.data, ...rawResponse } : rawResponse;

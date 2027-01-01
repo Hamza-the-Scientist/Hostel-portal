@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { AdminService } from '../../core/admin/admin.service';
 import { AllocationStatusService } from '../../core/admin/allocation-status.service';
 import { DashboardStats } from '../../core/models/admin.model';
@@ -19,7 +19,7 @@ import { DashboardStats } from '../../core/models/admin.model';
 export class AdminDashboardComponent implements OnInit {
   private admin = inject(AdminService);
   private allocStatusSvc = inject(AllocationStatusService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private cdr = inject(ChangeDetectorRef);
   private router = inject(Router);
 

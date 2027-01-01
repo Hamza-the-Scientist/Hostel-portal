@@ -20,6 +20,7 @@ export interface VerifiedUniversityStudent {
   province: string;
   gender: string;
   dateOfBirth: string;
+  bloodGroup: string | null;
   admissionCategory: AdmissionCategory;
   profilePictureUrl: string | null;
 }
@@ -45,6 +46,10 @@ export function normalizeRollNumber(roll: string): string {
 export interface UniversityVerificationService {
   findByCnicOrRoll(cnic: string, rollNumber?: string): Promise<VerifiedUniversityStudent | null>;
   findByCnicAndRoll(cnic: string, rollNumber: string): Promise<VerifiedUniversityStudent | null>;
+  findManyByCnicsOrRolls(
+    cnics: string[],
+    rolls: string[]
+  ): Promise<{ byCnic: Map<string, VerifiedUniversityStudent>; byRoll: Map<string, VerifiedUniversityStudent> }>;
 }
 
 function mapRecord(rec: SimulatedUniversityRecord): VerifiedUniversityStudent {
@@ -70,6 +75,7 @@ function mapRecord(rec: SimulatedUniversityRecord): VerifiedUniversityStudent {
     province: rec.province || 'Sindh',
     gender: rec.gender,
     dateOfBirth: rec.dateOfBirth,
+    bloodGroup: rec.bloodGroup || null,
     admissionCategory: category,
     profilePictureUrl: rec.profilePictureUrl || null,
   };
@@ -115,6 +121,37 @@ export class SimulatedUniversityVerificationService implements UniversityVerific
     }
 
     return rec ? mapRecord(rec) : null;
+  }
+
+  async findManyByCnicsOrRolls(
+    cnics: string[],
+    rolls: string[]
+  ): Promise<{ byCnic: Map<string, VerifiedUniversityStudent>; byRoll: Map<string, VerifiedUniversityStudent> }> {
+    const cleanCnics = Array.from(new Set(cnics.map(normalizeCnic).filter(Boolean)));
+    const cleanRolls = Array.from(new Set(rolls.map(normalizeRollNumber).filter(Boolean)));
+    const byCnic = new Map<string, VerifiedUniversityStudent>();
+    const byRoll = new Map<string, VerifiedUniversityStudent>();
+    if (cleanCnics.length === 0 && cleanRolls.length === 0) {
+      return { byCnic, byRoll };
+    }
+
+    const qb = this.simRepo.createQueryBuilder('sim');
+    if (cleanCnics.length > 0 && cleanRolls.length > 0) {
+      qb.where("REPLACE(REPLACE(sim.cnic, '-', ''), ' ', '') IN (:...cnics)", { cnics: cleanCnics })
+        .orWhere('UPPER(TRIM(sim.rollNumber)) IN (:...rolls)', { rolls: cleanRolls });
+    } else if (cleanCnics.length > 0) {
+      qb.where("REPLACE(REPLACE(sim.cnic, '-', ''), ' ', '') IN (:...cnics)", { cnics: cleanCnics });
+    } else {
+      qb.where('UPPER(TRIM(sim.rollNumber)) IN (:...rolls)', { rolls: cleanRolls });
+    }
+
+    const rows = await qb.getMany();
+    for (const r of rows) {
+      const mapped = mapRecord(r);
+      if (mapped.cnic) byCnic.set(mapped.cnic, mapped);
+      if (mapped.rollNumber) byRoll.set(mapped.rollNumber, mapped);
+    }
+    return { byCnic, byRoll };
   }
 }
 

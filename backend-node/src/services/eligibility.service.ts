@@ -244,6 +244,35 @@ export class EligibilityService {
     });
   }
 
+  /** Load active district & category rules once per bulk request. */
+  static async loadActiveRules(): Promise<{
+    districtRules: EvalDistrictRuleInput[];
+    categoryRules: EvalCategoryRuleInput[];
+  }> {
+    const [districtRules, categoryRules] = await Promise.all([
+      AppDataSource.getRepository(DistrictRule).find({ where: { isActive: true } }),
+      AppDataSource.getRepository(CategoryRule).find({ where: { isActive: true } }),
+    ]);
+    return { districtRules, categoryRules };
+  }
+
+  /** Pure in-memory evaluation using preloaded rules — identical logic to evaluate(). */
+  static evaluateWithRules(
+    student: EvalStudentInput,
+    hostel: EvalHostelInput,
+    rules: {
+      districtRules: EvalDistrictRuleInput[];
+      categoryRules: EvalCategoryRuleInput[];
+    }
+  ): EvaluationResult {
+    return evaluateRulesSync({
+      student,
+      hostel,
+      districtRules: rules.districtRules,
+      categoryRules: rules.categoryRules,
+    });
+  }
+
   /** Backwards-compatible boolean wrapper. */
   static async checkEligibility(studentId: number, hostelId: number): Promise<boolean> {
     const res = await this.evaluate(studentId, hostelId);

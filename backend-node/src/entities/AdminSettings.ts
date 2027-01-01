@@ -47,6 +47,9 @@ export class AdminSettings {
   @Column({ name: 'PaymentInstructions', type: 'text', nullable: true })
   paymentInstructions!: string | null;
 
+  @Column({ name: 'SlideIntervalSeconds', type: 'int', default: 6 })
+  slideIntervalSeconds!: number;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

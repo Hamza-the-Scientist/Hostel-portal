@@ -6,7 +6,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { MatTableModule } from '@angular/material/table';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDialog, MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { PaymentRecordDto } from '../../core/models/admin.model';
@@ -25,6 +25,14 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
       [overlay]="false"
       (closed)="close()"
     >
+      <app-student-avatar
+        modal-header-extra
+        [studentId]="data.studentId"
+        [name]="data.studentName"
+        [hasPhoto]="data.hasPhoto"
+        [photoVersion]="data.photoVersion"
+        [size]="46"
+      ></app-student-avatar>
       <div class="detail-grid">
           <div class="kv"><span class="k">Fee Type</span><span class="v">{{ formatType(data.type) }}</span></div>
           <div class="kv"><span class="k">Amount</span><span class="v">PKR {{ data.amount | number:'1.0-0' }}</span></div>
@@ -119,7 +127,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 })
 export class PaymentSlipReviewDialogComponent implements OnInit, OnDestroy {
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private sanitizer = inject(DomSanitizer);
   private dialogRef = inject(MatDialogRef<PaymentSlipReviewDialogComponent>);
 
@@ -180,11 +188,11 @@ export class PaymentSlipReviewDialogComponent implements OnInit, OnDestroy {
       .subscribe({
         next: () => {
           this.changed = true;
-          this.snack.open('Payment verified successfully.', '✓', { duration: 3000 });
+          this.snack.success('Payment verified successfully.');
           this.dialogRef.close(true);
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to verify payment.', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to verify payment.');
         },
       });
   }
@@ -198,11 +206,11 @@ export class PaymentSlipReviewDialogComponent implements OnInit, OnDestroy {
       .subscribe({
         next: () => {
           this.changed = true;
-          this.snack.open('Payment slip rejected. Student has been notified.', '✓', { duration: 3500 });
+          this.snack.success('Payment slip rejected. Student has been notified.');
           this.dialogRef.close(true);
         },
         error: (err) => {
-          this.snack.open(err?.error?.message || 'Failed to reject payment.', 'Close', { duration: 4000 });
+          this.snack.error(err?.error?.message || 'Failed to reject payment.');
         },
       });
   }
@@ -215,7 +223,7 @@ export class PaymentSlipReviewDialogComponent implements OnInit, OnDestroy {
 @Component({
   selector: 'app-admin-payments',
   standalone: true,
-  imports: [CommonModule, DatePipe, DecimalPipe, MatTableModule, MatIconModule, MatDialogModule, StudentAvatarComponent],
+  imports: [CommonModule, DecimalPipe, MatTableModule, MatIconModule, MatDialogModule, StudentAvatarComponent],
   template: `
     <div class="admin-list-page">
       <div class="page-header">
@@ -250,13 +258,18 @@ export class PaymentSlipReviewDialogComponent implements OnInit, OnDestroy {
         <div class="loading-bar-inner"></div>
       </div>
 
-      <div class="empty-state" *ngIf="!loading() && payments().length === 0">
+      <div class="error-banner" *ngIf="!loading() && errorMessage()" role="alert" style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:0.85rem 1rem;border-radius:10px;margin-bottom:1rem;">
+        <span>{{ errorMessage() }}</span>
+        <button type="button" class="btn-outline" (click)="loadPayments(statusFilter(), typeFilter())">Retry</button>
+      </div>
+
+      <div class="empty-state" *ngIf="!loading() && !errorMessage() && payments().length === 0">
         <mat-icon class="empty-icon">receipt_long</mat-icon>
         <h3>No records found</h3>
         <p>There are no payment records matching the current filter.</p>
       </div>
 
-      <div class="table-wrapper" *ngIf="!loading() && payments().length > 0">
+      <div class="table-wrapper" *ngIf="!loading() && !errorMessage() && payments().length > 0">
         <div class="table-header-bar">
           <span class="record-count">
             <mat-icon>payments</mat-icon>
@@ -381,6 +394,7 @@ export class AdminPaymentsComponent implements OnInit {
 
   payments = signal<PaymentRecordDto[]>([]);
   loading = signal(true);
+  errorMessage = signal('');
   statusFilter = signal<string>('all');
   typeFilter = signal<string>('all');
   displayed = ['challanNumber', 'studentName', 'type', 'amount', 'transactionRef', 'status', 'actions'];
@@ -421,12 +435,16 @@ export class AdminPaymentsComponent implements OnInit {
 
   loadPayments(status: string, type: string) {
     this.loading.set(true);
+    this.errorMessage.set('');
     this.admin
       .getPayments(status === 'all' ? null : status, type === 'all' ? null : type)
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: (rows) => this.payments.set(rows || []),
-        error: () => this.payments.set([]),
+        error: (err) => {
+          this.payments.set([]);
+          this.errorMessage.set(err?.error?.message || 'Failed to load payment records.');
+        },
       });
   }
 

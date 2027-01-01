@@ -20,6 +20,7 @@ import { Student } from '../entities/Student';
 import { StudentDocument } from '../entities/StudentDocument';
 import { transition } from './application-transition.service';
 import { EligibilityService } from './eligibility.service';
+import { SeatDistributionService } from './seat-distribution.service';
 import { universityVerificationService } from './university-verification.service';
 import { withAllocationLock } from '../utils/allocation-lock';
 
@@ -553,6 +554,16 @@ export class AllocationEngineService {
     });
     if (activePub2) {
       throw { status: 409, message: 'This round is currently published. Unpublish it first before regenerating the merit list.' };
+    }
+
+    const readiness = await SeatDistributionService.getRoundReadiness(currentRound.roundId);
+    if (!readiness.ready) {
+      throw {
+        status: 409,
+        code: 'SEAT_DISTRIBUTION_REQUIRED',
+        message: 'Run Seat Distribution first for all active hostels in this round before generating the merit list.',
+        hostels: readiness.hostels,
+      };
     }
 
     const poolApps = await this.getPoolApplications(academicYear, currentRound.roundNumber);

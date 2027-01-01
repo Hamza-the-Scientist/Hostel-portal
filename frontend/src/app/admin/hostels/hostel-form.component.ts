@@ -5,7 +5,7 @@ import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/materia
 import { ReactiveFormsModule, FormBuilder, Validators, FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { HostelDto } from '../../core/models/admin.model';
@@ -171,7 +171,7 @@ interface FacilityTile {
               [(ngModel)]="imageUrlInput" 
               [ngModelOptions]="{standalone: true}"
               (keyup.enter)="addImageUrl()"
-              placeholder="Or paste image URL (e.g. https://.../photo.jpg)...">
+              placeholder="Or paste image URL (e.g. /images/hostel-1.svg)...">
             <button type="button" class="btn-add-url" (click)="addImageUrl()">
               <mat-icon>link</mat-icon> Add Link
             </button>
@@ -761,7 +761,7 @@ interface FacilityTile {
 export class HostelFormComponent implements OnInit {
   private fb = inject(FormBuilder);
   private admin = inject(AdminService);
-  private snack = inject(MatSnackBar);
+  private snack = inject(ToastService);
   private dialogRef = inject(MatDialogRef<HostelFormComponent>);
 
   saving = signal(false);
@@ -793,9 +793,9 @@ export class HostelFormComponent implements OnInit {
   ];
 
   sampleImages = [
-    { label: 'Boys Hostel A', url: 'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=600&q=80' },
-    { label: 'Girls Hostel B', url: 'https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?auto=format&fit=crop&w=600&q=80' },
-    { label: 'Modern Block', url: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=600&q=80' }
+    { label: 'Boys Hostel A', url: '/images/hostel-1.svg' },
+    { label: 'Girls Hostel B', url: '/images/hostel-2.svg' },
+    { label: 'Modern Block', url: '/images/hostel-3.svg' }
   ];
 
   form = this.fb.group({
@@ -876,13 +876,13 @@ export class HostelFormComponent implements OnInit {
       if (!this.allowedImageTypes.includes(file.type)) {
         const msg = `Unsupported file "${file.name}". Allowed types: PNG, JPG, WEBP.`;
         this.errorMsg.set(msg);
-        this.snack.open(msg, 'Close', { duration: 4000 });
+        this.snack.error(msg);
         continue;
       }
       if (file.size > this.maxImageBytes) {
         const msg = `Image "${file.name}" exceeds the 5MB limit.`;
         this.errorMsg.set(msg);
-        this.snack.open(msg, 'Close', { duration: 4000 });
+        this.snack.error(msg);
         continue;
       }
       const reader = new FileReader();
@@ -902,7 +902,7 @@ export class HostelFormComponent implements OnInit {
     if (!/^https?:\/\/.+/i.test(url) && !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(url)) {
       const msg = 'Please enter a valid http(s):// image URL.';
       this.errorMsg.set(msg);
-      this.snack.open(msg, 'Close', { duration: 3500 });
+      this.snack.error(msg);
       return;
     }
     this.errorMsg.set(null);
@@ -957,7 +957,7 @@ export class HostelFormComponent implements OnInit {
       error: (err) => {
         const msg = err?.error?.message || err?.message || 'Failed to save hostel.';
         this.errorMsg.set(msg);
-        this.snack.open(msg, 'Close', { duration: 4500 });
+        this.snack.error(msg);
       }
     });
   }

@@ -44,7 +44,7 @@ export class PublicService {
       name: 'P.G Girl Hostel',
       gender: 'Female',
       location: 'Main Campus, Jamshoro',
-      mainImageUrl: 'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-1.svg',
       totalCapacity: 204,
       availableBeds: 48,
       rating: 4.0,
@@ -58,7 +58,7 @@ export class PublicService {
       name: 'Under Graduate Girls Hostel',
       gender: 'Female',
       location: 'Main Campus, Jamshoro',
-      mainImageUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-2.svg',
       totalCapacity: 451,
       availableBeds: 8,
       rating: 4.1,
@@ -72,7 +72,7 @@ export class PublicService {
       name: 'Allama Iqbal Hostel',
       gender: 'Male',
       location: 'Main Campus, Jamshoro',
-      mainImageUrl: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-3.svg',
       totalCapacity: 420,
       availableBeds: 32,
       rating: 4.3,
@@ -86,7 +86,7 @@ export class PublicService {
       name: 'Sindh University Teachers Hostel',
       gender: 'Male',
       location: 'Main Campus, Jamshoro',
-      mainImageUrl: 'https://images.unsplash.com/photo-1570129477492-45c003edd2be?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-4.svg',
       totalCapacity: 75,
       availableBeds: 5,
       rating: 4.2,
@@ -100,7 +100,7 @@ export class PublicService {
       name: 'Sindh University Employees Hostel',
       gender: 'Male',
       location: 'Main Campus, Jamshoro',
-      mainImageUrl: 'https://images.unsplash.com/photo-1570129477492-45c003edd2be?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-1.svg',
       totalCapacity: 75,
       availableBeds: 5,
       rating: 4.2,
@@ -114,7 +114,7 @@ export class PublicService {
       name: 'Blocks Hostel',
       gender: 'Male',
       location: 'Main Campus, Jamshoro',
-      mainImageUrl: 'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-2.svg',
       totalCapacity: 180,
       availableBeds: 12,
       rating: 3.9,
@@ -128,7 +128,7 @@ export class PublicService {
       name: 'Shaheed Benazir Bhutto International Hostel',
       gender: 'Male',
       location: 'Main Campus, Jamshoro',
-      mainImageUrl: 'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-3.svg',
       totalCapacity: 338,
       availableBeds: 14,
       rating: 4.6,
@@ -142,7 +142,7 @@ export class PublicService {
       name: 'Government Federal Hostel',
       gender: 'Male',
       location: 'Main Campus',
-      mainImageUrl: 'https://images.unsplash.com/photo-1512918728675-ed5a9ecdebfd?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-4.svg',
       totalCapacity: 570,
       availableBeds: 16,
       rating: 4.1,
@@ -156,7 +156,7 @@ export class PublicService {
       name: "Shaheed Zulfiqar Ali Bhutto Hostel",
       gender: 'Male',
       location: ' Main Campus',
-      mainImageUrl: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-1.svg',
       totalCapacity: 200,
       availableBeds: 19,
       rating: 4.3,
@@ -170,7 +170,7 @@ export class PublicService {
       name: 'Khan Bahadur Syed Allahando Shah Hostel ',
       gender: 'Male',
       location: 'Main Campus',
-      mainImageUrl: 'https://images.unsplash.com/photo-1600566753376-12c8ab7fb75b?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-2.svg',
       totalCapacity: 320,
       availableBeds: 21,
       rating: 4.5,
@@ -184,7 +184,7 @@ export class PublicService {
       name: 'Makhdoom Ameen Fahmeen Hostel',
       gender: 'Male',
       location: 'Main Campus',
-      mainImageUrl: 'https://images.unsplash.com/photo-1600585154526-990dced4db0d?auto=format&fit=crop&w=1200&q=80',
+      mainImageUrl: '/images/hostel-3.svg',
       totalCapacity: 184,
       availableBeds: 27,
       rating: 4.4,
@@ -906,6 +906,12 @@ export class PublicService {
   getPublishedMeritRound(roundNumber: number, params: Record<string, string> = {}): Observable<any> {
     return this.http.get<any>(`${environment.apiBaseUrl}/public/merit-lists/${roundNumber}`, {
       params: { ...params, _t: String(Date.now()) },
+    });
+  }
+
+  getHomepageSlides(): Observable<{ slideIntervalSeconds: number; slides: any[] }> {
+    return this.http.get<any>(`${environment.apiBaseUrl}/public/homepage`, {
+      params: { _t: String(Date.now()) },
     });
   }
 }

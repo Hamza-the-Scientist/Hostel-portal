@@ -10,6 +10,8 @@ export interface HeroSlide {
   theme: string;
   header: string;
   subheader: string;
+  primaryButtonLabel?: string | null;
+  secondaryButtonLabel?: string | null;
 }
 
 export interface InfoSlide {
@@ -984,7 +986,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   infoBannerSlides: InfoSlide[] = [
     {
       id: 1,
-      image: 'https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=1200&q=80',
+      image: '/images/slide-1.svg',
       title: 'University of Sindh Hostels',
       subtitle: 'Located across the scenic Jamshoro campus, our residential halls offer modern accommodation for both male and female scholars.',
       bullets: [
@@ -995,7 +997,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 2,
-      image: 'https://images.unsplash.com/photo-1568667256549-094345857637?auto=format&fit=crop&w=1200&q=80',
+      image: '/images/slide-2.svg',
       title: 'Safe, Comfortable & Student-Centric',
       subtitle: 'Dedicated residential blocks designed to provide peace of mind, high security, and a productive environment for academic focus.',
       bullets: [
@@ -1006,7 +1008,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 3,
-      image: 'https://images.unsplash.com/photo-1497633762265-9d179a990aa6?auto=format&fit=crop&w=1200&q=80',
+      image: '/images/slide-3.svg',
       title: 'Designed for Academic Focus',
       subtitle: 'Experience living spaces crafted to support late-night study sessions, group discussions, and research work.',
       bullets: [
@@ -1017,7 +1019,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 4,
-      image: 'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=80',
+      image: '/images/slide-4.svg',
       title: 'A Thriving Student Community',
       subtitle: 'Join thousands of students from diverse regions, building lifelong connections and engaging in campus life.',
       bullets: [
@@ -1028,7 +1030,7 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 5,
-      image: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1200&q=80',
+      image: '/images/slide-5.svg',
       title: 'Effortless Online Room Allotment',
       subtitle: 'Skip long queues and paperwork with our direct portal connecting you to comfortable student housing in just a few clicks.',
       bullets: [
@@ -1042,10 +1044,35 @@ export class HomeComponent implements OnInit, OnDestroy {
   currentInfoSlideIndex = 0;
   private infoSlideTimer: any = null;
   publishedLists: any[] = [];
+  slideIntervalMs = 6000;
 
   ngOnInit() {
     this.startHeroAutoSlide();
     this.startInfoBannerTimer();
+
+    this.publicService.getHomepageSlides().subscribe({
+      next: (res) => {
+        if (res?.slides && res.slides.length > 0) {
+          this.heroSlides = res.slides.map((s: any, idx: number) => ({
+            id: s.slideId || idx + 1,
+            theme: `Slide ${idx + 1}`,
+            header: s.headline,
+            subheader: s.subtext,
+            primaryButtonLabel: s.primaryButtonLabel,
+            secondaryButtonLabel: s.secondaryButtonLabel,
+          }));
+          if (res.slideIntervalSeconds >= 3 && res.slideIntervalSeconds <= 15) {
+            this.slideIntervalMs = res.slideIntervalSeconds * 1000;
+            this.startHeroAutoSlide();
+          }
+          this.currentSlideIndex = 0;
+          this.cdr.detectChanges();
+        }
+      },
+      error: () => {
+        // Fallback to built-in default heroSlides
+      },
+    });
 
     this.publicService.getHostels().subscribe({
       next: (data) => {
@@ -1109,14 +1136,14 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.startInfoBannerTimer();
   }
 
-  // Hero Auto Slider Logic (5500ms cycle)
+  // Hero Auto Slider Logic
   startHeroAutoSlide() {
     this.stopHeroAutoSlide();
     this.autoSlideTimer = setInterval(() => {
       if (!this.isPaused) {
         this.nextSlide();
       }
-    }, 5500);
+    }, this.slideIntervalMs);
   }
 
   stopHeroAutoSlide() {
