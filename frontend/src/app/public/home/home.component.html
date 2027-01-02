@@ -1,28 +1,83 @@
 <!-- Official News & Notification Bar -->
-<div class="ticker-wrap" *ngIf="newsBarEnabled && newsBarItems.length > 0">
-  <div class="ticker">
-    <div class="ticker-item" *ngFor="let item of newsBarItems">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2"
-        stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 4px;">
-        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-        <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+<div
+  class="ticker-wrap"
+  *ngIf="newsBarEnabled && newsBarItems.length > 0"
+  role="region"
+  aria-label="Official news and announcements"
+>
+  <ng-container *ngIf="!prefersReducedMotion; else reducedMotionTickerTpl">
+    <div class="ticker" [style.animationDuration]="tickerDurationSec() + 's'">
+      <div class="ticker-half" #tickerHalf>
+        <ng-container *ngFor="let item of repeatedNewsItems; let last = last">
+          <div class="ticker-item">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 6px; flex-shrink: 0;">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <ng-container *ngIf="item.link; else plainNewsTpl">
+              <a *ngIf="!isExternalLink(item.link)" [routerLink]="item.link" class="ticker-link">{{ item.text }}</a>
+              <a *ngIf="isExternalLink(item.link)" [href]="item.link" target="_blank" rel="noopener noreferrer" class="ticker-link">{{ item.text }}</a>
+            </ng-container>
+            <ng-template #plainNewsTpl><span>{{ item.text }}</span></ng-template>
+          </div>
+          <span class="ticker-sep" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="#D4AF37" aria-hidden="true">
+              <polygon points="12 2 14.9 8.6 22 9.3 16.6 14 18.2 21 12 17.3 5.8 21 7.4 14 2 9.3 9.1 8.6 12 2"></polygon>
+            </svg>
+          </span>
+        </ng-container>
+      </div>
+      <div class="ticker-half" aria-hidden="true">
+        <ng-container *ngFor="let item of repeatedNewsItems">
+          <div class="ticker-item">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#015C3A" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin-right: 6px; flex-shrink: 0;">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span>{{ item.text }}</span>
+          </div>
+          <span class="ticker-sep" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="#D4AF37" aria-hidden="true">
+              <polygon points="12 2 14.9 8.6 22 9.3 16.6 14 18.2 21 12 17.3 5.8 21 7.4 14 2 9.3 9.1 8.6 12 2"></polygon>
+            </svg>
+          </span>
+        </ng-container>
+      </div>
+    </div>
+  </ng-container>
+  <ng-template #reducedMotionTickerTpl>
+    <div class="ticker-static" *ngIf="newsBarItems[reducedMotionNewsIndex] as item">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="#D4AF37" aria-hidden="true" style="margin-right: 8px; flex-shrink: 0;">
+        <polygon points="12 2 14.9 8.6 22 9.3 16.6 14 18.2 21 12 17.3 5.8 21 7.4 14 2 9.3 9.1 8.6 12 2"></polygon>
       </svg>
-      <ng-container *ngIf="item.link; else plainNewsTpl">
+      <ng-container *ngIf="item.link; else staticPlainTpl">
         <a *ngIf="!isExternalLink(item.link)" [routerLink]="item.link" class="ticker-link">{{ item.text }}</a>
         <a *ngIf="isExternalLink(item.link)" [href]="item.link" target="_blank" rel="noopener noreferrer" class="ticker-link">{{ item.text }}</a>
       </ng-container>
-      <ng-template #plainNewsTpl>{{ item.text }}</ng-template>
+      <ng-template #staticPlainTpl><span>{{ item.text }}</span></ng-template>
     </div>
-  </div>
+  </ng-template>
 </div>
 
 <!-- Hero Section -->
-<section class="hero" (mouseenter)="pauseHeroSlider()" (mouseleave)="resumeHeroSlider()" (focusin)="pauseHeroSlider()"
-  (focusout)="resumeHeroSlider()">
+<section
+  class="hero"
+  tabindex="0"
+  (mouseenter)="pauseHeroSlider()"
+  (mouseleave)="resumeHeroSlider()"
+  (focusin)="pauseHeroSlider()"
+  (focusout)="resumeHeroSlider()"
+  (keydown.arrowleft)="prevSlide()"
+  (keydown.arrowright)="nextSlideManual()"
+  (touchstart)="onHeroTouchStart($event)"
+  (touchend)="onHeroTouchEnd($event)"
+>
   <!-- Left Hero Navigation Arrow -->
-  <button class="hero-nav-arrow left" (click)="prevSlide()" aria-label="Previous Slide">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-      stroke-linecap="round" stroke-linejoin="round">
+  <button class="hero-nav-arrow left" (click)="prevSlide()" aria-label="Previous slide">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <polyline points="15 18 9 12 15 6"></polyline>
     </svg>
   </button>
@@ -37,9 +92,9 @@
   </div>
 
   <!-- Right Hero Navigation Arrow -->
-  <button class="hero-nav-arrow right" (click)="nextSlideManual()" aria-label="Next Slide">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-      stroke-linecap="round" stroke-linejoin="round">
+  <button class="hero-nav-arrow right" (click)="nextSlideManual()" aria-label="Next slide">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <polyline points="9 18 15 12 9 6"></polyline>
     </svg>
   </button>
@@ -60,11 +115,23 @@
 </section>
 
 <!-- Responsive Info Banner with Left-Aligned Content & Right-Side Dissolving Study Hall Slider -->
-<section class="info-banner">
+<section
+  class="info-banner"
+  tabindex="0"
+  aria-label="Hostel highlights slider"
+  (mouseenter)="pauseInfoSlider()"
+  (mouseleave)="resumeInfoSlider()"
+  (focusin)="pauseInfoSlider()"
+  (focusout)="resumeInfoSlider()"
+  (keydown.arrowleft)="prevInfoSlide()"
+  (keydown.arrowright)="nextInfoSlideManual()"
+  (touchstart)="onInfoTouchStart($event)"
+  (touchend)="onInfoTouchEnd($event)"
+>
   <!-- Minimal Left Navigation Arrow -->
-  <button class="info-nav-arrow left" (click)="prevInfoSlide()" aria-label="Previous Info Slide">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-      stroke-linecap="round" stroke-linejoin="round">
+  <button class="info-nav-arrow left" (click)="prevInfoSlide()" aria-label="Previous slide">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <polyline points="15 18 9 12 15 6"></polyline>
     </svg>
   </button>
@@ -74,7 +141,7 @@
     <div class="info-banner-left">
       <div *ngFor="let slide of infoBannerSlides; let i = index"
         [style.display]="i === currentInfoSlideIndex ? 'block' : 'none'">
-        <h2 class="info-title">{{ slide.title }}</h2>info-nav-arrow right
+        <h2 class="info-title">{{ slide.title }}</h2>
         <p class="info-subtitle">{{ slide.subtitle }}</p>
 
         <div class="info-bullets">
@@ -96,26 +163,37 @@
   </div>
 
   <!-- Minimal Right Navigation Arrow -->
-  <button class="info-nav-arrow right" (click)="nextInfoSlideManual()" aria-label="Next Info Slide">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" linear-gradient(to right, rgba(1,56,58,1) 50%,
-      transparent 100%)>
+  <button class="info-nav-arrow right" (click)="nextInfoSlideManual()" aria-label="Next slide">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <polyline points="9 18 15 12 9 6"></polyline>
     </svg>
   </button>
 
-  <!-- Minimal Slide Indicators / Circles (Matching Image 2) -->
+  <!-- Minimal Slide Indicators / Circles -->
   <div class="info-dots-container" role="tablist" aria-label="Info banner slides">
     <button *ngFor="let slide of infoBannerSlides; let i = index" class="info-dot"
       [class.active]="i === currentInfoSlideIndex" (click)="goToInfoSlide(i)"
-      [attr.aria-label]="'Go to info slide ' + (i + 1)" [attr.aria-selected]="i === currentInfoSlideIndex"
+      [attr.aria-label]="'Go to slide ' + (i + 1)" [attr.aria-selected]="i === currentInfoSlideIndex"
       role="tab"></button>
   </div>
 
   <!-- Right-Side Dissolving Slider & Gradient Overlay -->
   <div class="info-banner-right-slider">
     <div class="info-dissolve-overlay"></div>
-    <img *ngFor="let slide of infoBannerSlides; let i = index" [src]="slide.image" [alt]="slide.title"
-      class="info-slide-img" [class.active]="i === currentInfoSlideIndex" />
+    <img
+      *ngFor="let slide of infoBannerSlides; let i = index"
+      [src]="slide.image"
+      [attr.srcset]="slide.image800 + ' 800w, ' + slide.image + ' 1600w'"
+      sizes="(max-width: 900px) 100vw, 60vw"
+      width="1600"
+      height="900"
+      [attr.loading]="i === 0 ? 'eager' : 'lazy'"
+      [alt]="slide.title + ' — ' + slide.subtitle"
+      (error)="onSlideImgError($event)"
+      class="info-slide-img"
+      [class.active]="i === currentInfoSlideIndex"
+    />
   </div>
 </section>
 

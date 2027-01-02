@@ -11,6 +11,12 @@ export class RoomChangeRequest {
   @Column({ name: 'RequestedRoomId', type: 'int', nullable: true })
   requestedRoomId!: number | null;
 
+  @Column({ name: 'PreferredBlockId', type: 'int', nullable: true })
+  preferredBlockId!: number | null;
+
+  @Column({ name: 'PreferredRoomId', type: 'int', nullable: true })
+  preferredRoomId!: number | null;
+
   @Column({ name: 'NewBedId', type: 'int', nullable: true })
   newBedId!: number | null;
 

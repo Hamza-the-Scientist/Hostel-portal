@@ -1,4 +1,4 @@
-import { Component, Inject, OnInit, inject, signal } from '@angular/core';
+import { Component, HostListener, Inject, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -94,10 +94,11 @@ export interface AllocationConfirmDialogData {
               [max]="maxDate"
               [ngModel]="selectedDate"
               (ngModelChange)="onDateChange($event)"
+              (keydown.enter)="$event.preventDefault(); picker.open()"
               placeholder="Choose closing date"
             />
             <mat-datepicker-toggle matSuffix [for]="picker"></mat-datepicker-toggle>
-            <mat-datepicker #picker></mat-datepicker>
+            <mat-datepicker #picker [touchUi]="isCompactScreen()"></mat-datepicker>
           </mat-form-field>
           <span class="helper-err" *ngIf="validationError()">{{ validationError() }}</span>
         </div>
@@ -165,10 +166,18 @@ export class AllocationConfirmDialogComponent implements OnInit {
 
   daysCount = 14;
   timeString = '23:59';
-  selectedDate: Date = new Date(this.minDate.getTime() + 14 * 86_400_000);
+  selectedDate: Date | null = new Date(this.minDate.getTime() + 14 * 86_400_000);
 
   readonly acting = signal(false);
   readonly serverError = signal('');
+  readonly isCompactScreen = signal(typeof window !== 'undefined' && window.innerWidth < 600);
+
+  @HostListener('window:resize')
+  onResize(): void {
+    if (typeof window !== 'undefined') {
+      this.isCompactScreen.set(window.innerWidth < 600);
+    }
+  }
 
   constructor(@Inject(MAT_DIALOG_DATA) public data: AllocationConfirmDialogData) {}
 
@@ -206,7 +215,10 @@ export class AllocationConfirmDialogComponent implements OnInit {
   }
 
   onDateChange(date: Date | null): void {
-    if (!date) return;
+    if (!date || isNaN(date.getTime())) {
+      this.selectedDate = null;
+      return;
+    }
     const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
     this.selectedDate = d;
     this.daysCount = Math.round((d.getTime() - this.minDate.getTime()) / 86_400_000);
@@ -249,7 +261,7 @@ export class AllocationConfirmDialogComponent implements OnInit {
 
   summaryText(): string {
     const dt = this.buildTargetDateTime();
-    if (!dt) return '';
+    if (!dt || !this.selectedDate) return '';
     const days = Math.max(0, Math.round((this.selectedDate.getTime() - this.minDate.getTime()) / 86_400_000));
     const formatted = new Intl.DateTimeFormat('en-GB', {
       weekday: 'short',

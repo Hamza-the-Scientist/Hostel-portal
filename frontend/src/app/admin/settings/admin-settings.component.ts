@@ -363,7 +363,19 @@ interface NewsBarEditItem {
                   />
                   Show News Bar on Public Website
                 </label>
-                <div class="hp-top-btns">
+                <div class="hp-top-btns" style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+                  <label style="display:inline-flex; align-items:center; gap:0.4rem; font-size:0.84rem; font-weight:600; color:#334155;">
+                    <span>Scroll Speed:</span>
+                    <select
+                      [ngModel]="newsBarSpeed()"
+                      (ngModelChange)="changeNewsBarSpeed($event)"
+                      style="padding:0.35rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.84rem; background:#fff; color:#013828; font-weight:600;"
+                    >
+                      <option [ngValue]="30">Slow (30 px/s)</option>
+                      <option [ngValue]="45">Normal (45 px/s)</option>
+                      <option [ngValue]="70">Fast (70 px/s)</option>
+                    </select>
+                  </label>
                   <button
                     type="button"
                     class="btn-outline"
@@ -432,13 +444,13 @@ interface NewsBarEditItem {
 
                   <div class="grid-3">
                     <div class="field">
-                      <label>Optional Link (/path or https://...)</label>
+                      <label>Optional Link (/path or external URL)</label>
                       <input
                         type="text"
                         maxlength="255"
                         [ngModel]="n.link"
                         (ngModelChange)="updateNewsField(i, 'link', $event)"
-                        placeholder="/merit-list or https://..."
+                        placeholder="/merit-list or external URL"
                       />
                     </div>
                     <div class="field">
@@ -698,6 +710,7 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
 
   readonly newsItems = signal<NewsBarEditItem[]>([]);
   readonly newsBarEnabled = signal<boolean>(true);
+  readonly newsBarSpeed = signal<number>(45);
   readonly newsBarDirty = signal<boolean>(false);
   readonly activePreviewNews = computed(() => this.newsItems().filter((x) => x.isActive && x.text.trim()));
 
@@ -817,9 +830,11 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
           isActive: n.isActive !== false,
         }));
         const enabled = res?.enabled !== false;
+        const speed = [30, 45, 70].includes(Number(res?.speed)) ? Number(res.speed) : 45;
         this.newsItems.set(mapped);
         this.newsBarEnabled.set(enabled);
-        this.initialNewsBarJson = JSON.stringify({ enabled, items: mapped });
+        this.newsBarSpeed.set(speed);
+        this.initialNewsBarJson = JSON.stringify({ enabled, speed, items: mapped });
         this.newsBarDirty.set(false);
       },
       error: () => {},
@@ -827,12 +842,18 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
   }
 
   private recomputeNewsBarDirty() {
-    const cur = JSON.stringify({ enabled: this.newsBarEnabled(), items: this.newsItems() });
+    const cur = JSON.stringify({ enabled: this.newsBarEnabled(), speed: this.newsBarSpeed(), items: this.newsItems() });
     this.newsBarDirty.set(cur !== this.initialNewsBarJson);
   }
 
   toggleNewsBarEnabled(checked: boolean) {
     this.newsBarEnabled.set(checked);
+    this.recomputeNewsBarDirty();
+  }
+
+  changeNewsBarSpeed(speed: number) {
+    const valid = [30, 45, 70].includes(Number(speed)) ? Number(speed) : 45;
+    this.newsBarSpeed.set(valid);
     this.recomputeNewsBarDirty();
   }
 
@@ -876,6 +897,7 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
     const parsed = JSON.parse(this.initialNewsBarJson);
     this.newsItems.set(parsed.items);
     this.newsBarEnabled.set(parsed.enabled);
+    this.newsBarSpeed.set(parsed.speed ?? 45);
     this.newsBarDirty.set(false);
   }
 
@@ -884,6 +906,7 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
     this.admin
       .updateNewsBar({
         enabled: this.newsBarEnabled(),
+        speed: this.newsBarSpeed(),
         items: this.newsItems().map((n) => ({
           text: n.text,
           link: n.link.trim() || null,
@@ -904,9 +927,11 @@ export class AdminSettingsComponent implements OnInit, OnDestroy {
             isActive: n.isActive !== false,
           }));
           const enabled = res?.enabled !== false;
+          const speed = [30, 45, 70].includes(Number(res?.speed)) ? Number(res.speed) : 45;
           this.newsItems.set(mapped);
           this.newsBarEnabled.set(enabled);
-          this.initialNewsBarJson = JSON.stringify({ enabled, items: mapped });
+          this.newsBarSpeed.set(speed);
+          this.initialNewsBarJson = JSON.stringify({ enabled, speed, items: mapped });
           this.newsBarDirty.set(false);
           this.toast.success('News bar updated.');
         },

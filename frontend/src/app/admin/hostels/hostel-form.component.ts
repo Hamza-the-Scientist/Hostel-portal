@@ -1,6 +1,7 @@
 // src/app/admin/hostels/hostel-form.component.ts
 import { Component, inject, OnInit, Inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { HttpEventType } from '@angular/common/http';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { ReactiveFormsModule, FormBuilder, Validators, FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -8,13 +9,23 @@ import { MatIconModule } from '@angular/material/icon';
 import { ToastService } from '../../core/toast.service';
 import { finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
-import { HostelDto } from '../../core/models/admin.model';
+import { HostelDto, HostelImageItemDto } from '../../core/models/admin.model';
 import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 interface FacilityTile {
   name: string;
   icon: string;
   selected: boolean;
+}
+
+interface PendingUploadItem {
+  id: string;
+  file: File;
+  name: string;
+  previewUrl: string;
+  progress: number;
+  status: 'queued' | 'uploading' | 'done' | 'error';
+  error?: string;
 }
 
 @Component({
@@ -155,13 +166,62 @@ interface FacilityTile {
           </div>
 
           <!-- Drag & Drop Upload Zone -->
-          <div class="upload-dropzone" (click)="fileInput.click()">
-            <input #fileInput type="file" accept="image/*" multiple (change)="onFileSelected($event)" style="display: none">
+          <div
+            class="upload-dropzone"
+            [class.drag-over]="isDraggingFile()"
+            (click)="fileInput.click()"
+            (dragover)="onDragOver($event)"
+            (dragleave)="onDragLeave($event)"
+            (drop)="onFileDrop($event)"
+          >
+            <input #fileInput type="file" accept="image/png,image/jpeg,image/webp" multiple (change)="onFileSelected($event)" style="display: none">
             <mat-icon class="dropzone-icon">cloud_upload</mat-icon>
             <div class="dropzone-text">
-              <strong>Click to upload photo(s)</strong> or drag & drop image file
+              <strong>Click to upload photo(s)</strong> or drag &amp; drop image files
             </div>
-            <div class="dropzone-hint">PNG, JPG, WEBP up to 5MB</div>
+            <div class="dropzone-hint">PNG, JPG, WEBP up to 25 MB (auto-resized &amp; compressed via multipart)</div>
+          </div>
+
+          <!-- Upload Queue with Per-File Progress & Retry -->
+          <div class="upload-queue" *ngIf="uploadQueue().length > 0" style="display:flex; flex-direction:column; gap:8px; margin:10px 0;">
+            <div
+              *ngFor="let item of uploadQueue()"
+              style="display:flex; align-items:center; gap:10px; padding:8px 10px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc;"
+            >
+              <img [src]="item.previewUrl" alt="Preview" style="width:44px; height:44px; object-fit:cover; border-radius:6px; flex-shrink:0;" />
+              <div style="flex:1; min-width:0;">
+                <div style="font-size:0.82rem; font-weight:600; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ item.name }}</div>
+                <div style="height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-top:4px;">
+                  <div
+                    [style.width.%]="item.progress"
+                    [style.background]="item.status === 'error' ? '#dc2626' : '#015C3A'"
+                    style="height:100%; transition:width 150ms linear;"
+                  ></div>
+                </div>
+                <div *ngIf="item.status === 'error'" style="font-size:0.75rem; color:#dc2626; margin-top:3px;">{{ item.error }}</div>
+                <div *ngIf="item.status === 'queued'" style="font-size:0.75rem; color:#64748b; margin-top:3px;">Queued (uploads when hostel is saved)</div>
+                <div *ngIf="item.status === 'uploading'" style="font-size:0.75rem; color:#015C3A; margin-top:3px;">Uploading {{ item.progress }}%...</div>
+              </div>
+              <button
+                *ngIf="item.status === 'error' && data?.hostelId"
+                type="button"
+                class="btn-add-tile"
+                (click)="retryUpload(item)"
+                style="padding:4px 10px; font-size:0.76rem;"
+              >
+                Retry
+              </button>
+              <button
+                *ngIf="item.status !== 'uploading'"
+                type="button"
+                class="btn-remove-img"
+                style="position:static;"
+                (click)="removeQueuedUpload(item.id)"
+                title="Dismiss"
+              >
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
           </div>
 
           <!-- Image URL Input Fallback -->
@@ -191,7 +251,17 @@ interface FacilityTile {
           </div>
 
           <!-- Attached Image Thumbnails -->
-          <div class="image-gallery-grid" *ngIf="attachedImages.length > 0">
+          <div class="image-gallery-grid" *ngIf="serverImages().length > 0 || attachedImages.length > 0">
+            <div class="img-preview-card" *ngFor="let img of serverImages(); let i = index">
+              <img [src]="img.thumbUrl || img.imageUrl" alt="Hostel Preview">
+              <span
+                *ngIf="img.isPrimary"
+                style="position:absolute; bottom:6px; left:6px; background:#015C3A; color:#fff; font-size:0.68rem; font-weight:700; padding:2px 6px; border-radius:4px;"
+              >Primary</span>
+              <button type="button" class="btn-remove-img" (click)="removeServerImage(img)" title="Delete Image">
+                <mat-icon>close</mat-icon>
+              </button>
+            </div>
             <div class="img-preview-card" *ngFor="let img of attachedImages; let i = index">
               <img [src]="img" alt="Hostel Preview">
               <button type="button" class="btn-remove-img" (click)="removeImage(i)" title="Remove Image">
@@ -766,6 +836,9 @@ export class HostelFormComponent implements OnInit {
 
   saving = signal(false);
   errorMsg = signal<string | null>(null);
+  isDraggingFile = signal(false);
+  uploadQueue = signal<PendingUploadItem[]>([]);
+  serverImages = signal<HostelImageItemDto[]>([]);
   data: HostelDto | null;
 
   customFacilityInput = '';
@@ -773,7 +846,7 @@ export class HostelFormComponent implements OnInit {
   attachedImages: string[] = [];
 
   private readonly allowedImageTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
-  private readonly maxImageBytes = 5 * 1024 * 1024; // 5 MB
+  private readonly maxImageBytes = 25 * 1024 * 1024; // 25 MB
 
   facilityTiles: FacilityTile[] = [
     { name: 'Attached Bathroom', icon: 'bathtub', selected: true },
@@ -845,7 +918,11 @@ export class HostelFormComponent implements OnInit {
       }
 
       // Restore images
-      if (this.data.images && this.data.images.length > 0) {
+      if (this.data.imageItems && this.data.imageItems.length > 0) {
+        this.serverImages.set(this.data.imageItems);
+        const serverUrls = new Set(this.data.imageItems.map((i) => i.imageUrl));
+        this.attachedImages = (this.data.images || []).filter((u) => !serverUrls.has(u));
+      } else if (this.data.images && this.data.images.length > 0) {
         this.attachedImages = [...this.data.images];
       }
     }
@@ -867,33 +944,165 @@ export class HostelFormComponent implements OnInit {
     this.customFacilityInput = '';
   }
 
+  onDragOver(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.isDraggingFile.set(true);
+  }
+
+  onDragLeave(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.isDraggingFile.set(false);
+  }
+
+  onFileDrop(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.isDraggingFile.set(false);
+    const files = event.dataTransfer?.files;
+    if (files && files.length > 0) {
+      void this.handleFiles(files);
+    }
+  }
+
   onFileSelected(event: Event) {
     const input = event.target as HTMLInputElement;
     if (!input.files || input.files.length === 0) return;
-    this.errorMsg.set(null);
-    for (let i = 0; i < input.files.length; i++) {
-      const file = input.files[i];
-      if (!this.allowedImageTypes.includes(file.type)) {
-        const msg = `Unsupported file "${file.name}". Allowed types: PNG, JPG, WEBP.`;
-        this.errorMsg.set(msg);
-        this.snack.error(msg);
-        continue;
-      }
-      if (file.size > this.maxImageBytes) {
-        const msg = `Image "${file.name}" exceeds the 5MB limit.`;
-        this.errorMsg.set(msg);
-        this.snack.error(msg);
-        continue;
-      }
-      const reader = new FileReader();
-      reader.onload = (e: any) => {
-        if (e.target?.result) {
-          this.attachedImages.push(e.target.result);
-        }
-      };
-      reader.readAsDataURL(file);
-    }
+    void this.handleFiles(input.files);
     input.value = '';
+  }
+
+  private async shrinkImageInBrowser(file: File): Promise<File> {
+    try {
+      if (typeof createImageBitmap !== 'function') return file;
+      const bitmap = await createImageBitmap(file);
+      const maxDim = 2000;
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      const targetW = Math.max(1, Math.round(bitmap.width * scale));
+      const targetH = Math.max(1, Math.round(bitmap.height * scale));
+      if (scale >= 1 && file.size <= 1.5 * 1024 * 1024) {
+        bitmap.close();
+        return file;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        bitmap.close();
+        return file;
+      }
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+      bitmap.close();
+
+      const outType = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, outType, 0.85));
+      if (!blob || blob.size >= file.size) return file;
+      const ext = outType === 'image/webp' ? '.webp' : '.jpg';
+      const cleanBase = file.name.replace(/\.[^.]+$/, '');
+      return new File([blob], `${cleanBase}${ext}`, { type: outType });
+    } catch {
+      return file;
+    }
+  }
+
+  private async handleFiles(fileList: FileList) {
+    this.errorMsg.set(null);
+    const itemsToProcess: PendingUploadItem[] = [];
+    for (let i = 0; i < fileList.length; i++) {
+      const raw = fileList[i];
+      if (!this.allowedImageTypes.includes(raw.type)) {
+        const msg = `Unsupported file "${raw.name}". Allowed types: PNG, JPG, WEBP.`;
+        this.errorMsg.set(msg);
+        this.snack.error(msg);
+        continue;
+      }
+      if (raw.size > this.maxImageBytes) {
+        const msg = `Image "${raw.name}" exceeds the 25 MB limit.`;
+        this.errorMsg.set(msg);
+        this.snack.error(msg);
+        continue;
+      }
+      const processed = await this.shrinkImageInBrowser(raw);
+      itemsToProcess.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file: processed,
+        name: raw.name,
+        previewUrl: URL.createObjectURL(processed),
+        progress: 0,
+        status: 'queued',
+      });
+    }
+    if (itemsToProcess.length === 0) return;
+    this.uploadQueue.update((q) => [...q, ...itemsToProcess]);
+
+    if (this.data?.hostelId) {
+      for (const item of itemsToProcess) {
+        await this.uploadSingleItem(this.data.hostelId, item);
+      }
+    }
+  }
+
+  private async uploadSingleItem(hostelId: number, item: PendingUploadItem): Promise<boolean> {
+    this.patchQueueItem(item.id, { status: 'uploading', progress: 5, error: undefined });
+    try {
+      let latestImages: HostelImageItemDto[] | null = null;
+      await new Promise<void>((resolve, reject) => {
+        this.admin.uploadHostelImages(hostelId, [item.file]).subscribe({
+          next: (ev) => {
+            if (ev.type === HttpEventType.UploadProgress && ev.total) {
+              const pct = Math.min(99, Math.round((100 * ev.loaded) / ev.total));
+              this.patchQueueItem(item.id, { progress: pct });
+            } else if (ev.type === HttpEventType.Response) {
+              latestImages = ev.body?.images || null;
+              resolve();
+            }
+          },
+          error: (err) => reject(err),
+        });
+      });
+      if (latestImages) {
+        this.serverImages.set(latestImages);
+      }
+      this.patchQueueItem(item.id, { status: 'done', progress: 100 });
+      this.uploadQueue.update((q) => q.filter((x) => x.id !== item.id));
+      URL.revokeObjectURL(item.previewUrl);
+      this.snack.success(`Uploaded ${item.name}`);
+      return true;
+    } catch (err: any) {
+      const msg = err?.error?.message || err?.message || 'Upload failed.';
+      this.patchQueueItem(item.id, { status: 'error', error: msg });
+      this.snack.error(msg);
+      return false;
+    }
+  }
+
+  retryUpload(item: PendingUploadItem) {
+    if (this.data?.hostelId) {
+      void this.uploadSingleItem(this.data.hostelId, item);
+    }
+  }
+
+  removeQueuedUpload(id: string) {
+    const found = this.uploadQueue().find((x) => x.id === id);
+    if (found) URL.revokeObjectURL(found.previewUrl);
+    this.uploadQueue.update((q) => q.filter((x) => x.id !== id));
+  }
+
+  private patchQueueItem(id: string, patch: Partial<PendingUploadItem>) {
+    this.uploadQueue.update((q) => q.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  }
+
+  removeServerImage(img: HostelImageItemDto) {
+    if (!this.data?.hostelId) return;
+    this.admin.deleteHostelImage(this.data.hostelId, img.imageId).subscribe({
+      next: (res) => {
+        this.serverImages.set(res?.images || []);
+        this.snack.success('Image deleted.');
+      },
+      error: (err) => this.snack.error(err?.error?.message || 'Failed to delete image.'),
+    });
   }
 
   addImageUrl() {
@@ -939,11 +1148,15 @@ export class HostelFormComponent implements OnInit {
       gender: this.form.value.gender as 'Male' | 'Female',
       address: this.form.value.address!.trim(),
       totalRooms: Number(this.form.value.totalRooms || 0),
+      allocationOrder: Number(this.form.value.allocationOrder || 1),
       description: (this.form.value.description || '').trim(),
       eligibilityRequirement: (this.form.value.eligibilityRequirement || '').trim(),
+      wardenName: (this.form.value.wardenName || '').trim(),
+      wardenPhone: (this.form.value.wardenPhone || '').trim(),
+      wardenEmail: (this.form.value.wardenEmail || '').trim(),
       isActive: this.form.value.isActive !== false,
       amenities: selectedAmenities,
-      images: this.attachedImages
+      images: this.attachedImages.filter((u) => !/^data:image\//i.test(u))
     };
 
     const req = this.data
@@ -951,7 +1164,14 @@ export class HostelFormComponent implements OnInit {
       : this.admin.createHostel(payload);
 
     req.pipe(finalize(() => this.saving.set(false))).subscribe({
-      next: () => {
+      next: async (saved) => {
+        const targetId = saved?.hostelId || this.data?.hostelId;
+        const queued = this.uploadQueue().filter((q) => q.status === 'queued' || q.status === 'error');
+        if (targetId && queued.length > 0) {
+          for (const item of queued) {
+            await this.uploadSingleItem(targetId, item);
+          }
+        }
         this.dialogRef.close(true);
       },
       error: (err) => {

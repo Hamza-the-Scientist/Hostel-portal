@@ -141,6 +141,25 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
         <div class="desc-box">
           <div class="lbl">Request Reason</div>
           <p>{{ sel.reason || '—' }}</p>
+          <div *ngIf="sel.preferredBlockName || sel.preferredRoomNumber" style="margin-top:10px; padding-top:10px; border-top:1px solid #e2e8f0; font-size:0.88rem;">
+            <strong>Student Preference:</strong>
+            {{ sel.preferredBlockName || 'Any Block' }}
+            <span *ngIf="sel.preferredRoomNumber"> &bull; Room {{ sel.preferredRoomNumber }}</span>
+            <span
+              *ngIf="sel.preferredRoomId && sel.preferredRoomVacantBeds !== null"
+              style="margin-left:8px; padding:2px 8px; border-radius:999px; font-size:0.76rem; font-weight:700;"
+              [style.background]="sel.preferredRoomVacantBeds > 0 ? '#dcfce7' : '#fef2f2'"
+              [style.color]="sel.preferredRoomVacantBeds > 0 ? '#166534' : '#991b1b'"
+            >
+              {{ sel.preferredRoomVacantBeds > 0 ? (sel.preferredRoomVacantBeds + ' vacant bed(s)') : 'No longer available' }}
+            </span>
+          </div>
+          <div
+            *ngIf="sel.preferredRoomId && sel.preferredRoomVacantBeds === 0"
+            style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:0.82rem; font-weight:600;"
+          >
+            Warning: The student's preferred room no longer has a vacant bed. Please choose another available bed in the same hostel.
+          </div>
         </div>
 
         <div class="action-box" *ngIf="canAct(sel.status)">
@@ -306,7 +325,16 @@ export class AdminRoomChangesComponent implements OnInit {
     this.selected.set(r);
     if (this.canAct(r.status)) {
       this.admin.getAvailableBedsForResident(r.residentId).subscribe({
-        next: (beds) => this.availableBeds.set(beds || []),
+        next: (beds) => {
+          const list = beds || [];
+          this.availableBeds.set(list);
+          if (r.preferredRoomId) {
+            const match = list.find((b: any) => Number(b.roomId) === Number(r.preferredRoomId));
+            if (match) {
+              this.selectedBedId = match.bedId;
+            }
+          }
+        },
         error: () => {},
       });
     }

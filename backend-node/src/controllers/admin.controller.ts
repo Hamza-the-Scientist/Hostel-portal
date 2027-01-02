@@ -5,6 +5,8 @@ import { CycleResetService, ResetMode } from '../services/cycle-reset.service';
 import { MeritPdfService } from '../services/merit-pdf.service';
 import { PublishedMeritService } from '../services/published-merit.service';
 import { SeatDistributionService } from '../services/seat-distribution.service';
+import { HostelImageService } from '../services/hostel-image.service';
+import { ManualAllocationService } from '../services/manual-allocation.service';
 import { isDemoResetEnabled } from '../utils/allocation-lock';
 
 const adminService = new AdminService();
@@ -109,6 +111,48 @@ export class AdminController {
     }
   }
 
+  static async uploadHostelImages(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const files = (req.files as Express.Multer.File[]) || [];
+      const images = await HostelImageService.uploadImages(id, files, {
+        userId: req.user!.userId,
+        ipAddress: req.ip || null,
+      });
+      res.status(201).json({ images });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async deleteHostelImage(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const hostelId = parseInt(req.params.id, 10);
+      const imageId = parseInt(req.params.imageId, 10);
+      const images = await HostelImageService.deleteImage(hostelId, imageId, {
+        userId: req.user!.userId,
+        ipAddress: req.ip || null,
+      });
+      res.json({ images });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async reorderHostelImages(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const hostelId = parseInt(req.params.id, 10);
+      const imageIds = Array.isArray(req.body?.imageIds) ? req.body.imageIds : [];
+      const images = await HostelImageService.reorderImages(hostelId, imageIds, {
+        userId: req.user!.userId,
+        ipAddress: req.ip || null,
+      });
+      res.json({ images });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getResidents(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { isCurrentResident, hostelId } = req.query;
@@ -144,6 +188,31 @@ export class AdminController {
       }
       const result = await adminService.assignResidentChallan(residentId, actorFromReq(req));
       res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async previewBulkResidentChallans(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const scope = typeof req.query.scope === 'string' ? req.query.scope : 'all';
+      const hostelId = req.query.hostelId ? parseInt(String(req.query.hostelId), 10) : undefined;
+      const residentIds =
+        typeof req.query.residentIds === 'string'
+          ? req.query.residentIds
+              .split(',')
+              .map((x) => parseInt(x.trim(), 10))
+              .filter((x) => !isNaN(x))
+          : undefined;
+      res.json(await adminService.previewBulkResidentChallans({ scope, hostelId, residentIds }));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async assignBulkResidentChallans(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await adminService.assignBulkResidentChallans(req.body || {}, actorFromReq(req)));
     } catch (error) {
       next(error);
     }
@@ -513,6 +582,35 @@ export class AdminController {
     }
   }
 
+  static async previewStartNextRound(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roundId = parseInt(req.params.roundId, 10);
+      res.json(await AllocationEngineService.previewStartNextRound(roundId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async startNextRound(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const roundId = parseInt(req.params.roundId, 10);
+      if (req.body?.confirm !== true) {
+        res.status(400).json({ message: 'Confirmation (confirm: true) is required to close this round and start the next.' });
+        return;
+      }
+      const actor = actorFromReq(req);
+      res.json(
+        await AllocationEngineService.closeRoundAndOpenNext(roundId, 'Manual', {
+          userId: actor.userId,
+          name: actor.email || 'Admin',
+          ipAddress: actor.ipAddress,
+        })
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async generateMeritList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const actor = actorFromReq(req);
@@ -558,6 +656,8 @@ export class AdminController {
           hostelId: req.query.hostelId ? parseInt(req.query.hostelId as string, 10) : undefined,
           status: req.query.status as string | undefined,
           search: req.query.search as string | undefined,
+          page: req.query.page ? parseInt(String(req.query.page), 10) : undefined,
+          pageSize: req.query.pageSize ? parseInt(String(req.query.pageSize), 10) : undefined,
         })
       );
     } catch (error) {
@@ -758,6 +858,45 @@ export class AdminController {
           { userId: actor.userId, ipAddress: actor.ipAddress }
         )
       );
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getAssignRoomOptions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      res.json(await ManualAllocationService.getAssignRoomOptions(id));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async assignRoomManually(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const bedId = Number(req.body?.bedId);
+      const reason = String(req.body?.reason || '');
+      res.status(201).json(await ManualAllocationService.assignRoomManually(id, bedId, reason, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async removeManualAssignment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const reason = String(req.body?.reason || '');
+      res.json(await ManualAllocationService.removeManualAssignment(id, reason, actorFromReq(req)));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getEligibleApplicantsForBed(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const bedId = parseInt(req.params.bedId, 10);
+      res.json(await ManualAllocationService.getEligibleApplicantsForBed(bedId));
     } catch (error) {
       next(error);
     }

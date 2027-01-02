@@ -59,10 +59,10 @@ export class HostelService {
     ]);
 
     return hostels.map((h) => {
-      let mainImg = h.images && h.images.find((i) => i.isPrimary)?.imageUrl;
-      if (!mainImg && h.images && h.images.length > 0) {
-        mainImg = h.images[0].imageUrl;
-      }
+      const sortedImgs = h.images
+        ? [...h.images].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.imageId - b.imageId)
+        : [];
+      let mainImg = sortedImgs.find((i) => i.isPrimary)?.imageUrl || sortedImgs[0]?.imageUrl;
       if (!mainImg) {
         mainImg = h.gender === 'Female' ? '/images/hostel-1.svg' : '/images/hostel-2.svg';
       }
@@ -99,7 +99,9 @@ export class HostelService {
 
     const cap = capMap.get(hostel.hostelId) || { totalRooms: 0, totalCapacity: 0 };
 
-    const images = hostel.images ? hostel.images.map((i) => i.imageUrl) : [];
+    const images = hostel.images
+      ? [...hostel.images].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.imageId - b.imageId).map((i) => i.imageUrl)
+      : [];
     if (images.length === 0) {
       images.push(hostel.gender === 'Female' ? '/images/hostel-3.svg' : '/images/hostel-4.svg');
     }

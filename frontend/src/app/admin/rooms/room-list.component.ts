@@ -370,7 +370,13 @@ interface HostelRoomGroup {
                       [size]="40"
                     ></app-student-avatar>
                     <div class="occupant-info">
-                      <div class="occupant-name">{{ occ.name }}</div>
+                      <div class="occupant-name">
+                        {{ occ.name }}
+                        <span
+                          *ngIf="$any(occ).isManual"
+                          style="margin-left:6px; padding:1px 6px; border-radius:999px; font-size:0.68rem; font-weight:700; background:#fef3c7; color:#92400e;"
+                        >Manual</span>
+                      </div>
                       <div class="occupant-meta">
                         <span>{{ occ.rollNumber }}</span>
                         <span *ngIf="occ.department">• {{ occ.department }}</span>
@@ -382,8 +388,18 @@ interface HostelRoomGroup {
                     </span>
                   </ng-container>
                   <ng-template #vacantBedTpl>
-                    <span class="vacant-label" *ngIf="b.status !== 'Maintenance'">Vacant</span>
-                    <span class="maint-label" *ngIf="b.status === 'Maintenance'">Under Maintenance</span>
+                    <div style="display:flex; align-items:center; justify-content:space-between; width:100%; gap:8px;">
+                      <span class="vacant-label" *ngIf="b.status !== 'Maintenance'">Vacant</span>
+                      <span class="maint-label" *ngIf="b.status === 'Maintenance'">Under Maintenance</span>
+                      <button
+                        *ngIf="b.status === 'Available'"
+                        type="button"
+                        (click)="$event.stopPropagation(); openAssignApplicantModal(b)"
+                        style="padding:4px 10px; border-radius:6px; border:1px solid #015C3A; background:#fff; color:#015C3A; font-size:0.76rem; font-weight:700; cursor:pointer;"
+                      >
+                        Assign applicant
+                      </button>
+                    </div>
                   </ng-template>
                 </div>
               </div>
@@ -401,6 +417,59 @@ interface HostelRoomGroup {
             Edit Room
           </button>
           <button type="button" class="btn-modal-close" (click)="closeRoomModal()">Close</button>
+        </div>
+      </app-modal-shell>
+
+      <!-- ASSIGN APPLICANT TO VACANT BED MODAL -->
+      <app-modal-shell
+        *ngIf="assignBedTarget() as ab"
+        [title]="'Assign Applicant to ' + ab.bedLabel"
+        [subtitle]="(roomDetail()?.hostelName || '') + ' • Room ' + (roomDetail()?.roomNumber || '')"
+        size="confirm"
+        [closeOnBackdrop]="!assigningApplicant()"
+        [closeOnEsc]="!assigningApplicant()"
+        (closed)="assignBedTarget.set(null)"
+      >
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <input
+            type="text"
+            [(ngModel)]="assignApplicantSearch"
+            placeholder="Search eligible applicant by name, roll no, CNIC, district..."
+            style="padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.88rem;"
+          />
+          <div *ngIf="loadingEligibleApplicants()" style="font-size:0.85rem; color:#64748b;">Loading eligible applicants...</div>
+          <div *ngIf="!loadingEligibleApplicants() && filteredEligibleApplicants().length === 0" style="font-size:0.85rem; color:#64748b; padding:8px 0;">
+            No eligible fee-verified applicants found for this hostel.
+          </div>
+          <div *ngIf="!loadingEligibleApplicants() && filteredEligibleApplicants().length > 0" style="max-height:200px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px;">
+            <label
+              *ngFor="let a of filteredEligibleApplicants()"
+              style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-bottom:1px solid #f1f5f9; cursor:pointer; font-size:0.85rem;"
+            >
+              <input type="radio" name="pickedApplicant" [value]="a.applicationId" [ngModel]="pickedApplicationId()" (ngModelChange)="pickedApplicationId.set($event)" />
+              <div style="flex:1;">
+                <div style="font-weight:700; color:#0f172a;">{{ a.fullName }} <span style="color:#64748b; font-weight:500;">({{ a.rollNumber }})</span></div>
+                <div style="font-size:0.78rem; color:#64748b;">{{ a.district }} &bull; {{ a.department }} &bull; CPN: {{ a.cpn ?? '—' }}</div>
+              </div>
+            </label>
+          </div>
+          <textarea
+            rows="2"
+            [(ngModel)]="assignBedReason"
+            placeholder="Reason for manual assignment (required)..."
+            style="padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.88rem; font-family:inherit;"
+          ></textarea>
+        </div>
+        <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn-modal-close" (click)="assignBedTarget.set(null)" [disabled]="assigningApplicant()">Cancel</button>
+          <button
+            type="button"
+            class="btn-edit-room-modal"
+            (click)="confirmAssignApplicantToBed()"
+            [disabled]="assigningApplicant() || !pickedApplicationId() || !assignBedReason.trim()"
+          >
+            {{ assigningApplicant() ? 'Assigning...' : 'Assign Applicant' }}
+          </button>
         </div>
       </app-modal-shell>
 
@@ -1265,6 +1334,68 @@ export class RoomListComponent implements OnInit {
         studentId: bed.occupant.studentId,
       },
     });
+  }
+
+  assignBedTarget = signal<BedDetailDto | null>(null);
+  eligibleApplicants = signal<any[]>([]);
+  loadingEligibleApplicants = signal(false);
+  assigningApplicant = signal(false);
+  pickedApplicationId = signal<number | null>(null);
+  assignApplicantSearch = '';
+  assignBedReason = '';
+
+  filteredEligibleApplicants(): any[] {
+    const q = this.assignApplicantSearch.trim().toLowerCase();
+    const list = this.eligibleApplicants();
+    if (!q) return list;
+    return list.filter(
+      (a) =>
+        (a.fullName || '').toLowerCase().includes(q) ||
+        (a.rollNumber || '').toLowerCase().includes(q) ||
+        (a.cnic || '').toLowerCase().includes(q) ||
+        (a.district || '').toLowerCase().includes(q)
+    );
+  }
+
+  openAssignApplicantModal(bed: BedDetailDto) {
+    this.assignBedTarget.set(bed);
+    this.pickedApplicationId.set(null);
+    this.assignApplicantSearch = '';
+    this.assignBedReason = '';
+    this.loadingEligibleApplicants.set(true);
+    this.admin
+      .getEligibleApplicantsForBed(bed.bedId)
+      .pipe(finalize(() => this.loadingEligibleApplicants.set(false)))
+      .subscribe({
+        next: (res) => this.eligibleApplicants.set(res?.applicants || []),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to load eligible applicants.'),
+      });
+  }
+
+  confirmAssignApplicantToBed() {
+    const bed = this.assignBedTarget();
+    const appId = this.pickedApplicationId();
+    if (!bed || !appId || !this.assignBedReason.trim()) return;
+    this.assigningApplicant.set(true);
+    this.admin
+      .assignRoomManually(appId, { bedId: bed.bedId, reason: this.assignBedReason.trim() })
+      .pipe(finalize(() => this.assigningApplicant.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.assignBedTarget.set(null);
+          this.snack.success(res?.message || 'Applicant assigned to bed.');
+          const roomId = this.roomDetail()?.roomId;
+          if (roomId) {
+            this.admin.getRoomDetail(roomId).subscribe({
+              next: (rd) => this.roomDetail.set(rd),
+              error: () => {},
+            });
+          }
+          this.loadHostels();
+          this.loadRooms(this.selectedHostel()?.hostelId ?? null);
+        },
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to assign applicant.'),
+      });
   }
 
   getOccupancyPercent(h: RoomHostelSummaryDto): number {

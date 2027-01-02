@@ -56,6 +56,7 @@ export interface HostelReadinessRow {
   name: string;
   gender: string;
   state: ReadinessState;
+  outdatedReason?: string | null;
   applicantsNow: number;
   applicantsAtDistribution: number | null;
 }
@@ -650,15 +651,38 @@ export class SeatDistributionService {
     }
     const ctx = await this.loadBulkContext(round.academicYear, round);
 
+    const manualAfterRows: Array<{ hostelId: number; latestManualAt: Date }> = await AppDataSource.query(
+      `SELECT bl.HostelId AS hostelId, MAX(al.CreatedAt) AS latestManualAt
+       FROM Allocations al
+       INNER JOIN Beds b ON b.BedId = al.BedId
+       INNER JOIN Rooms r ON r.RoomId = b.RoomId
+       INNER JOIN Floors f ON f.FloorId = r.FloorId
+       INNER JOIN Blocks bl ON bl.BlockId = f.BlockId
+       WHERE al.IsManual = 1 AND al.IsActive = 1 AND al.IsDeleted = 0
+       GROUP BY bl.HostelId`
+    );
+    const latestManualByHostel = new Map<number, number>();
+    for (const mr of manualAfterRows) {
+      if (mr.latestManualAt) {
+        latestManualByHostel.set(Number(mr.hostelId), new Date(mr.latestManualAt).getTime());
+      }
+    }
+
     const hostels: HostelReadinessRow[] = ctx.hostels.map((h) => {
       const data = this.computeHostelFromContext(h, round.academicYear, round.roundNumber, ctx, false);
       const run = data.latestRun;
       let state: ReadinessState = 'NOT_DISTRIBUTED';
+      let outdatedReason: string | null = null;
       if (run) {
-        if (run.poolSignature && run.poolSignature !== data.poolSignature) {
+        const manualTs = latestManualByHostel.get(h.hostelId) || 0;
+        const runTs = run.createdAt ? new Date(run.createdAt).getTime() : 0;
+        const hasManualAfter = manualTs > runTs;
+        if (hasManualAfter || (run.poolSignature && run.poolSignature !== data.poolSignature)) {
           state = 'OUTDATED';
+          outdatedReason = hasManualAfter ? 'manual assignment' : 'pool changed';
         } else if (!run.poolSignature && run.totalApplicants !== data.totalApplicants) {
           state = 'OUTDATED';
+          outdatedReason = 'pool changed';
         } else {
           state = 'DONE';
         }
@@ -668,6 +692,7 @@ export class SeatDistributionService {
         name: h.name,
         gender: h.gender,
         state,
+        outdatedReason,
         applicantsNow: data.totalApplicants,
         applicantsAtDistribution: run ? run.totalApplicants : null,
       };

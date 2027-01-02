@@ -69,8 +69,38 @@
       <div class="form-row">
         <div class="form-group">
           <label for="preferred-block">Preferred Block (Optional)</label>
-          <input id="preferred-block" name="preferredBlock" type="text" class="form-control"
-            [(ngModel)]="form.preferredBlock" placeholder="e.g. Block B, Block C..." />
+          <select
+            id="preferred-block"
+            name="preferredBlockId"
+            class="form-control"
+            [ngModel]="selectedBlockId()"
+            (ngModelChange)="onBlockChange($event)"
+            [disabled]="optionsLoading()"
+          >
+            <option [ngValue]="null">No preference</option>
+            @for (b of optionBlocks(); track b.blockId) {
+              <option [ngValue]="b.blockId">{{ b.blockName }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="preferred-room">Preferred Room (Optional)</label>
+          <select
+            id="preferred-room"
+            name="preferredRoomId"
+            class="form-control"
+            [ngModel]="selectedRoomId()"
+            (ngModelChange)="onRoomChange($event)"
+            [disabled]="!selectedBlockId() || availableRoomsForBlock().length === 0"
+          >
+            <option [ngValue]="null">No preference</option>
+            @for (rm of availableRoomsForBlock(); track rm.roomId) {
+              <option [ngValue]="rm.roomId">
+                Room {{ rm.roomNumber }} - {{ rm.vacantBeds }} vacant {{ rm.vacantBeds === 1 ? 'bed' : 'beds' }}
+              </option>
+            }
+          </select>
         </div>
       </div>
 
@@ -194,8 +224,14 @@
         </div>
         <div class="request-card__body">
           <p class="request-card__reason">{{ req.reason }}</p>
-          @if (req.preferredBlock) {
-          <p class="request-card__preferred">Preferred: <strong>{{ req.preferredBlock }}</strong></p>
+          @if (req.preferredBlockName || req.preferredRoomNumber) {
+          <p class="request-card__preferred">
+            Preferred:
+            <strong>
+              {{ req.preferredBlockName || 'Any Block' }}
+              @if (req.preferredRoomNumber) { &bull; Room {{ req.preferredRoomNumber }} }
+            </strong>
+          </p>
           }
         </div>
         @if (req.adminRemarks) {

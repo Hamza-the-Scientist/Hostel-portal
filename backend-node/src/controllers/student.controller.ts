@@ -310,6 +310,16 @@ export class StudentController {
     }
   }
 
+  static async getRoomChangeOptions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) { res.status(401).json({ message: 'Unauthorized' }); return; }
+      res.json(await studentService.getRoomChangeOptions(userId));
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getRoomChangeRequests(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = req.user?.userId;

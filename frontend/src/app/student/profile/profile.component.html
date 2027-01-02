@@ -25,15 +25,35 @@
     <section class="card section-card">
       <div class="section-header">
         <div class="avatar-title-wrap">
-          <app-student-avatar
-            [name]="p.verifiedInfo.fullName"
-            [hasPhoto]="p.photo?.hasPhoto"
-            [photoVersion]="p.photo?.photoVersion"
-            [size]="68"
-          ></app-student-avatar>
+          <div style="display:flex; flex-direction:column; align-items:center; gap:6px;">
+            <app-student-avatar
+              [name]="p.verifiedInfo.fullName"
+              [hasPhoto]="p.photo?.hasPhoto"
+              [photoVersion]="p.photo?.photoVersion"
+              [size]="68"
+            ></app-student-avatar>
+            <input
+              #profilePhotoInput
+              type="file"
+              accept="image/jpeg,image/png"
+              (change)="onPhotoBoxFileSelected($event)"
+              [disabled]="uploadingType() === 'Photo' || isAllocationLocked()"
+              hidden
+            />
+            <button
+              type="button"
+              id="change-photo-btn"
+              (click)="profilePhotoInput.click()"
+              [disabled]="uploadingType() === 'Photo' || isAllocationLocked()"
+              style="padding:3px 9px; font-size:0.74rem; font-weight:700; border-radius:6px; border:1px solid #015C3A; background:#fff; color:#015C3A; cursor:pointer;"
+              [style.opacity]="isAllocationLocked() ? '0.5' : '1'"
+            >
+              {{ uploadingType() === 'Photo' ? 'Uploading...' : 'Change photo' }}
+            </button>
+          </div>
           <div>
             <h2 class="section-title">Verified University Information</h2>
-            <p class="section-sub">Official academic record from University of Sindh (read-only)</p>
+            <p class="section-sub">Official academic record from University of Sindh (read-only) &bull; Photo: JPG/PNG, max 2 MB, plain white background</p>
           </div>
         </div>
         <span class="locked-badge">
@@ -410,9 +430,10 @@
             [disabled]="savingDraft() || submitting() || isAllocationLocked()"
             (click)="saveDraft()"
           >
-            {{ savingDraft() ? 'Saving Draft...' : 'Save Draft' }}
+            {{ savingDraft() ? 'Saving...' : (p.isLocked ? 'Save Contact Numbers' : 'Save Draft') }}
           </button>
           <button
+            *ngIf="!p.isLocked"
             type="button"
             class="btn-submit"
             [disabled]="savingDraft() || submitting() || isAllocationLocked()"
@@ -424,6 +445,34 @@
       </form>
     </section>
   </ng-container>
+
+  <!-- Square Crop Photo Preview Modal -->
+  <app-modal-shell
+    *ngIf="photoCropPreview() as crop"
+    title="Preview Profile Photo"
+    subtitle="JPG or PNG (max 2 MB) • Plain white background recommended"
+    size="confirm"
+    [closeOnBackdrop]="uploadingType() !== 'Photo'"
+    (closed)="cancelPhotoCrop()"
+  >
+    <div style="display:flex; flex-direction:column; align-items:center; gap:12px; padding:8px 0;">
+      <div style="width:180px; height:180px; border-radius:12px; overflow:hidden; border:2px solid #015C3A; background:#f8fafc;">
+        <img [src]="crop.dataUrl" alt="Square photo preview" style="width:100%; height:100%; object-fit:cover;" />
+      </div>
+      <div
+        *ngIf="photoBgWarning()"
+        style="background:#fffbeb; border:1px solid #fde68a; color:#92400e; padding:8px 12px; border-radius:8px; font-size:0.82rem; text-align:center;"
+      >
+        &#9888; {{ photoBgWarning() }}
+      </div>
+    </div>
+    <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn-draft" (click)="cancelPhotoCrop()" [disabled]="uploadingType() === 'Photo'">Cancel</button>
+      <button type="button" class="btn-submit" (click)="confirmPhotoCropUpload()" [disabled]="uploadingType() === 'Photo'">
+        {{ uploadingType() === 'Photo' ? 'Uploading...' : 'Upload Photo' }}
+      </button>
+    </div>
+  </app-modal-shell>
 
   <!-- Document Preview Modal -->
   <div class="preview-backdrop" *ngIf="previewModal() as pm" (click)="closePreviewModal()">

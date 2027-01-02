@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { AppDataSource } from '../config/database';
 import { ApplicationStatus } from '../domain/application-status';
 import { Allocation } from '../entities/Allocation';
@@ -45,6 +46,146 @@ export function serializePublicEntry(
 }
 
 export class PublishedMeritService {
+  private static snapshotCache: {
+    etag: string;
+    lists: any[];
+    summary: { hasPublished: boolean; lists: any[] };
+    rounds: Map<
+      number,
+      {
+        etag: string;
+        roundNumber: number;
+        academicYear: string;
+        version: number;
+        publishedAt: Date;
+        feeDeadline: Date | null;
+        counts: { allocated: number; waitlisted: number; total: number };
+        hostels: string[];
+        departments: string[];
+        entries: PublishedMeritEntry[];
+      }
+    >;
+  } | null = null;
+
+  static invalidateSnapshot(): void {
+    this.snapshotCache = null;
+  }
+
+  private static async ensureSnapshot() {
+    if (this.snapshotCache) {
+      return this.snapshotCache;
+    }
+
+    const activeLists = await AppDataSource.getRepository(PublishedMeritList).find({
+      where: { isActive: true },
+      order: { publishId: 'DESC' },
+    });
+
+    if (activeLists.length === 0) {
+      this.snapshotCache = {
+        etag: '"merit-empty"',
+        lists: [],
+        summary: { hasPublished: false, lists: [] },
+        rounds: new Map(),
+      };
+      return this.snapshotCache;
+    }
+
+    const roundIds = Array.from(new Set(activeLists.map((l) => l.roundId)));
+    const rounds = await AppDataSource.getRepository(AllocationRound)
+      .createQueryBuilder('r')
+      .where('r.roundId IN (:...roundIds)', { roundIds })
+      .getMany();
+    const roundMap = new Map(rounds.map((r) => [r.roundId, r]));
+
+    const lists: any[] = [];
+    const summaryLists: any[] = [];
+    const roundsMap = new Map<
+      number,
+      {
+        etag: string;
+        roundNumber: number;
+        academicYear: string;
+        version: number;
+        publishedAt: Date;
+        feeDeadline: Date | null;
+        counts: { allocated: number; waitlisted: number; total: number };
+        hostels: string[];
+        departments: string[];
+        entries: PublishedMeritEntry[];
+      }
+    >();
+
+    // Keep newest active list per roundNumber
+    const seenRounds = new Set<number>();
+    for (const pub of activeLists) {
+      const round = roundMap.get(pub.roundId);
+      if (!round || seenRounds.has(round.roundNumber)) continue;
+      seenRounds.add(round.roundNumber);
+
+      const entries = await AppDataSource.getRepository(PublishedMeritEntry).find({
+        where: { publishId: pub.publishId },
+        order: { sr: 'ASC' },
+      });
+      const allocatedCount = entries.filter((e) => e.status === 'Allocated').length;
+      const waitlistedCount = entries.filter((e) => e.status === 'Waitlisted').length;
+      const counts = { allocated: allocatedCount, waitlisted: waitlistedCount, total: entries.length };
+      const hostels = Array.from(new Set(entries.map((e) => e.hostelName).filter((h) => h && h !== '—'))).sort();
+      const departments = Array.from(new Set(entries.map((e) => e.department).filter((d) => d && d !== '—'))).sort();
+      const roundEtag = `"merit-r${round.roundNumber}-p${pub.publishId}-v${pub.version}"`;
+
+      roundsMap.set(round.roundNumber, {
+        etag: roundEtag,
+        roundNumber: round.roundNumber,
+        academicYear: round.academicYear,
+        version: pub.version,
+        publishedAt: pub.publishedAt,
+        feeDeadline: round.deadlineAt,
+        counts,
+        hostels,
+        departments,
+        entries,
+      });
+
+      summaryLists.push({
+        roundNumber: round.roundNumber,
+        academicYear: round.academicYear,
+        version: pub.version,
+        publishedAt: pub.publishedAt,
+        feeDeadline: round.deadlineAt,
+        counts,
+      });
+
+      lists.push({
+        roundNumber: round.roundNumber,
+        academicYear: round.academicYear,
+        version: pub.version,
+        publishedAt: pub.publishedAt,
+        feeDeadline: round.deadlineAt,
+        maskCnic: pub.maskCnic,
+        counts,
+        previewRows: entries.slice(0, 10).map((e) => serializePublicEntry(e, pub.maskCnic)),
+      });
+    }
+
+    lists.sort((a, b) => a.roundNumber - b.roundNumber);
+    summaryLists.sort((a, b) => a.roundNumber - b.roundNumber);
+
+    const hash = crypto
+      .createHash('sha1')
+      .update(summaryLists.map((s) => `${s.roundNumber}:${s.version}:${s.counts.total}`).join('|'))
+      .digest('hex')
+      .slice(0, 16);
+
+    this.snapshotCache = {
+      etag: `"merit-${hash}"`,
+      lists,
+      summary: { hasPublished: summaryLists.length > 0, lists: summaryLists },
+      rounds: roundsMap,
+    };
+    return this.snapshotCache;
+  }
+
   private static async buildSnapshotRows(round: AllocationRound) {
     const [allocs, merits, apps] = await Promise.all([
       AppDataSource.getRepository(Allocation).find({
@@ -238,6 +379,8 @@ export class PublishedMeritService {
       return newList;
     });
 
+    this.invalidateSnapshot();
+
     return {
       publishId: savedList.publishId,
       roundId: savedList.roundId,
@@ -288,53 +431,20 @@ export class PublishedMeritService {
       );
     });
 
+    this.invalidateSnapshot();
+
     return { message: `Round ${round.roundNumber} merit list unpublished.` };
   }
 
-  // ── Public API (no login) ──────────────────────────────────────────────────
+  // ── Public API (no login, served from in-memory snapshot) ──────────────────
+  static async getPublicSummary() {
+    const snap = await this.ensureSnapshot();
+    return { ...snap.summary, etag: snap.etag };
+  }
+
   static async getPublicLists() {
-    const activeLists = await AppDataSource.getRepository(PublishedMeritList).find({
-      where: { isActive: true },
-      order: { publishId: 'DESC' },
-    });
-    if (activeLists.length === 0) return { lists: [] };
-
-    const roundIds = Array.from(new Set(activeLists.map((l) => l.roundId)));
-    const rounds = await AppDataSource.getRepository(AllocationRound)
-      .createQueryBuilder('r')
-      .where('r.roundId IN (:...roundIds)', { roundIds })
-      .getMany();
-    const roundMap = new Map(rounds.map((r) => [r.roundId, r]));
-
-    const result = [];
-    for (const pub of activeLists) {
-      const round = roundMap.get(pub.roundId);
-      if (!round) continue;
-      const entries = await AppDataSource.getRepository(PublishedMeritEntry).find({
-        where: { publishId: pub.publishId },
-        order: { sr: 'ASC' },
-      });
-      const allocatedCount = entries.filter((e) => e.status === 'Allocated').length;
-      const waitlistedCount = entries.filter((e) => e.status === 'Waitlisted').length;
-
-      result.push({
-        roundNumber: round.roundNumber,
-        academicYear: round.academicYear,
-        version: pub.version,
-        publishedAt: pub.publishedAt,
-        feeDeadline: round.deadlineAt,
-        maskCnic: pub.maskCnic,
-        counts: {
-          allocated: allocatedCount,
-          waitlisted: waitlistedCount,
-          total: entries.length,
-        },
-        previewRows: entries.slice(0, 10).map((e) => serializePublicEntry(e, pub.maskCnic)),
-      });
-    }
-
-    result.sort((a, b) => a.roundNumber - b.roundNumber);
-    return { lists: result };
+    const snap = await this.ensureSnapshot();
+    return { lists: snap.lists, etag: snap.etag };
   }
 
   static async getPublicRoundEntries(
@@ -348,46 +458,13 @@ export class PublishedMeritService {
       q?: string;
     }
   ) {
-    const rounds = await AppDataSource.getRepository(AllocationRound).find({
-      where: { roundNumber },
-      order: { roundId: 'DESC' },
-    });
-    if (rounds.length === 0) {
+    const snap = await this.ensureSnapshot();
+    const roundSnap = snap.rounds.get(roundNumber);
+    if (!roundSnap) {
       throw { status: 404, message: 'Published merit list not found.' };
     }
 
-    let pub: PublishedMeritList | null = null;
-    let round: AllocationRound | null = null;
-    for (const r of rounds) {
-      const found = await AppDataSource.getRepository(PublishedMeritList).findOne({
-        where: { roundId: r.roundId, isActive: true },
-        order: { version: 'DESC' },
-      });
-      if (found) {
-        pub = found;
-        round = r;
-        break;
-      }
-    }
-
-    if (!pub || !round) {
-      throw { status: 404, message: 'Published merit list not found.' };
-    }
-
-    const allEntries = await AppDataSource.getRepository(PublishedMeritEntry).find({
-      where: { publishId: pub.publishId },
-      order: { sr: 'ASC' },
-    });
-
-    const hostels = Array.from(new Set(allEntries.map((e) => e.hostelName).filter((h) => h && h !== '—'))).sort();
-    const departments = Array.from(new Set(allEntries.map((e) => e.department).filter((d) => d && d !== '—'))).sort();
-    const counts = {
-      allocated: allEntries.filter((e) => e.status === 'Allocated').length,
-      waitlisted: allEntries.filter((e) => e.status === 'Waitlisted').length,
-      total: allEntries.length,
-    };
-
-    let filtered = allEntries;
+    let filtered = roundSnap.entries;
     if (query.hostel && query.hostel !== 'all') {
       filtered = filtered.filter((e) => e.hostelName.toLowerCase() === query.hostel!.toLowerCase());
     }
@@ -415,14 +492,15 @@ export class PublishedMeritService {
     const pageRows = filtered.slice(start, start + pageSize).map((e) => serializePublicEntry(e, false));
 
     return {
-      roundNumber: round.roundNumber,
-      academicYear: round.academicYear,
-      version: pub.version,
-      publishedAt: pub.publishedAt,
-      feeDeadline: round.deadlineAt,
+      etag: roundSnap.etag,
+      roundNumber: roundSnap.roundNumber,
+      academicYear: roundSnap.academicYear,
+      version: roundSnap.version,
+      publishedAt: roundSnap.publishedAt,
+      feeDeadline: roundSnap.feeDeadline,
       maskCnic: false,
-      counts,
-      filters: { hostels, departments },
+      counts: roundSnap.counts,
+      filters: { hostels: roundSnap.hostels, departments: roundSnap.departments },
       pagination: { page, pageSize, totalFiltered, totalPages },
       rows: pageRows,
     };

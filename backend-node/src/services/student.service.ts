@@ -26,6 +26,7 @@ import { AllocationEngineService } from './allocation-engine.service';
 import { Allocation } from '../entities/Allocation';
 import { generateChallanPdfBuffer, generateReceiptPdfBuffer } from './challan-pdf.service';
 import { isAllocationAccepting } from './hostel.service';
+import { getResidentFeeStatus } from './resident-fee.service';
 import {
   computeValidUptoLabel,
   formatCategoryDisplay,
@@ -288,6 +289,7 @@ export class StudentService {
         disabilities: profile?.disabilities || null,
         specialAccommodation: profile?.disabilities || null,
       },
+      isLocked: Boolean(await this.getLockedCycleApplication(student.studentId)),
     };
   }
 
@@ -618,7 +620,8 @@ export class StudentService {
     }
 
     const lockedApp = await this.getLockedCycleApplication(student.studentId);
-    if (lockedApp) {
+    const isPhotoWhileOpen = docType === 'Photo' && isAllocationAccepting(settings);
+    if (lockedApp && !isPhotoWhileOpen) {
       if (!existingDoc || existingDoc.reviewStatus !== 'Rejected') {
         throw { status: 409, message: 'Your details are locked for this admission cycle.' };
       }
@@ -681,6 +684,11 @@ export class StudentService {
   }
 
   async updateProfile(userId: number, body: any) {
+    const { settings } = await this.getCurrentCycleLabel();
+    if (!isAllocationAccepting(settings)) {
+      throw { status: 423, code: 'ALLOCATION_CLOSED', message: 'Hostel allocation is closed. Your profile is locked.' };
+    }
+
     const student = await this.studentRepo.findOne({
       where: { userId },
       relations: ['user', 'profile'],
@@ -766,6 +774,9 @@ export class StudentService {
     const block = floor?.block;
     const hostel = block?.hostel;
 
+    const { academicYear } = await this.getCurrentCycleLabel();
+    const feeStatus = await getResidentFeeStatus(student.studentId, academicYear);
+
     return {
       isExistingResident: true,
       residentId: resident.residentId,
@@ -775,7 +786,9 @@ export class StudentService {
       roomNumber: room?.roomNumber || null,
       bedLabel: bed?.bedLabel || null,
       checkInDate: resident.checkInDate ? String(resident.checkInDate) : null,
-      annualFeeStatus: 'Paid',
+      annualFeeStatus: feeStatus.status,
+      annualFeeAcademicYear: feeStatus.academicYear,
+      annualFeeVerifiedAt: feeStatus.verifiedAt,
       canRequestRoomChange: true,
       allowFreshApplication: false,
     };
@@ -1925,6 +1938,7 @@ export class StudentService {
     ]);
     const settingsYear = (settingsRow as any)?.academicYear || (settingsRow as any)?.academicYearLabel;
     const session = journey.application?.academicYear || settingsYear || '2025-2026';
+    const feeStatus = await getResidentFeeStatus(student.studentId, session);
     const cardNumber = formatResidentCardNumber(session, resident.residentId);
     const validUpto = computeValidUptoLabel(settingsYear || session);
     const yearLabel = verifiedInfo?.academicYear
@@ -1957,6 +1971,7 @@ export class StudentService {
           email: hostel.wardenEmail || null,
         },
         roommates,
+        feeStatus,
         challans: challansRes.challans,
         cardPreview: {
           cardNumber,
@@ -2045,6 +2060,81 @@ export class StudentService {
     return resident;
   }
 
+  async getRoomChangeOptions(userId: number) {
+    const resident = await this.requireCurrentResident(userId);
+    const curBed = resident.allocation?.bed;
+    const curRoom = curBed?.room;
+    const curFloor = curRoom?.floor;
+    const curBlock = curFloor?.block;
+    const curHostel = curBlock?.hostel;
+
+    if (!curHostel || !curRoom) {
+      throw { status: 404, message: 'Current hostel or room assignment not found.' };
+    }
+
+    const rows: Array<{
+      blockId: number;
+      blockName: string;
+      roomId: number;
+      roomNumber: string;
+      floorNumber: number;
+      vacantBeds: string | number;
+    }> = await AppDataSource.query(
+      `SELECT bl.BlockId AS blockId,
+              bl.BlockName AS blockName,
+              r.RoomId AS roomId,
+              r.RoomNumber AS roomNumber,
+              f.FloorNumber AS floorNumber,
+              COUNT(b.BedId) AS vacantBeds
+       FROM Beds b
+       INNER JOIN Rooms r ON r.RoomId = b.RoomId AND r.IsActive = 1 AND r.IsDeleted = 0
+       INNER JOIN Floors f ON f.FloorId = r.FloorId
+       INNER JOIN Blocks bl ON bl.BlockId = f.BlockId
+       WHERE bl.HostelId = ?
+         AND r.RoomId != ?
+         AND b.Status = 'Available'
+         AND b.IsActive = 1
+         AND b.IsDeleted = 0
+       GROUP BY bl.BlockId, bl.BlockName, r.RoomId, r.RoomNumber, f.FloorNumber
+       HAVING COUNT(b.BedId) > 0
+       ORDER BY bl.BlockName ASC, r.RoomNumber ASC`,
+      [curHostel.hostelId, curRoom.roomId]
+    );
+
+    const blockMap = new Map<
+      number,
+      {
+        blockId: number;
+        blockName: string;
+        rooms: Array<{ roomId: number; roomNumber: string; floorNumber: number; vacantBeds: number }>;
+      }
+    >();
+
+    for (const row of rows) {
+      const bId = Number(row.blockId);
+      if (!blockMap.has(bId)) {
+        blockMap.set(bId, { blockId: bId, blockName: row.blockName, rooms: [] });
+      }
+      blockMap.get(bId)!.rooms.push({
+        roomId: Number(row.roomId),
+        roomNumber: row.roomNumber,
+        floorNumber: Number(row.floorNumber),
+        vacantBeds: Number(row.vacantBeds),
+      });
+    }
+
+    return {
+      hostelId: curHostel.hostelId,
+      hostelName: curHostel.name,
+      currentBlockId: curBlock?.blockId ?? null,
+      currentBlockName: curBlock?.blockName ?? null,
+      currentRoomId: curRoom.roomId,
+      currentRoomNumber: curRoom.roomNumber,
+      currentBedLabel: curBed?.bedLabel ?? null,
+      blocks: Array.from(blockMap.values()),
+    };
+  }
+
   async getRoomChangeRequests(userId: number) {
     const resident = await this.requireCurrentResident(userId);
     const repo = AppDataSource.getRepository(RoomChangeRequest);
@@ -2060,25 +2150,140 @@ export class StudentService {
       .filter(Boolean)
       .join(' — ');
 
-    return rows.map((r) => ({
-      requestId: r.requestId,
-      residentId: r.residentId,
-      currentHostelRoom: currentLocation || 'Current Room',
-      requestedRoomId: r.requestedRoomId,
-      reason: r.reason || '',
-      status: r.status,
-      adminNote: r.adminNote ?? null,
-      adminRemarks: r.adminNote ?? null,
-      createdAt: r.createdAt,
-    }));
+    const blockIds = Array.from(new Set(rows.map((r) => r.preferredBlockId).filter((x): x is number => Boolean(x))));
+    const roomIds = Array.from(new Set(rows.map((r) => r.preferredRoomId || r.requestedRoomId).filter((x): x is number => Boolean(x))));
+
+    const blockNames = new Map<number, string>();
+    if (blockIds.length > 0) {
+      const bRows: Array<{ BlockId: number; BlockName: string }> = await AppDataSource.query(
+        `SELECT BlockId, BlockName FROM Blocks WHERE BlockId IN (?)`,
+        [blockIds]
+      );
+      for (const b of bRows) blockNames.set(Number(b.BlockId), b.BlockName);
+    }
+
+    const roomNames = new Map<number, string>();
+    if (roomIds.length > 0) {
+      const rRows: Array<{ RoomId: number; RoomNumber: string }> = await AppDataSource.query(
+        `SELECT RoomId, RoomNumber FROM Rooms WHERE RoomId IN (?)`,
+        [roomIds]
+      );
+      for (const rm of rRows) roomNames.set(Number(rm.RoomId), rm.RoomNumber);
+    }
+
+    return rows.map((r) => {
+      const pRoomId = r.preferredRoomId ?? r.requestedRoomId ?? null;
+      return {
+        requestId: r.requestId,
+        residentId: r.residentId,
+        currentHostelRoom: currentLocation || 'Current Room',
+        requestedRoomId: r.requestedRoomId,
+        preferredBlockId: r.preferredBlockId ?? null,
+        preferredBlockName: r.preferredBlockId ? blockNames.get(r.preferredBlockId) ?? null : null,
+        preferredRoomId: pRoomId,
+        preferredRoomNumber: pRoomId ? roomNames.get(pRoomId) ?? null : null,
+        reason: r.reason || '',
+        status: r.status,
+        adminNote: r.adminNote ?? null,
+        adminRemarks: r.adminNote ?? null,
+        createdAt: r.createdAt,
+      };
+    });
   }
 
-  async createRoomChangeRequest(userId: number, body: { reason?: string; preferredBlock?: string; additionalDetails?: string; requestedRoomId?: number }) {
+  async createRoomChangeRequest(
+    userId: number,
+    body: {
+      reason?: string;
+      preferredBlock?: string;
+      preferredBlockId?: number | null;
+      preferredRoomId?: number | null;
+      additionalDetails?: string;
+      requestedRoomId?: number | null;
+    }
+  ) {
     const resident = await this.requireCurrentResident(userId);
+    const curRoom = resident.allocation?.bed?.room;
+    const curHostel = curRoom?.floor?.block?.hostel;
+    if (!curHostel || !curRoom) {
+      throw { status: 404, message: 'Current hostel or room assignment not found.' };
+    }
+
     const reasonText = (body?.reason || '').trim();
     if (!reasonText) {
       throw { status: 400, code: 'VALIDATION_ERROR', message: 'Reason is required for a room change request.' };
     }
+
+    const repo = AppDataSource.getRepository(RoomChangeRequest);
+    const openExisting = await repo
+      .createQueryBuilder('rcr')
+      .where('rcr.residentId = :rid', { rid: resident.residentId })
+      .andWhere('rcr.status IN (:...openStatuses)', {
+        openStatuses: ['Submitted', 'Pending', 'Under Review', 'In Progress'],
+      })
+      .getOne();
+
+    if (openExisting) {
+      throw {
+        status: 409,
+        code: 'OPEN_REQUEST_EXISTS',
+        message: 'You already have an open room change request.',
+      };
+    }
+
+    let preferredBlockId = body?.preferredBlockId ? Number(body.preferredBlockId) : null;
+    const preferredRoomId = body?.preferredRoomId
+      ? Number(body.preferredRoomId)
+      : body?.requestedRoomId
+        ? Number(body.requestedRoomId)
+        : null;
+
+    if (preferredBlockId) {
+      const bRows: Array<{ BlockId: number; HostelId: number }> = await AppDataSource.query(
+        `SELECT BlockId, HostelId FROM Blocks WHERE BlockId = ?`,
+        [preferredBlockId]
+      );
+      if (!bRows.length || Number(bRows[0].HostelId) !== curHostel.hostelId) {
+        throw { status: 400, message: 'Selected preferred block does not belong to your current hostel.' };
+      }
+    }
+
+    if (preferredRoomId) {
+      if (preferredRoomId === curRoom.roomId) {
+        throw { status: 400, message: 'Preferred room must be different from your current room.' };
+      }
+      const rRows: Array<{ RoomId: number; BlockId: number; HostelId: number; vacantBeds: number }> =
+        await AppDataSource.query(
+          `SELECT r.RoomId AS RoomId,
+                  bl.BlockId AS BlockId,
+                  bl.HostelId AS HostelId,
+                  SUM(CASE WHEN b.Status = 'Available' AND b.IsActive = 1 AND b.IsDeleted = 0 THEN 1 ELSE 0 END) AS vacantBeds
+           FROM Rooms r
+           INNER JOIN Floors f ON f.FloorId = r.FloorId
+           INNER JOIN Blocks bl ON bl.BlockId = f.BlockId
+           LEFT JOIN Beds b ON b.RoomId = r.RoomId
+           WHERE r.RoomId = ? AND r.IsActive = 1 AND r.IsDeleted = 0
+           GROUP BY r.RoomId, bl.BlockId, bl.HostelId`,
+          [preferredRoomId]
+        );
+      if (!rRows.length || Number(rRows[0].HostelId) !== curHostel.hostelId) {
+        throw { status: 400, message: 'Selected preferred room does not belong to your current hostel.' };
+      }
+      if (preferredBlockId && Number(rRows[0].BlockId) !== preferredBlockId) {
+        throw { status: 400, message: 'Selected preferred room does not belong to the selected block.' };
+      }
+      if (!preferredBlockId) {
+        preferredBlockId = Number(rRows[0].BlockId);
+      }
+      if (Number(rRows[0].vacantBeds || 0) <= 0) {
+        throw {
+          status: 409,
+          code: 'ROOM_NOT_VACANT',
+          message: 'That room no longer has a vacant bed. Please choose another.',
+        };
+      }
+    }
+
     const extra = [
       body?.preferredBlock ? `Preferred Block: ${body.preferredBlock.trim()}` : '',
       body?.additionalDetails ? body.additionalDetails.trim() : '',
@@ -2087,10 +2292,11 @@ export class StudentService {
       .join(' | ');
     const fullReason = extra ? `${reasonText} (${extra})` : reasonText;
 
-    const repo = AppDataSource.getRepository(RoomChangeRequest);
     const entity = repo.create({
       residentId: resident.residentId,
-      requestedRoomId: body?.requestedRoomId ? Number(body.requestedRoomId) : null,
+      preferredBlockId,
+      preferredRoomId,
+      requestedRoomId: preferredRoomId,
       reason: fullReason.slice(0, 1000),
       status: 'Submitted',
       statusHistory: [{ from: null, to: 'Submitted', note: null, by: 'Student', at: new Date().toISOString() }],
@@ -2099,6 +2305,8 @@ export class StudentService {
     return {
       requestId: saved.requestId,
       residentId: saved.residentId,
+      preferredBlockId: saved.preferredBlockId,
+      preferredRoomId: saved.preferredRoomId,
       reason: saved.reason,
       status: saved.status,
       createdAt: saved.createdAt,

@@ -1,10 +1,14 @@
 // src/app/admin/residents/resident-management.component.ts
-import { Component, inject, Inject, OnInit, signal, computed } from '@angular/core';
+import { Component, HostListener, inject, Inject, OnInit, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterModule } from '@angular/router';
 import { MatTableModule } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatDatepickerModule } from '@angular/material/datepicker';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
 import { ToastService } from '../../core/toast.service';
 import { MatDialog, MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { finalize } from 'rxjs/operators';
@@ -414,7 +418,20 @@ export class ResidentDetailDialogComponent implements OnInit {
 @Component({
   selector: 'app-resident-management',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatTableModule, MatButtonModule, MatIconModule, MatDialogModule, StudentAvatarComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterModule,
+    MatTableModule,
+    MatButtonModule,
+    MatIconModule,
+    MatDialogModule,
+    MatDatepickerModule,
+    MatFormFieldModule,
+    MatInputModule,
+    StudentAvatarComponent,
+    ModalShellComponent,
+  ],
   template: `
     <div class="resident-page">
       <div class="page-header">
@@ -440,6 +457,14 @@ export class ResidentDetailDialogComponent implements OnInit {
             placeholder="Search by Student Name, Roll No, CNIC, or Hostel..."
           />
         </div>
+        <button class="btn-refresh" (click)="openBulkChallanModal('all')" [disabled]="loading() || residents().length === 0" style="background:#015C3A;color:#fff;border-color:#015C3A;">
+          <mat-icon>receipt_long</mat-icon>
+          <span>Assign to All</span>
+        </button>
+        <button class="btn-refresh" (click)="openBulkChallanModal('selected')" [disabled]="loading() || selectedCount() === 0">
+          <mat-icon>checklist</mat-icon>
+          <span>Assign to Selected ({{ selectedCount() }})</span>
+        </button>
         <button class="btn-refresh" (click)="load()" [disabled]="loading()" title="Refresh List">
           <mat-icon>refresh</mat-icon>
           <span>Refresh</span>
@@ -455,6 +480,25 @@ export class ResidentDetailDialogComponent implements OnInit {
 
       <div class="table-card" *ngIf="!loading() && filteredResidents().length > 0">
         <table mat-table [dataSource]="filteredResidents()" class="resident-table">
+          <ng-container matColumnDef="select">
+            <th mat-header-cell *matHeaderCellDef style="width:42px;">
+              <input
+                type="checkbox"
+                aria-label="Select all visible residents"
+                [checked]="allVisibleSelected()"
+                (change)="toggleSelectAll($any($event.target).checked)"
+              />
+            </th>
+            <td mat-cell *matCellDef="let r">
+              <input
+                type="checkbox"
+                [attr.aria-label]="'Select ' + (r.studentName || 'resident')"
+                [checked]="isSelected(r.residentId)"
+                (change)="toggleSelect(r.residentId, $any($event.target).checked)"
+              />
+            </td>
+          </ng-container>
+
           <ng-container matColumnDef="studentName">
             <th mat-header-cell *matHeaderCellDef>Resident</th>
             <td mat-cell *matCellDef="let r">
@@ -600,6 +644,108 @@ export class ResidentDetailDialogComponent implements OnInit {
           </div>
         </div>
       </div>
+
+      <!-- Bulk Annual Challan Modal -->
+      <app-modal-shell
+        *ngIf="bulkOpen()"
+        title="Assign Annual Challans"
+        subtitle="Issue annual hostel fee challans in one transaction"
+        size="detail"
+        [closeOnBackdrop]="!bulkSubmitting()"
+        [closeOnEsc]="!bulkSubmitting()"
+        (closed)="bulkOpen.set(false)"
+      >
+        <div style="display:flex; flex-direction:column; gap:14px;">
+          <div>
+            <div style="font-size:0.82rem; font-weight:700; color:#013828; margin-bottom:6px;">Target Scope</div>
+            <div style="display:flex; gap:12px; flex-wrap:wrap;">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.88rem; cursor:pointer;">
+                <input type="radio" name="bulkScope" value="all" [ngModel]="bulkScope()" (ngModelChange)="onBulkScopeChange($event)" />
+                All current residents
+              </label>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.88rem; cursor:pointer;">
+                <input type="radio" name="bulkScope" value="filtered" [ngModel]="bulkScope()" (ngModelChange)="onBulkScopeChange($event)" />
+                Current filtered list ({{ filteredResidents().length }})
+              </label>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.88rem; cursor:pointer;" [style.opacity]="selectedCount() === 0 ? '0.5' : '1'">
+                <input type="radio" name="bulkScope" value="selected" [disabled]="selectedCount() === 0" [ngModel]="bulkScope()" (ngModelChange)="onBulkScopeChange($event)" />
+                Selected ({{ selectedCount() }})
+              </label>
+            </div>
+          </div>
+
+          <div *ngIf="bulkPreview() as bp" style="display:grid; grid-template-columns:1fr 1fr; gap:12px; background:#f8fafc; padding:12px; border-radius:10px; border:1px solid #e2e8f0;">
+            <div>
+              <div style="font-size:0.76rem; color:#64748b; font-weight:700; text-transform:uppercase;">Academic Year</div>
+              <div style="font-weight:700; color:#013828;">{{ bp.academicYear }}</div>
+            </div>
+            <div>
+              <div style="font-size:0.76rem; color:#64748b; font-weight:700; text-transform:uppercase;">Annual Fee Amount</div>
+              <div style="font-weight:700; color:#013828;">
+                PKR {{ bp.amount | number:'1.0-0' }}
+                <a routerLink="/admin/settings" (click)="bulkOpen.set(false)" style="font-size:0.78rem; margin-left:6px; color:#015C3A; text-decoration:underline;">Edit in Settings</a>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:700; color:#013828; margin-bottom:4px;">Due Date</label>
+            <mat-form-field appearance="outline" style="width:100%;">
+              <input
+                matInput
+                [matDatepicker]="bulkPicker"
+                [min]="minDueDate"
+                [ngModel]="bulkDueDate()"
+                (ngModelChange)="bulkDueDate.set($event)"
+                (keydown.enter)="$event.preventDefault(); bulkPicker.open()"
+                placeholder="Choose due date"
+              />
+              <mat-datepicker-toggle matSuffix [for]="bulkPicker"></mat-datepicker-toggle>
+              <mat-datepicker #bulkPicker [touchUi]="isCompactScreen()"></mat-datepicker>
+            </mat-form-field>
+          </div>
+
+          <div *ngIf="bulkPreviewLoading()" style="font-size:0.86rem; color:#64748b;">Calculating preview...</div>
+
+          <div *ngIf="!bulkPreviewLoading() && bulkPreview() as bp" style="background:#f4fbf7; border:1px solid #b7d8c4; border-radius:10px; padding:12px;">
+            <div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap;">
+              <div><strong style="color:#166534; font-size:1.1rem;">{{ bp.willAssignCount }}</strong> <span style="font-size:0.88rem; color:#334155;">will be assigned</span></div>
+              <div><strong style="color:#92400e; font-size:1.1rem;">{{ bp.skippedCount }}</strong> <span style="font-size:0.88rem; color:#334155;">skipped</span></div>
+              <button
+                *ngIf="bp.skippedCount > 0"
+                type="button"
+                (click)="showSkippedList.set(!showSkippedList())"
+                style="margin-left:auto; background:none; border:none; color:#015C3A; font-weight:700; font-size:0.82rem; cursor:pointer; text-decoration:underline;"
+              >
+                {{ showSkippedList() ? 'Hide skipped' : 'Show skipped (' + bp.skippedCount + ')' }}
+              </button>
+            </div>
+            <div *ngIf="showSkippedList() && bp.skipped?.length" style="margin-top:10px; max-height:150px; overflow-y:auto; border-top:1px solid #d1fae5; padding-top:8px; font-size:0.8rem;">
+              <div *ngFor="let sk of bp.skipped" style="display:flex; justify-content:space-between; gap:8px; padding:3px 0;">
+                <span><strong>{{ sk.studentName }}</strong> ({{ sk.rollNumber || '#' + sk.residentId }})</span>
+                <span style="color:#92400e;">{{ sk.reason }}</span>
+              </div>
+            </div>
+          </div>
+
+          <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.88rem; font-weight:600; color:#1e293b; cursor:pointer;">
+            <input type="checkbox" [ngModel]="bulkNotify()" (ngModelChange)="bulkNotify.set($event)" />
+            Notify students
+          </label>
+        </div>
+
+        <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn-cancel-dlg" (click)="bulkOpen.set(false)" [disabled]="bulkSubmitting()">Cancel</button>
+          <button
+            type="button"
+            class="btn-confirm-green"
+            (click)="submitBulkChallans()"
+            [disabled]="bulkSubmitting() || bulkPreviewLoading() || !bulkDueDate() || (bulkPreview()?.willAssignCount || 0) === 0"
+          >
+            {{ bulkSubmitting() ? 'Assigning...' : ('Assign ' + (bulkPreview()?.willAssignCount || 0) + ' challans') }}
+          </button>
+        </div>
+      </app-modal-shell>
     </div>
   `,
   styles: [`
@@ -695,7 +841,33 @@ export class ResidentManagementComponent implements OnInit {
   assigningId = signal<number | null>(null);
   regenTarget = signal<ResidentDto | null>(null);
   regeneratingId = signal<number | null>(null);
-  displayed = ['studentName', 'hostelName', 'block', 'room', 'bed', 'status', 'actions'];
+  displayed = ['select', 'studentName', 'hostelName', 'block', 'room', 'bed', 'status', 'actions'];
+
+  selectedIds = signal<Set<number>>(new Set());
+  selectedCount = computed(() => this.selectedIds().size);
+  allVisibleSelected = computed(() => {
+    const list = this.filteredResidents();
+    const sel = this.selectedIds();
+    return list.length > 0 && list.every((r) => !!r.residentId && sel.has(r.residentId));
+  });
+
+  bulkOpen = signal(false);
+  bulkScope = signal<'all' | 'filtered' | 'selected'>('all');
+  bulkPreview = signal<any | null>(null);
+  bulkPreviewLoading = signal(false);
+  bulkSubmitting = signal(false);
+  bulkNotify = signal(true);
+  bulkDueDate = signal<Date | null>(new Date(Date.now() + 15 * 86_400_000));
+  showSkippedList = signal(false);
+  readonly minDueDate = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+  readonly isCompactScreen = signal(typeof window !== 'undefined' && window.innerWidth < 600);
+
+  @HostListener('window:resize')
+  onResize(): void {
+    if (typeof window !== 'undefined') {
+      this.isCompactScreen.set(window.innerWidth < 600);
+    }
+  }
 
   filteredResidents = computed(() => {
     const list = this.residents();
@@ -795,5 +967,108 @@ export class ResidentManagementComponent implements OnInit {
     if (status === 'Rejected') return 'cs-rejected';
     if (status === 'Expired') return 'cs-expired';
     return 'cs-pending';
+  }
+
+  isSelected(residentId: number): boolean {
+    return this.selectedIds().has(residentId);
+  }
+
+  toggleSelect(residentId: number, checked: boolean): void {
+    const next = new Set(this.selectedIds());
+    if (checked) next.add(residentId);
+    else next.delete(residentId);
+    this.selectedIds.set(next);
+  }
+
+  toggleSelectAll(checked: boolean): void {
+    const next = new Set(this.selectedIds());
+    for (const r of this.filteredResidents()) {
+      if (!r.residentId) continue;
+      if (checked) next.add(r.residentId);
+      else next.delete(r.residentId);
+    }
+    this.selectedIds.set(next);
+  }
+
+  openBulkChallanModal(scope: 'all' | 'filtered' | 'selected'): void {
+    this.bulkScope.set(scope);
+    this.showSkippedList.set(false);
+    this.bulkNotify.set(true);
+    this.bulkOpen.set(true);
+    this.loadBulkPreview(scope);
+  }
+
+  onBulkScopeChange(scope: 'all' | 'filtered' | 'selected'): void {
+    this.bulkScope.set(scope);
+    this.loadBulkPreview(scope);
+  }
+
+  private loadBulkPreview(scope: 'all' | 'filtered' | 'selected'): void {
+    let residentIds: number[] | undefined;
+    if (scope === 'selected') {
+      residentIds = Array.from(this.selectedIds());
+    } else if (scope === 'filtered') {
+      residentIds = this.filteredResidents()
+        .map((r) => r.residentId)
+        .filter((id): id is number => Boolean(id));
+    }
+    const apiScope: 'all' | 'filtered' | 'selected' = scope === 'filtered' ? 'selected' : scope;
+
+    this.bulkPreviewLoading.set(true);
+    this.admin
+      .previewBulkResidentChallans({ scope: apiScope, residentIds })
+      .pipe(finalize(() => this.bulkPreviewLoading.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.bulkPreview.set(res);
+          if (res?.defaultDueDate) {
+            const [y, m, d] = String(res.defaultDueDate).split('-').map(Number);
+            if (y && m && d) this.bulkDueDate.set(new Date(y, m - 1, d));
+          }
+        },
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to load challan preview.'),
+      });
+  }
+
+  submitBulkChallans(): void {
+    const dt = this.bulkDueDate();
+    if (!dt || isNaN(dt.getTime())) {
+      this.snack.error('Please select a valid due date.');
+      return;
+    }
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    const dueDate = `${y}-${m}-${d}`;
+
+    const scope = this.bulkScope();
+    const residentIds =
+      scope === 'selected'
+        ? Array.from(this.selectedIds())
+        : scope === 'filtered'
+          ? this.filteredResidents()
+              .map((r) => r.residentId)
+              .filter((id): id is number => Boolean(id))
+          : undefined;
+    const apiScope: 'all' | 'filtered' | 'selected' = scope === 'filtered' ? 'selected' : scope;
+
+    this.bulkSubmitting.set(true);
+    this.admin
+      .assignBulkResidentChallans({
+        scope: apiScope,
+        residentIds,
+        dueDate,
+        notify: this.bulkNotify(),
+      })
+      .pipe(finalize(() => this.bulkSubmitting.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.bulkOpen.set(false);
+          this.selectedIds.set(new Set());
+          this.snack.success(`${res.assigned} assigned, ${res.skipped?.length || 0} skipped`);
+          this.load();
+        },
+        error: (err) => this.snack.error(err?.error?.message || 'Bulk challan assignment failed.'),
+      });
   }
 }

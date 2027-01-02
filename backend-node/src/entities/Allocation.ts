@@ -21,6 +21,18 @@ export class Allocation {
   @Column({ name: 'RoundId', type: 'int', nullable: true })
   roundId!: number | null;
 
+  @Column({ name: 'IsManual', type: 'boolean', default: false })
+  isManual!: boolean;
+
+  @Column({ name: 'ManualAssignedBy', type: 'int', nullable: true })
+  manualAssignedBy!: number | null;
+
+  @Column({ name: 'ManualReason', type: 'varchar', length: 500, nullable: true })
+  manualReason!: string | null;
+
+  @Column({ name: 'QuotaOverride', type: 'boolean', default: false })
+  quotaOverride!: boolean;
+
   @Column({ name: 'AllocatedAt', type: 'datetime' })
   allocatedAt!: Date;
 

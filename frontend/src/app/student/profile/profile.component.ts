@@ -14,6 +14,7 @@ import { StudentPhotoService } from '../../core/student-photo.service';
 import { StudentJourneyService } from '../student-journey.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 import { AllocationStateService } from '../../core/allocation-state.service';
+import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
 
 function pakMobileValidator(ctrl: AbstractControl): ValidationErrors | null {
   const raw = (ctrl.value || '').toString().trim();
@@ -45,7 +46,7 @@ function pastDateValidator(ctrl: AbstractControl): ValidationErrors | null {
 @Component({
   selector: 'app-student-profile',
   standalone: true,
-  imports: [CommonModule, DatePipe, ReactiveFormsModule, StudentAvatarComponent],
+  imports: [CommonModule, DatePipe, ReactiveFormsModule, StudentAvatarComponent, ModalShellComponent],
   templateUrl: './profile.component.html',
   styleUrls: ['./profile.component.css'],
 })
@@ -75,8 +76,16 @@ export class ProfileComponent implements OnInit {
   }
 
   canUploadDoc(doc: StudentDocumentDto): boolean {
-    return this.allocationState.accepting() || (doc as any).reviewStatus === 'Rejected';
+    if (!this.allocationState.accepting()) {
+      return (doc as any).reviewStatus === 'Rejected';
+    }
+    if (this.profile()?.isLocked) {
+      return doc.type === 'Photo' || (doc as any).reviewStatus === 'Rejected';
+    }
+    return true;
   }
+
+  photoCropPreview = signal<{ file: File; dataUrl: string } | null>(null);
 
   profile = signal<StudentProfileDto | null>(null);
   loading = signal<boolean>(true);
@@ -213,6 +222,18 @@ export class ProfileComponent implements OnInit {
       });
       this.form.markAsPristine();
     }
+
+    if (this.isAllocationLocked()) {
+      this.form.disable({ emitEvent: false });
+    } else if (data.isLocked) {
+      this.form.disable({ emitEvent: false });
+      this.form.get('candidateContactNo')?.enable({ emitEvent: false });
+      this.form.get('guardianMobileNo')?.enable({ emitEvent: false });
+    } else {
+      this.form.enable({ emitEvent: false });
+    }
+
+    this.photoService.setMyPhoto(Boolean(data.photo?.hasPhoto), data.photo?.photoVersion ?? null);
     this.loadDocumentPreviews(data.documents || []);
   }
 
@@ -247,6 +268,91 @@ export class ProfileComponent implements OnInit {
     }
   }
 
+  onPhotoBoxFileSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      this.snack.error('Profile photo must be a JPG or PNG image.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      this.snack.error('Profile photo must be 2 MB or smaller.');
+      return;
+    }
+
+    this.checkWhiteBackground(file);
+    const reader = new FileReader();
+    reader.onload = () => {
+      this.photoCropPreview.set({ file, dataUrl: String(reader.result || '') });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  cancelPhotoCrop() {
+    this.photoCropPreview.set(null);
+  }
+
+  confirmPhotoCropUpload() {
+    const crop = this.photoCropPreview();
+    if (!crop) return;
+
+    const img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.width, img.height);
+      const sx = Math.floor((img.width - side) / 2);
+      const sy = Math.floor((img.height - side) / 2);
+      const outSize = Math.min(600, side);
+      const canvas = document.createElement('canvas');
+      canvas.width = outSize;
+      canvas.height = outSize;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, outSize, outSize);
+        const outType = crop.file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        canvas.toBlob(
+          (blob) => {
+            const finalFile =
+              blob && blob.size <= 2 * 1024 * 1024
+                ? new File([blob], crop.file.name, { type: outType })
+                : crop.file;
+            this.uploadPhotoFile(finalFile);
+          },
+          outType,
+          0.9
+        );
+      } else {
+        this.uploadPhotoFile(crop.file);
+      }
+    };
+    img.onerror = () => this.uploadPhotoFile(crop.file);
+    img.src = crop.dataUrl;
+  }
+
+  private uploadPhotoFile(file: File) {
+    this.uploadingType.set('Photo');
+    this.formErrorBanner.set(null);
+    this.profileService
+      .uploadDocument('Photo', file)
+      .pipe(finalize(() => this.uploadingType.set(null)))
+      .subscribe({
+        next: (res) => {
+          this.photoCropPreview.set(null);
+          this.applyProfile(res.profile);
+          this.photoService.bumpMyPhoto(res.profile.photo?.photoVersion);
+          this.journeyService.loadJourney().subscribe({ error: () => {} });
+          this.snack.success('Profile photo updated successfully');
+        },
+        error: (err) => {
+          const msg = err?.error?.message || 'Failed to upload photo.';
+          this.formErrorBanner.set(msg);
+          this.snack.error(msg);
+        },
+      });
+  }
+
   onDocumentSelected(type: StudentDocumentType, event: Event) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -274,6 +380,9 @@ export class ProfileComponent implements OnInit {
       .subscribe({
         next: (res) => {
           this.applyProfile(res.profile);
+          if (type === 'Photo') {
+            this.photoService.bumpMyPhoto(res.profile.photo?.photoVersion);
+          }
           this.journeyService.loadJourney().subscribe({ error: () => {} });
           this.snack.success('Document uploaded successfully');
         },

@@ -1,6 +1,6 @@
 // src/app/core/admin/admin.service.ts
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpContext } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpEvent } from '@angular/common/http';
 import { environment } from '../../environments/environment';
 import { Observable } from 'rxjs';
 import { SILENT_HTTP_ERROR } from '../../interceptors/error.interceptor';
@@ -59,6 +59,22 @@ export class AdminService {
   }
   deactivateHostel(id: number): Observable<void> {
     return this.http.delete<void>(`${this.base}/hostels/${id}`);
+  }
+  uploadHostelImages(id: number, files: File[]): Observable<HttpEvent<{ images: any[] }>> {
+    const fd = new FormData();
+    for (const f of files) {
+      fd.append('files', f, f.name);
+    }
+    return this.http.post<{ images: any[] }>(`${this.base}/hostels/${id}/images`, fd, {
+      reportProgress: true,
+      observe: 'events',
+    });
+  }
+  deleteHostelImage(hostelId: number, imageId: number): Observable<{ images: any[] }> {
+    return this.http.delete<{ images: any[] }>(`${this.base}/hostels/${hostelId}/images/${imageId}`);
+  }
+  reorderHostelImages(hostelId: number, imageIds: number[]): Observable<{ images: any[] }> {
+    return this.http.put<{ images: any[] }>(`${this.base}/hostels/${hostelId}/images/order`, { imageIds });
   }
 
   // Rooms (nested under hostels)
@@ -157,6 +173,40 @@ export class AdminService {
   assignChallan(residentId: number): Observable<any> {
     return this.http.post<any>(`${this.base}/residents/${residentId}/challan`, {});
   }
+  getAssignRoomOptions(applicationId: number): Observable<any> {
+    return this.http.get<any>(`${this.base}/applications/${applicationId}/assign-room/options`);
+  }
+  assignRoomManually(applicationId: number, payload: { bedId: number; reason: string }): Observable<any> {
+    return this.http.post<any>(`${this.base}/applications/${applicationId}/assign-room`, payload);
+  }
+  removeManualAssignment(applicationId: number, reason: string): Observable<any> {
+    return this.http.post<any>(`${this.base}/applications/${applicationId}/remove-assignment`, { reason });
+  }
+  getEligibleApplicantsForBed(bedId: number): Observable<any> {
+    return this.http.get<any>(`${this.base}/beds/${bedId}/eligible-applicants`);
+  }
+  previewBulkResidentChallans(params: {
+    scope: 'all' | 'filtered' | 'selected';
+    hostelId?: number;
+    residentIds?: number[];
+  }): Observable<any> {
+    const q: Record<string, string> = { scope: params.scope };
+    if (params.hostelId) q['hostelId'] = String(params.hostelId);
+    if (params.residentIds?.length) q['residentIds'] = params.residentIds.join(',');
+    return this.http.get<any>(`${this.base}/residents/challans/bulk/preview`, { params: q });
+  }
+  assignBulkResidentChallans(payload: {
+    scope: 'all' | 'filtered' | 'selected';
+    hostelId?: number;
+    residentIds?: number[];
+    dueDate: string;
+    notify: boolean;
+  }): Observable<{ assigned: number; skipped: any[]; failed: any[] }> {
+    return this.http.post<{ assigned: number; skipped: any[]; failed: any[] }>(
+      `${this.base}/residents/challans/bulk`,
+      payload
+    );
+  }
   regenerateResidentCard(residentId: number): Observable<{ message: string; cardToken: string }> {
     return this.http.post<{ message: string; cardToken: string }>(`${this.base}/residents/${residentId}/regenerate-card`, {});
   }
@@ -233,6 +283,12 @@ export class AdminService {
   }
   getMeritRoundReadiness(roundId: number): Observable<any> {
     return this.http.get<any>(`${this.base}/merit/rounds/${roundId}/readiness`);
+  }
+  previewStartNextRound(roundId: number): Observable<any> {
+    return this.http.get<any>(`${this.base}/merit/rounds/${roundId}/start-next/preview`);
+  }
+  startNextRound(roundId: number): Observable<any> {
+    return this.http.post<any>(`${this.base}/merit/rounds/${roundId}/start-next`, { confirm: true });
   }
   generateMerit(roundNumber?: number): Observable<any> {
     return this.http.post<any>(`${this.base}/merit/generate`, roundNumber ? { roundNumber } : {});
@@ -312,10 +368,10 @@ export class AdminService {
   }
 
   // News Bar
-  getNewsBar(): Observable<{ enabled: boolean; items: any[] }> {
+  getNewsBar(): Observable<{ enabled: boolean; speed?: number; items: any[] }> {
     return this.http.get<any>(`${this.base}/news-bar`);
   }
-  updateNewsBar(payload: { enabled: boolean; items: any[] }): Observable<{ enabled: boolean; items: any[] }> {
+  updateNewsBar(payload: { enabled: boolean; speed?: number; items: any[] }): Observable<{ enabled: boolean; speed?: number; items: any[] }> {
     return this.http.put<any>(`${this.base}/news-bar`, payload);
   }
 

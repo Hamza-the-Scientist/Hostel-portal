@@ -634,13 +634,25 @@ export async function ensureSchema(): Promise<void> {
   await addColIfMissing('Complaints', 'AttachmentOriginalName', 'VARCHAR(255) NULL');
   await addColIfMissing('Complaints', 'AttachmentMimeType', 'VARCHAR(100) NULL');
   await addColIfMissing('RoomChangeRequests', 'NewBedId', 'INT NULL');
+  await addColIfMissing('RoomChangeRequests', 'PreferredBlockId', 'INT NULL');
+  await addColIfMissing('RoomChangeRequests', 'PreferredRoomId', 'INT NULL');
+  await addColIfMissing('Allocations', 'IsManual', 'TINYINT(1) NOT NULL DEFAULT 0');
+  await addColIfMissing('Allocations', 'ManualAssignedBy', 'INT NULL');
+  await addColIfMissing('Allocations', 'ManualReason', 'VARCHAR(500) NULL');
+  await addColIfMissing('Allocations', 'QuotaOverride', 'TINYINT(1) NOT NULL DEFAULT 0');
   await addColIfMissing('RoomChangeRequests', 'AdminNote', 'TEXT NULL');
   await addColIfMissing('RoomChangeRequests', 'StatusHistory', 'JSON NULL');
   await addColIfMissing('AdminSettings', 'SlideIntervalSeconds', 'INT NOT NULL DEFAULT 6');
   await addColIfMissing('AdminSettings', 'NewsBarEnabled', 'TINYINT(1) NOT NULL DEFAULT 1');
+  await addColIfMissing('AdminSettings', 'NewsBarSpeed', 'INT NOT NULL DEFAULT 45');
   await addColIfMissing('Announcements', 'Link', 'VARCHAR(255) NULL');
   await addColIfMissing('Announcements', 'SortOrder', 'INT NOT NULL DEFAULT 1');
   await addColIfMissing('SimulatedUniversityRecords', 'BloodGroup', 'VARCHAR(10) NULL');
+  await addColIfMissing('HostelImages', 'SortOrder', 'INT NOT NULL DEFAULT 0');
+  await addColIfMissing('HostelImages', 'StoredName', 'VARCHAR(255) NULL');
+  await addColIfMissing('HostelImages', 'ThumbName', 'VARCHAR(255) NULL');
+  await addColIfMissing('HostelImages', 'MimeType', 'VARCHAR(64) NULL');
+  await addColIfMissing('HostelImages', 'SizeBytes', 'INT NULL');
 
   // ── home_slides table & initial seed ──────────────────────────────────────
   await AppDataSource.query(`
@@ -703,6 +715,10 @@ export async function ensureSchema(): Promise<void> {
   await ensureIndex('allocations', 'IDX_allocations_active_bed', '`IsActive`, `BedId`');
   await ensureIndex('hostel_district_quotas', 'IDX_hdq_hostel_year_round', '`HostelId`, `AcademicYear`, `RoundNumber`');
   await ensureIndex('merit_results', 'IDX_merit_results_year_round', '`AcademicYear`, `RoundNumber`');
+  await ensureIndex('merit_results', 'IDX_merit_results_year_round_rank', '`AcademicYear`, `RoundNumber`, `Rank`');
+  await ensureIndex('allocations', 'IDX_allocations_round_active', '`RoundId`, `IsActive`');
+  await ensureIndex('payment_submissions', 'IDX_payment_submissions_status', '`Status`');
+  await ensureIndex('challans', 'IDX_challans_app_type', '`ApplicationId`, `Type`');
 
   // ── student_feedback table (Part 4) ────────────────────────────────────────
   await AppDataSource.query(`

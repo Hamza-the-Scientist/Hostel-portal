@@ -24,14 +24,12 @@ export class PublicService {
   }
 
   getPublishedMeritLists(): Observable<any> {
-    return this.http.get<any>(`${environment.apiBaseUrl}/public/merit-lists`, {
-      params: { _t: String(Date.now()) },
-    });
+    return this.http.get<any>(`${environment.apiBaseUrl}/public/merit-lists`);
   }
 
   getPublishedMeritRound(roundNumber: number, params: Record<string, string> = {}): Observable<any> {
     return this.http.get<any>(`${environment.apiBaseUrl}/public/merit-lists/${roundNumber}`, {
-      params: { ...params, _t: String(Date.now()) },
+      params,
     });
   }
 }

@@ -53,6 +53,9 @@ export class AdminSettings {
   @Column({ name: 'NewsBarEnabled', type: 'boolean', default: true })
   newsBarEnabled!: boolean;
 
+  @Column({ name: 'NewsBarSpeed', type: 'int', default: 45 })
+  newsBarSpeed!: number;
+
   @CreateDateColumn({ name: 'CreatedAt' })
   createdAt!: Date;
 

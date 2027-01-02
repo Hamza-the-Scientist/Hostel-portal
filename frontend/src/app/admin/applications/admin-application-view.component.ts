@@ -239,6 +239,28 @@ function mapBadgeColorToClass(status: string): string {
 
               <button
                 type="button"
+                class="btn-act btn-eligible"
+                *ngIf="(d.status === AppStatus.UnderProcess || d.status === AppStatus.Waitlisted) && d.processingFee?.status === 'Verified'"
+                [disabled]="acting()"
+                (click)="openAssignRoomPanel()"
+              >
+                <mat-icon>meeting_room</mat-icon>
+                Assign Room
+              </button>
+
+              <button
+                type="button"
+                class="btn-act btn-ineligible"
+                *ngIf="$any(d).allocation?.canRemoveAssignment"
+                [disabled]="acting()"
+                (click)="showRemoveAssignPanel.set(true)"
+              >
+                <mat-icon>link_off</mat-icon>
+                Remove Assignment
+              </button>
+
+              <button
+                type="button"
                 class="btn-act btn-ineligible"
                 *ngIf="d.status === AppStatus.AllocationExpired"
                 [disabled]="acting()"
@@ -247,6 +269,86 @@ function mapBadgeColorToClass(status: string): string {
                 <mat-icon>replay</mat-icon>
                 Re-queue to Waitlist
               </button>
+            </div>
+
+            <!-- Assign Room Manually Panel -->
+            <div class="reason-panel" *ngIf="showAssignRoomPanel()">
+              <div class="reason-panel__title">Assign Room Manually</div>
+              <div *ngIf="assignOptionsLoading()" style="font-size:0.84rem; color:#64748b; padding:6px 0;">Loading available hostels &amp; rooms...</div>
+              <ng-container *ngIf="!assignOptionsLoading() && assignOptions() as opts">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+                  <div>
+                    <label style="display:block; font-size:0.78rem; font-weight:700; color:#334155;">Hostel ({{ opts.gender }})</label>
+                    <select [ngModel]="selHostelId()" (ngModelChange)="onAssignHostelChange($event)" style="width:100%; padding:6px; border:1px solid #cbd5e0; border-radius:6px;">
+                      <option [ngValue]="null">-- Select hostel --</option>
+                      <option *ngFor="let h of opts.hostels" [ngValue]="h.hostelId">
+                        {{ h.name }} {{ h.eligible ? '' : '(Not Eligible)' }}
+                      </option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.78rem; font-weight:700; color:#334155;">Block</label>
+                    <select [ngModel]="selBlockId()" (ngModelChange)="onAssignBlockChange($event)" [disabled]="!selectedAssignHostel()?.eligible" style="width:100%; padding:6px; border:1px solid #cbd5e0; border-radius:6px;">
+                      <option [ngValue]="null">-- Select block --</option>
+                      <option *ngFor="let b of selectedAssignHostel()?.blocks || []" [ngValue]="b.blockId">{{ b.blockName }}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.78rem; font-weight:700; color:#334155;">Room</label>
+                    <select [ngModel]="selRoomId()" (ngModelChange)="onAssignRoomChange($event)" [disabled]="!selBlockId()" style="width:100%; padding:6px; border:1px solid #cbd5e0; border-radius:6px;">
+                      <option [ngValue]="null">-- Select room --</option>
+                      <option *ngFor="let rm of selectedAssignBlock()?.rooms || []" [ngValue]="rm.roomId">
+                        Room {{ rm.roomNumber }} ({{ rm.vacantBeds }} vacant)
+                      </option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.78rem; font-weight:700; color:#334155;">Bed</label>
+                    <select [ngModel]="selBedId()" (ngModelChange)="selBedId.set($event)" [disabled]="!selRoomId()" style="width:100%; padding:6px; border:1px solid #cbd5e0; border-radius:6px;">
+                      <option [ngValue]="null">-- Select bed --</option>
+                      <option *ngFor="let bd of selectedAssignRoom()?.beds || []" [ngValue]="bd.bedId">{{ bd.bedLabel }}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div *ngIf="selectedAssignHostel() as sh" style="margin-bottom:8px;">
+                  <div *ngIf="!sh.eligible" style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:7px 10px; border-radius:6px; font-size:0.82rem; font-weight:600;">
+                    Not Eligible: {{ sh.reasons[0] || 'Ineligible for this hostel' }}
+                  </div>
+                  <div *ngIf="sh.eligible" style="background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; padding:5px 10px; border-radius:6px; font-size:0.8rem; font-weight:600;">
+                    Eligible for {{ sh.name }}
+                  </div>
+                </div>
+
+                <textarea rows="2" [(ngModel)]="assignReason" placeholder="Reason for manual room assignment (required)..."></textarea>
+                <div *ngIf="selBedId()" style="font-size:0.82rem; color:#013828; font-weight:600; margin-bottom:6px;">
+                  Confirm: Assign {{ selectedAssignHostel()?.name }} &bull; {{ selectedAssignBlock()?.blockName }} &bull; Room {{ selectedAssignRoom()?.roomNumber }} &bull; {{ selectedAssignBedLabel() }}
+                </div>
+                <div class="reason-panel__btns">
+                  <button type="button" class="btn-cancel-sm" (click)="showAssignRoomPanel.set(false)" [disabled]="acting()">Cancel</button>
+                  <button
+                    type="button"
+                    class="btn-confirm-sm"
+                    style="background:#015C3A;"
+                    (click)="confirmManualAssign()"
+                    [disabled]="acting() || !selBedId() || !assignReason.trim() || !selectedAssignHostel()?.eligible"
+                  >
+                    {{ acting() ? 'Assigning...' : 'Confirm Assignment' }}
+                  </button>
+                </div>
+              </ng-container>
+            </div>
+
+            <!-- Remove Assignment Panel -->
+            <div class="reason-panel" *ngIf="showRemoveAssignPanel()">
+              <div class="reason-panel__title">Remove Room Assignment</div>
+              <textarea rows="2" [(ngModel)]="removeAssignReason" placeholder="Reason for removing assignment (optional)..."></textarea>
+              <div class="reason-panel__btns">
+                <button type="button" class="btn-cancel-sm" (click)="showRemoveAssignPanel.set(false)" [disabled]="acting()">Cancel</button>
+                <button type="button" class="btn-confirm-sm" (click)="confirmRemoveAssignment()" [disabled]="acting()">
+                  {{ acting() ? 'Removing...' : 'Confirm Remove' }}
+                </button>
+              </div>
             </div>
 
             <div class="reason-panel" *ngIf="showExtendPanel()">
@@ -454,6 +556,16 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
   extendReason = '';
   showRequeuePanel = signal(false);
   requeueReason = '';
+  showAssignRoomPanel = signal(false);
+  assignOptionsLoading = signal(false);
+  assignOptions = signal<any | null>(null);
+  selHostelId = signal<number | null>(null);
+  selBlockId = signal<number | null>(null);
+  selRoomId = signal<number | null>(null);
+  selBedId = signal<number | null>(null);
+  assignReason = '';
+  showRemoveAssignPanel = signal(false);
+  removeAssignReason = '';
   actionReason = '';
   remarkText = '';
   private changed = false;
@@ -576,6 +688,96 @@ export class AdminApplicationDetailDialogComponent implements OnInit {
           this.loadDetails();
         },
         error: (err) => this.snack.error(err?.error?.message || 'Failed to re-queue application'),
+      });
+  }
+
+  openAssignRoomPanel() {
+    this.showAssignRoomPanel.set(true);
+    this.selHostelId.set(null);
+    this.selBlockId.set(null);
+    this.selRoomId.set(null);
+    this.selBedId.set(null);
+    this.assignReason = '';
+    this.assignOptionsLoading.set(true);
+    this.admin
+      .getAssignRoomOptions(this.data.id)
+      .pipe(finalize(() => this.assignOptionsLoading.set(false)))
+      .subscribe({
+        next: (res) => this.assignOptions.set(res),
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to load room options.'),
+      });
+  }
+
+  selectedAssignHostel(): any {
+    const id = this.selHostelId();
+    return (this.assignOptions()?.hostels || []).find((h: any) => h.hostelId === id) || null;
+  }
+
+  selectedAssignBlock(): any {
+    const id = this.selBlockId();
+    return (this.selectedAssignHostel()?.blocks || []).find((b: any) => b.blockId === id) || null;
+  }
+
+  selectedAssignRoom(): any {
+    const id = this.selRoomId();
+    return (this.selectedAssignBlock()?.rooms || []).find((r: any) => r.roomId === id) || null;
+  }
+
+  selectedAssignBedLabel(): string {
+    const id = this.selBedId();
+    return (this.selectedAssignRoom()?.beds || []).find((b: any) => b.bedId === id)?.bedLabel || '';
+  }
+
+  onAssignHostelChange(val: number | null) {
+    this.selHostelId.set(val);
+    this.selBlockId.set(null);
+    this.selRoomId.set(null);
+    this.selBedId.set(null);
+  }
+
+  onAssignBlockChange(val: number | null) {
+    this.selBlockId.set(val);
+    this.selRoomId.set(null);
+    this.selBedId.set(null);
+  }
+
+  onAssignRoomChange(val: number | null) {
+    this.selRoomId.set(val);
+    this.selBedId.set(null);
+  }
+
+  confirmManualAssign() {
+    const bedId = this.selBedId();
+    if (!bedId || !this.assignReason.trim()) return;
+    this.acting.set(true);
+    this.admin
+      .assignRoomManually(this.data.id, { bedId, reason: this.assignReason.trim() })
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.showAssignRoomPanel.set(false);
+          this.changed = true;
+          this.snack.success(res?.message || 'Room assigned manually.');
+          this.loadDetails();
+        },
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to assign room.'),
+      });
+  }
+
+  confirmRemoveAssignment() {
+    this.acting.set(true);
+    this.admin
+      .removeManualAssignment(this.data.id, this.removeAssignReason.trim())
+      .pipe(finalize(() => this.acting.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.showRemoveAssignPanel.set(false);
+          this.removeAssignReason = '';
+          this.changed = true;
+          this.snack.success(res?.message || 'Assignment removed.');
+          this.loadDetails();
+        },
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to remove assignment.'),
       });
   }
 

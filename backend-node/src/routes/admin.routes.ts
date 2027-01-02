@@ -1,6 +1,15 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { AdminController } from '../controllers/admin.controller';
 import { authenticateJWT, requireRole } from '../middleware/auth';
+
+const hostelImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 25 * 1024 * 1024, // 25 MB per image
+    files: 10,
+  },
+});
 
 const router = Router();
 
@@ -15,6 +24,8 @@ router.get('/students/:studentId/details', AdminController.getStudentDetails);
 router.get('/students/:studentId/documents/:type/file', AdminController.getStudentDocumentFile);
 
 router.get('/residents', AdminController.getResidents);
+router.get('/residents/challans/bulk/preview', AdminController.previewBulkResidentChallans);
+router.post('/residents/challans/bulk', AdminController.assignBulkResidentChallans);
 router.get('/residents/:id/details', AdminController.getResidentDetails);
 router.post('/residents/:id/challan', AdminController.assignResidentChallan);
 router.post('/residents/:id/regenerate-card', AdminController.regenerateResidentCard);
@@ -26,6 +37,9 @@ router.post('/challans/:id/reject', AdminController.rejectChallan);
 
 router.get('/applications', AdminController.getApplications);
 router.get('/applications/:id/details', AdminController.getApplicationDetails);
+router.get('/applications/:id/assign-room/options', AdminController.getAssignRoomOptions);
+router.post('/applications/:id/assign-room', AdminController.assignRoomManually);
+router.post('/applications/:id/remove-assignment', AdminController.removeManualAssignment);
 router.post('/applications/:id/verify-fee', AdminController.verifyApplicationFee);
 router.put('/applications/:id/status', AdminController.updateApplicationStatus);
 router.post('/applications/:id/remarks', AdminController.addApplicationRemark);
@@ -39,6 +53,9 @@ router.put('/hostels/:hostelId/quotas', AdminController.saveHostelQuotas);
 router.post('/hostels', AdminController.createHostel);
 router.put('/hostels/:id', AdminController.updateHostel);
 router.delete('/hostels/:id', AdminController.deleteHostel);
+router.post('/hostels/:id/images', hostelImageUpload.array('files', 10), AdminController.uploadHostelImages);
+router.put('/hostels/:id/images/order', AdminController.reorderHostelImages);
+router.delete('/hostels/:id/images/:imageId', AdminController.deleteHostelImage);
 
 // NOTE: '/rooms/hostels' must be registered before '/rooms/:roomId'
 router.get('/rooms/hostels', AdminController.getRoomHostelSummary);
@@ -55,6 +72,7 @@ router.get('/payments/:submissionId/slip', AdminController.getPaymentSubmissionS
 router.post('/payments/:submissionId/verify', AdminController.verifyPaymentSubmission);
 router.post('/payments/:submissionId/reject', AdminController.rejectPaymentSubmission);
 router.get('/room-changes', AdminController.getRoomChangeRequests);
+router.get('/beds/:bedId/eligible-applicants', AdminController.getEligibleApplicantsForBed);
 router.get('/room-changes/available-beds', AdminController.getAvailableBedsForRoomChange);
 router.put('/room-changes/:id/status', AdminController.updateRoomChangeStatus);
 router.get('/complaints', AdminController.getComplaints);
@@ -76,6 +94,8 @@ router.put('/news-bar', AdminController.updateNewsBar);
 
 router.post('/merit/run-eligibility', AdminController.runEligibilityCheck);
 router.get('/merit/rounds/:roundId/readiness', AdminController.getMeritRoundReadiness);
+router.get('/merit/rounds/:roundId/start-next/preview', AdminController.previewStartNextRound);
+router.post('/merit/rounds/:roundId/start-next', AdminController.startNextRound);
 router.post('/merit/generate', AdminController.generateMeritList);
 router.post('/merit/allocate', AdminController.allocateRooms);
 router.get('/merit/results', AdminController.getMeritResults);

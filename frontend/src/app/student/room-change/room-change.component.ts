@@ -1,8 +1,15 @@
 // student/room-change/room-change.component.ts
-import { Component, inject, signal, OnInit } from '@angular/core';
+import { Component, computed, inject, signal, OnInit } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { ResidencyService, StudentResidencyDto, RoomChangeRequestDto } from '../residency.service';
+import { finalize } from 'rxjs/operators';
+import {
+  ResidencyService,
+  StudentResidencyDto,
+  RoomChangeRequestDto,
+  RoomChangeOptionBlock,
+  RoomChangeOptionRoom,
+} from '../residency.service';
 
 @Component({
   selector: 'app-room-change',
@@ -23,8 +30,20 @@ export class RoomChangeComponent implements OnInit {
   readonly requests = signal<RoomChangeRequestDto[]>([]);
   readonly requestsLoading = signal(true);
 
+  // Room change options
+  readonly optionBlocks = signal<RoomChangeOptionBlock[]>([]);
+  readonly optionsLoading = signal(false);
+  readonly selectedBlockId = signal<number | null>(null);
+  readonly selectedRoomId = signal<number | null>(null);
+  readonly availableRoomsForBlock = computed<RoomChangeOptionRoom[]>(() => {
+    const bId = this.selectedBlockId();
+    if (!bId) return [];
+    const block = this.optionBlocks().find((b) => b.blockId === Number(bId));
+    return block ? block.rooms : [];
+  });
+
   // Form state
-  form = { reason: '', preferredBlock: '', additionalDetails: '' };
+  form = { reason: '', additionalDetails: '' };
   readonly reasonError = signal<string | null>(null);
   readonly submitting = signal(false);
   readonly submitError = signal<string | null>(null);
@@ -48,11 +67,32 @@ export class RoomChangeComponent implements OnInit {
           // Guard: redirect non-residents to dashboard
           this.router.navigate(['/student/dashboard']);
         } else {
+          this.loadOptions();
           this.loadRequests();
         }
       },
       error: () => this.router.navigate(['/student/dashboard']),
     });
+  }
+
+  private loadOptions(): void {
+    this.optionsLoading.set(true);
+    this.residencyService
+      .getRoomChangeOptions()
+      .pipe(finalize(() => this.optionsLoading.set(false)))
+      .subscribe({
+        next: (opts) => this.optionBlocks.set(opts?.blocks || []),
+        error: () => this.optionBlocks.set([]),
+      });
+  }
+
+  onBlockChange(val: number | null): void {
+    this.selectedBlockId.set(val ? Number(val) : null);
+    this.selectedRoomId.set(null);
+  }
+
+  onRoomChange(val: number | null): void {
+    this.selectedRoomId.set(val ? Number(val) : null);
   }
 
   private loadRequests(): void {
@@ -120,38 +160,36 @@ export class RoomChangeComponent implements OnInit {
       return;
     }
 
-    const formData = new FormData();
-    formData.append('reason', this.form.reason.trim());
-    if (this.form.preferredBlock.trim()) {
-      formData.append('preferredBlock', this.form.preferredBlock.trim());
-    }
-    if (this.form.additionalDetails.trim()) {
-      formData.append('additionalDetails', this.form.additionalDetails.trim());
-    }
-    const file = this.selectedFile();
-    if (file) {
-      formData.append('attachment', file, file.name);
-    }
-
     this.submitting.set(true);
-    this.residencyService.createRoomChangeRequest(formData).subscribe({
-      next: (created) => {
-        this.requests.update(reqs => [created, ...reqs]);
-        this.resetForm();
-        this.submitSuccess.set(true);
-        this.submitting.set(false);
-        // Auto-scroll to success message
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      },
-      error: (err) => {
-        this.submitError.set(err?.error?.message ?? 'Submission failed. Please try again.');
-        this.submitting.set(false);
-      },
-    });
+    this.residencyService
+      .createRoomChangeRequest({
+        reason: this.form.reason.trim(),
+        preferredBlockId: this.selectedBlockId(),
+        preferredRoomId: this.selectedRoomId(),
+        additionalDetails: this.form.additionalDetails.trim() || undefined,
+      })
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.resetForm();
+          this.submitSuccess.set(true);
+          this.loadRequests();
+          this.loadOptions();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        },
+        error: (err) => {
+          this.submitError.set(err?.error?.message ?? 'Submission failed. Please try again.');
+          if (err?.status === 409) {
+            this.loadOptions();
+          }
+        },
+      });
   }
 
   resetForm(): void {
-    this.form = { reason: '', preferredBlock: '', additionalDetails: '' };
+    this.form = { reason: '', additionalDetails: '' };
+    this.selectedBlockId.set(null);
+    this.selectedRoomId.set(null);
     this.clearFile();
     this.reasonError.set(null);
     this.submitError.set(null);

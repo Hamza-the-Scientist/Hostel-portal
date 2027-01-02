@@ -103,6 +103,7 @@ export interface StudentProfileDto {
     total: number;
     missing: string[];
   };
+  isLocked?: boolean;
 }
 
 export interface UpdateStudentProfileRequest {

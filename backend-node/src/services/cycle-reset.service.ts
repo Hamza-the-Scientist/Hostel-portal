@@ -4,6 +4,7 @@ import { AppDataSource } from '../config/database';
 import { ApplicationStatus } from '../domain/application-status';
 import { AcademicYear } from '../entities/AcademicYear';
 import { AuditLog } from '../entities/AuditLog';
+import { PublishedMeritService } from './published-merit.service';
 import { isDemoResetEnabled, withAllocationLock } from '../utils/allocation-lock';
 
 export type ResetMode = 'merit_only' | 'new_applicants_all';
@@ -496,6 +497,8 @@ export class CycleResetService {
           console.warn('Reset slip file cleanup warning:', fp, err);
         }
       }
+
+      PublishedMeritService.invalidateSnapshot();
 
       return {
         mode,

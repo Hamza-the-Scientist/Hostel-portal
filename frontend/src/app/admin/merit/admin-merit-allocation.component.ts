@@ -1,10 +1,11 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { ToastService } from '../../core/toast.service';
-import { finalize } from 'rxjs/operators';
+import { Subject, Subscription } from 'rxjs';
+import { debounceTime, distinctUntilChanged, finalize } from 'rxjs/operators';
 import { AdminService } from '../../core/admin/admin.service';
 import { StudentAvatarComponent } from '../../shared/student-avatar/student-avatar.component';
 import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.component';
@@ -12,6 +13,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
 @Component({
   selector: 'app-admin-merit-allocation',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     CommonModule,
     FormsModule,
@@ -77,6 +79,17 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
               (click)="promptAction('allocate')"
             >
               Allocate Rooms
+            </button>
+
+            <button
+              type="button"
+              class="btn-outline"
+              style="border-color:#d4af37; color:#013828; font-weight:800;"
+              [disabled]="acting() || !canStartSecondRound()"
+              [title]="startSecondRoundTooltip()"
+              (click)="openStartNextModal()"
+            >
+              Start Round {{ (currentRound()?.roundNumber || 1) + 1 }}
             </button>
 
             <button
@@ -264,8 +277,13 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
           <option value="ResidentActive">Resident Active</option>
           <option value="AllocationExpired">Allocation Expired</option>
         </select>
-        <input type="text" [(ngModel)]="filters.search" (keyup.enter)="loadResults()" placeholder="Search name / roll / CNIC..." />
-        <button type="button" class="btn-outline" (click)="loadResults()">Apply Filters</button>
+        <input type="text" [(ngModel)]="filters.search" (ngModelChange)="onSearchChange($event)" (keyup.enter)="page.set(1); loadResults()" placeholder="Search name / roll / CNIC..." />
+        <button type="button" class="btn-outline" (click)="page.set(1); loadResults()">Apply Filters</button>
+      </div>
+
+      <!-- Progress bar during loading or long actions -->
+      <div *ngIf="loading() || acting()" style="width:100%; height:4px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:10px;">
+        <div style="width:45%; height:100%; background:linear-gradient(90deg, #015C3A, #D4AF37); animation: sdSlide 1.1s infinite ease-in-out;"></div>
       </div>
 
       <!-- Tab 1: Merit List -->
@@ -288,7 +306,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let r of rows()">
+              <tr *ngFor="let r of rows(); trackBy: trackByAppId">
                 <td class="bold">
                   <span *ngIf="r.rank">#{{ r.rank }} <span class="sub" *ngIf="r.districtRank">(D#{{ r.districtRank }})</span></span>
                   <span *ngIf="!r.rank && r.waitlistRank">WL #{{ r.waitlistRank }}</span>
@@ -400,7 +418,7 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let f of feeTracking()">
+              <tr *ngFor="let f of feeTracking(); trackBy: trackByAppId">
                 <td>
                   <div class="stu-cell">
                     <app-student-avatar
@@ -433,12 +451,116 @@ import { ModalShellComponent } from '../../shared/modal-shell/modal-shell.compon
                   >
                     {{ f.feeState }}
                   </span>
+                  <span class="badge" style="margin-left:6px; background:#fef3c7; color:#92400e;" *ngIf="f.isManual">Manual</span>
+                  <span class="badge" style="margin-left:4px; background:#fee2e2; color:#991b1b;" *ngIf="f.quotaOverride">Quota Override</span>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
       </ng-container>
+
+      <!-- Server-side Pagination Bar -->
+      <div *ngIf="totalForActiveTab() > pageSize" style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; padding:10px 14px; background:#fff; border:1px solid #e2e8f0; border-radius:10px; font-size:0.86rem;">
+        <span>Showing page {{ page() }} ({{ totalForActiveTab() }} total records)</span>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn-outline sm" [disabled]="page() <= 1 || loading()" (click)="goToPage(page() - 1)">Previous</button>
+          <button type="button" class="btn-outline sm" [disabled]="page() * pageSize >= totalForActiveTab() || loading()" (click)="goToPage(page() + 1)">Next</button>
+        </div>
+      </div>
+
+      <!-- Start Second Round (Early Close) Confirmation Modal -->
+      <app-modal-shell
+        *ngIf="startNextModalOpen()"
+        [title]="'Close Round ' + (currentRound()?.roundNumber || 1) + ' & Start Round ' + ((currentRound()?.roundNumber || 1) + 1)"
+        subtitle="Release unpaid provisional seats early and open the next round"
+        size="detail"
+        [closeOnBackdrop]="!startingNext()"
+        [closeOnEsc]="!startingNext()"
+        (closed)="startNextModalOpen.set(false)"
+      >
+        <div *ngIf="startNextLoading()" style="padding:1rem 0; color:#64748b;">Loading live round counts...</div>
+        <ng-container *ngIf="!startNextLoading() && startNextPreview() as sp">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:12px;">
+            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:10px;">
+              <div style="font-size:0.75rem; font-weight:700; color:#166534; text-transform:uppercase;">Fees Verified</div>
+              <div style="font-size:1.3rem; font-weight:800; color:#166534;">{{ sp.feeVerifiedCount }}</div>
+              <div style="font-size:0.75rem; color:#15803d;">Keep their seats</div>
+            </div>
+            <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:10px;">
+              <div style="font-size:0.75rem; font-weight:700; color:#1e40af; text-transform:uppercase;">Pending Slips</div>
+              <div style="font-size:1.3rem; font-weight:800; color:#1e40af;">{{ sp.pendingSlipsCount }}</div>
+              <div style="font-size:0.75rem; color:#1d4ed8;">Must be 0 to proceed</div>
+            </div>
+            <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:10px;">
+              <div style="font-size:0.75rem; font-weight:700; color:#991b1b; text-transform:uppercase;">Unpaid to Release</div>
+              <div style="font-size:1.3rem; font-weight:800; color:#991b1b;">{{ sp.unpaidCount }}</div>
+              <div style="font-size:0.75rem; color:#b91c1c;">Released immediately</div>
+            </div>
+            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:10px;">
+              <div style="font-size:0.75rem; font-weight:700; color:#92400e; text-transform:uppercase;">Waitlist Entering</div>
+              <div style="font-size:1.3rem; font-weight:800; color:#92400e;">{{ sp.waitlistedCount }}</div>
+              <div style="font-size:0.75rem; color:#b45309;">Vacant after: {{ sp.vacantTotalAfter }}</div>
+            </div>
+          </div>
+
+          <div *ngIf="sp.pendingSlipsCount > 0" style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-weight:600; font-size:0.88rem;">
+            Blocked: {{ sp.pendingSlipsCount }} payment slip(s) are waiting for verification.
+            <a routerLink="/admin/payments" (click)="startNextModalOpen.set(false)" style="color:#991b1b; text-decoration:underline; margin-left:6px;">Go to Payments tab &rarr;</a>
+          </div>
+
+          <div *ngIf="sp.unpaidCount > 0" style="margin-bottom:12px; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:0.86rem; color:#0f172a;">Unpaid allocations to be released ({{ sp.unpaidCount }})</strong>
+              <button type="button" (click)="showUnpaidList.set(!showUnpaidList())" style="background:none; border:none; color:#015C3A; font-weight:700; font-size:0.82rem; cursor:pointer; text-decoration:underline;">
+                {{ showUnpaidList() ? 'Hide list' : 'Show list' }}
+              </button>
+            </div>
+            <div *ngIf="showUnpaidList()" style="margin-top:8px; max-height:140px; overflow-y:auto; font-size:0.8rem; border-top:1px solid #f1f5f9; padding-top:6px;">
+              <div *ngFor="let u of sp.unpaidList" style="display:flex; justify-content:space-between; padding:3px 0;">
+                <span><strong>{{ u.studentName }}</strong> ({{ u.rollNumber }})</span>
+                <span style="color:#64748b;">{{ u.hostelName }} &bull; Room {{ u.roomNumber }} / {{ u.bedLabel }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+            <div style="font-size:0.8rem; font-weight:700; color:#013828; margin-bottom:6px;">Vacant Beds After Release (Per Hostel)</div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+              <span *ngFor="let h of sp.vacantPerHostelAfter" style="background:#fff; border:1px solid #cbd5e1; border-radius:999px; padding:3px 10px; font-size:0.78rem; font-weight:600;">
+                {{ h.hostelName }}: <strong>{{ h.vacantAfterRelease }}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div style="background:#fffbeb; border:1px solid #fde68a; color:#92400e; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:0.86rem; font-weight:600;">
+            Warning: Unpaid students lose their seat immediately and will not enter the next round. They will be notified.
+          </div>
+
+          <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.88rem; font-weight:700; color:#0f172a; cursor:pointer;">
+            <input type="checkbox" [ngModel]="understandEarlyClose()" (ngModelChange)="understandEarlyClose.set($event)" />
+            I understand that unpaid provisional seats will be released immediately
+          </label>
+        </ng-container>
+
+        <div modal-footer style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn-outline" (click)="startNextModalOpen.set(false)" [disabled]="startingNext()">Cancel</button>
+          <button
+            type="button"
+            class="btn-primary"
+            (click)="confirmStartNextRound()"
+            [disabled]="startingNext() || startNextLoading() || !understandEarlyClose() || !startNextPreview()?.canStartNext"
+          >
+            {{
+              startingNext()
+                ? 'Closing Round...'
+                : (startNextPreview()?.willCreateNextRound
+                    ? ('Close Round ' + (currentRound()?.roundNumber || 1) + ' and Start Round ' + ((currentRound()?.roundNumber || 1) + 1))
+                    : ('Close Round ' + (currentRound()?.roundNumber || 1)))
+            }}
+          </button>
+        </div>
+      </app-modal-shell>
 
       <!-- Confirmation Modal -->
       <app-modal-shell
@@ -803,6 +925,24 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
   resetMode: 'merit_only' | 'new_applicants_all' = 'merit_only';
   resetConfirmText = '';
 
+  readonly page = signal(1);
+  readonly pageSize = 50;
+  readonly paginationMeta = signal<{ totalRows: number; totalExcluded: number; totalFeeTracking: number }>({
+    totalRows: 0,
+    totalExcluded: 0,
+    totalFeeTracking: 0,
+  });
+
+  readonly startNextModalOpen = signal(false);
+  readonly startNextLoading = signal(false);
+  readonly startingNext = signal(false);
+  readonly startNextPreview = signal<any | null>(null);
+  readonly showUnpaidList = signal(false);
+  readonly understandEarlyClose = signal(false);
+
+  private searchInput$ = new Subject<string>();
+  private searchSub?: Subscription;
+
   filters = { hostelId: '', district: '', gender: 'all', status: 'all', search: '' };
   private timerHandle: any = null;
   private clockOffsetMs = 0;
@@ -831,6 +971,12 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit() {
+    this.searchSub = this.searchInput$
+      .pipe(debounceTime(350), distinctUntilChanged())
+      .subscribe(() => {
+        this.page.set(1);
+        this.loadResults();
+      });
     this.admin.getAdminConfig().subscribe({
       next: (cfg) => this.demoResetEnabled.set(Boolean(cfg?.demoResetEnabled)),
       error: () => this.demoResetEnabled.set(false),
@@ -843,6 +989,7 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     if (this.timerHandle) clearInterval(this.timerHandle);
+    this.searchSub?.unsubscribe();
   }
 
   loadHostels() {
@@ -858,9 +1005,90 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
     this.loadResults();
   }
 
+  readonly canStartSecondRound = computed(() => {
+    const cr = this.currentRound();
+    if (!cr || cr.status !== 'Allocated') return false;
+    return (this.summary()?.waitlisted || 0) > 0;
+  });
+
+  startSecondRoundTooltip(): string {
+    const cr = this.currentRound();
+    if (!cr) return 'No active round';
+    if (cr.status !== 'Allocated') return `Available only in Allocated stage (current: ${cr.status})`;
+    if ((this.summary()?.waitlisted || 0) <= 0) return 'No waitlisted applicants in this round';
+    return 'Close this round early and open the next round for waitlisted applicants';
+  }
+
+  trackByAppId(_idx: number, item: any): number {
+    return item.applicationId;
+  }
+
+  totalForActiveTab(): number {
+    const tab = this.activeTab();
+    const m = this.paginationMeta();
+    if (tab === 'merit') return m.totalRows;
+    if (tab === 'excluded') return m.totalExcluded;
+    return m.totalFeeTracking;
+  }
+
+  goToPage(nextPage: number) {
+    this.page.set(Math.max(1, nextPage));
+    this.loadResults();
+  }
+
+  onSearchChange(val: string) {
+    this.filters.search = val;
+    this.searchInput$.next(val);
+  }
+
+  openStartNextModal() {
+    const cr = this.currentRound();
+    if (!cr?.roundId) return;
+    this.understandEarlyClose.set(false);
+    this.showUnpaidList.set(false);
+    this.startNextModalOpen.set(true);
+    this.startNextLoading.set(true);
+    this.admin
+      .previewStartNextRound(cr.roundId)
+      .pipe(finalize(() => this.startNextLoading.set(false)))
+      .subscribe({
+        next: (res) => this.startNextPreview.set(res),
+        error: (err) => {
+          this.startNextModalOpen.set(false);
+          this.snack.error(err?.error?.message || 'Failed to load round close preview.');
+        },
+      });
+  }
+
+  confirmStartNextRound() {
+    const cr = this.currentRound();
+    if (!cr?.roundId || !this.understandEarlyClose()) return;
+    this.startingNext.set(true);
+    this.admin
+      .startNextRound(cr.roundId)
+      .pipe(finalize(() => this.startingNext.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.startNextModalOpen.set(false);
+          if (res?.nextRoundNumber) {
+            this.selectedRoundNumber.set(res.nextRoundNumber);
+            this.snack.success(`Round ${cr.roundNumber} closed. Round ${res.nextRoundNumber} is now open!`);
+          } else {
+            this.snack.success(`Round ${cr.roundNumber} closed. Cycle complete (no remaining waitlist/vacant seats).`);
+          }
+          this.page.set(1);
+          this.loadResults();
+        },
+        error: (err) => this.snack.error(err?.error?.message || 'Failed to close round early.'),
+      });
+  }
+
   loadResults() {
     this.loading.set(true);
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = {
+      page: String(this.page()),
+      pageSize: String(this.pageSize),
+    };
     if (this.selectedRoundNumber()) params['roundNumber'] = String(this.selectedRoundNumber());
     if (this.filters.hostelId) params['hostelId'] = String(this.filters.hostelId);
     if (this.filters.district.trim()) params['district'] = this.filters.district.trim();
@@ -886,6 +1114,13 @@ export class AdminMeritAllocationComponent implements OnInit, OnDestroy {
           this.excluded.set(res.excluded || []);
           this.feeTracking.set(res.feeTracking || []);
           this.quotaUsage.set(res.quotaUsage || []);
+          if (res.pagination) {
+            this.paginationMeta.set({
+              totalRows: res.pagination.totalRows ?? (res.rows || []).length,
+              totalExcluded: res.pagination.totalExcluded ?? (res.excluded || []).length,
+              totalFeeTracking: res.pagination.totalFeeTracking ?? (res.feeTracking || []).length,
+            });
+          }
           this.updateCountdown();
           if (res.currentRound?.roundId) {
             this.loadReadiness(res.currentRound.roundId);

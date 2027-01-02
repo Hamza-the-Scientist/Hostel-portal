@@ -1,8 +1,9 @@
-import { Component, inject, OnInit, OnDestroy, ElementRef, ViewChild, ChangeDetectorRef } from '@angular/core';
+import { Component, inject, OnInit, OnDestroy, ElementRef, ViewChild, ChangeDetectorRef, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { PublicService } from '../public.service';
+import { PublicMeritService } from '../public-merit.service';
 import { HostelSummary, NewsBarItemDto } from '../public.model';
 import { AllocationStateService } from '../../core/allocation-state.service';
 
@@ -18,6 +19,7 @@ export interface HeroSlide {
 export interface InfoSlide {
   id: number;
   image: string;
+  image800: string;
   title: string;
   subtitle: string;
   bullets: { label: string; desc: string }[];
@@ -46,18 +48,18 @@ export interface InfoSlide {
       position: absolute;
       top: 50%;
       transform: translateY(-50%);
-      width: 38px;
-      height: 38px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
-      background: rgba(1, 56, 40, 0.85);
-      border: 1.5px solid var(--color-secondary);
-      color: var(--color-secondary);
+      background: #FFFFFF;
+      border: 2px solid var(--color-secondary);
+      color: #015C3A;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
       z-index: 30;
-      transition: all 250ms ease;
+      transition: all 200ms ease;
       box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35);
       outline: none;
       padding: 0;
@@ -70,6 +72,13 @@ export interface InfoSlide {
       box-shadow: 0 0 15px rgba(212, 175, 55, 0.5);
     }
 
+    .hero-nav-arrow:focus-visible {
+      outline: 3px solid var(--color-secondary);
+      outline-offset: 3px;
+      background: var(--color-secondary);
+      color: #013828;
+    }
+
     .hero-nav-arrow.left { left: 1.5rem; }
     .hero-nav-arrow.right { right: 1.5rem; }
 
@@ -79,7 +88,7 @@ export interface InfoSlide {
     }
 
     @media (max-width: 640px) {
-      .hero-nav-arrow { width: 32px; height: 32px; }
+      .hero-nav-arrow { width: 44px; height: 44px; }
       .hero-nav-arrow.left { left: 0.5rem; }
       .hero-nav-arrow.right { right: 0.5rem; }
     }
@@ -213,21 +222,60 @@ export interface InfoSlide {
       box-shadow: var(--shadow-sm);
     }
     .ticker {
-      display: inline-block;
-      white-space: nowrap;
-      animation: ticker 34s linear infinite;
+      display: flex;
+      align-items: center;
+      width: max-content;
+      will-change: transform;
+      animation: tickerMarquee 30s linear infinite;
+    }
+    .ticker-wrap:hover .ticker,
+    .ticker-wrap:focus-within .ticker {
+      animation-play-state: paused;
+    }
+    .ticker-half {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
     }
     .ticker-item {
-      display: inline-block;
-      padding: 0 2rem;
+      display: inline-flex;
+      align-items: center;
       color: #DC2626;
       font-weight: 700;
+      white-space: nowrap;
     }
-    @keyframes ticker {
-      0% { transform: translate3d(100vw, 0, 0); }
-      10% { transform: translate3d(20vw, 0, 0); }  /* Rushes in very fast over the first 10% of time */
-      95% { transform: translate3d(-100%, 0, 0); } /* Scrolls slowly across the screen */
-      100% { transform: translate3d(-110%, 0, 0); } 
+    .ticker-sep {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 40px;
+      flex-shrink: 0;
+    }
+    .ticker-static {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 1rem;
+      color: #DC2626;
+      font-weight: 700;
+      white-space: normal;
+      text-align: center;
+    }
+    .ticker-link {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .ticker-link:hover,
+    .ticker-link:focus-visible {
+      color: #015C3A;
+    }
+    @keyframes tickerMarquee {
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(-50%, 0, 0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ticker { animation: none !important; }
     }
 
     /* Info Banner Section with Right-Side Dissolving Study Hall Slider */
@@ -326,6 +374,7 @@ export interface InfoSlide {
       z-index: 1;
       pointer-events: none;
       overflow: hidden;
+      background: linear-gradient(135deg, #013828 0%, #015C3A 60%, #0f4c3a 100%);
     }
 
     .info-slide-img {
@@ -371,18 +420,18 @@ export interface InfoSlide {
       position: absolute;
       top: 50%;
       transform: translateY(-50%);
-      width: 38px;
-      height: 38px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
-      background: rgba(1, 56, 40, 0.85);
-      border: 1.5px solid var(--color-secondary);
-      color: var(--color-secondary);
+      background: #FFFFFF;
+      border: 2px solid var(--color-secondary);
+      color: #015C3A;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
       z-index: 30;
-      transition: all 250ms ease;
+      transition: all 200ms ease;
       box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35);
       outline: none;
       padding: 0;
@@ -395,11 +444,18 @@ export interface InfoSlide {
       box-shadow: 0 0 15px rgba(212, 175, 55, 0.5);
     }
 
+    .info-nav-arrow:focus-visible {
+      outline: 3px solid var(--color-secondary);
+      outline-offset: 3px;
+      background: var(--color-secondary);
+      color: #013828;
+    }
+
     .info-nav-arrow.left { left: 1.5rem; }
     .info-nav-arrow.right { right: 1.5rem; }
 
     @media (max-width: 768px) {
-      .info-nav-arrow { width: 32px; height: 32px; }
+      .info-nav-arrow { width: 44px; height: 44px; }
       .info-nav-arrow.left { left: 0.5rem; }
       .info-nav-arrow.right { right: 0.5rem; }
     }
@@ -941,6 +997,7 @@ export interface InfoSlide {
 })
 export class HomeComponent implements OnInit, OnDestroy {
   private publicService = inject(PublicService);
+  private publicMeritService = inject(PublicMeritService);
   private sanitizer = inject(DomSanitizer);
   private cdr = inject(ChangeDetectorRef);
   readonly allocationState = inject(AllocationStateService);
@@ -990,11 +1047,12 @@ export class HomeComponent implements OnInit, OnDestroy {
   isPaused = false;
   private autoSlideTimer: any = null;
 
-  // Info Banner Dataset (5 Variants with Study Hall / Library Imagery)
+  // Info Banner Dataset (5 Variants with Campus & Hostel Imagery)
   infoBannerSlides: InfoSlide[] = [
     {
       id: 1,
-      image: '/images/slide-1.svg',
+      image: '/assets/home/slider/campus-hostels.webp',
+      image800: '/assets/home/slider/campus-hostels-800.webp',
       title: 'University of Sindh Hostels',
       subtitle: 'Located across the scenic Jamshoro campus, our residential halls offer modern accommodation for both male and female scholars.',
       bullets: [
@@ -1005,7 +1063,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 2,
-      image: '/images/slide-2.svg',
+      image: '/assets/home/slider/safe-courtyard.webp',
+      image800: '/assets/home/slider/safe-courtyard-800.webp',
       title: 'Safe, Comfortable & Student-Centric',
       subtitle: 'Dedicated residential blocks designed to provide peace of mind, high security, and a productive environment for academic focus.',
       bullets: [
@@ -1016,7 +1075,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 3,
-      image: '/images/slide-3.svg',
+      image: '/assets/home/slider/study-hall.webp',
+      image800: '/assets/home/slider/study-hall-800.webp',
       title: 'Designed for Academic Focus',
       subtitle: 'Experience living spaces crafted to support late-night study sessions, group discussions, and research work.',
       bullets: [
@@ -1027,7 +1087,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 4,
-      image: '/images/slide-4.svg',
+      image: '/assets/home/slider/student-lounge.webp',
+      image800: '/assets/home/slider/student-lounge-800.webp',
       title: 'A Thriving Student Community',
       subtitle: 'Join thousands of students from diverse regions, building lifelong connections and engaging in campus life.',
       bullets: [
@@ -1038,7 +1099,8 @@ export class HomeComponent implements OnInit, OnDestroy {
     },
     {
       id: 5,
-      image: '/images/slide-5.svg',
+      image: '/assets/home/slider/modern-dorm-room.webp',
+      image800: '/assets/home/slider/modern-dorm-room-800.webp',
       title: 'Effortless Online Room Allotment',
       subtitle: 'Skip long queues and paperwork with our direct portal connecting you to comfortable student housing in just a few clicks.',
       bullets: [
@@ -1049,10 +1111,41 @@ export class HomeComponent implements OnInit, OnDestroy {
     }
   ];
 
+  @ViewChild('tickerHalf') tickerHalfRef?: ElementRef<HTMLElement>;
   currentInfoSlideIndex = 0;
+  infoPaused = false;
   private infoSlideTimer: any = null;
+  private heroTouchStartX = 0;
+  private infoTouchStartX = 0;
+  readonly prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  newsBarSpeed = 45;
+  readonly tickerDurationSec = signal(30);
+  reducedMotionNewsIndex = 0;
+  private reducedNewsTimer: any = null;
   publishedLists: any[] = [];
   slideIntervalMs = 6000;
+
+  get repeatedNewsItems(): NewsBarItemDto[] {
+    if (!this.newsBarItems || this.newsBarItems.length === 0) return [];
+    const minItems = 6;
+    const copies = Math.max(1, Math.ceil(minItems / this.newsBarItems.length));
+    const out: NewsBarItemDto[] = [];
+    for (let i = 0; i < copies; i++) {
+      out.push(...this.newsBarItems);
+    }
+    return out;
+  }
+
+  private recomputeTickerDuration() {
+    setTimeout(() => {
+      const el = this.tickerHalfRef?.nativeElement;
+      const halfWidth = el ? el.offsetWidth : 0;
+      const speed = this.newsBarSpeed > 0 ? this.newsBarSpeed : 45;
+      if (halfWidth > 0) {
+        this.tickerDurationSec.set(Math.max(8, Math.round((halfWidth / speed) * 10) / 10));
+      }
+    }, 50);
+  }
 
   ngOnInit() {
     this.startHeroAutoSlide();
@@ -1070,7 +1163,16 @@ export class HomeComponent implements OnInit, OnDestroy {
       next: (res) => {
         this.newsBarEnabled = Boolean(res?.enabled);
         this.newsBarItems = res?.items || [];
+        this.newsBarSpeed = [30, 45, 70].includes(Number((res as any)?.speed)) ? Number((res as any).speed) : 45;
         this.cdr.detectChanges();
+        if (this.prefersReducedMotion && this.newsBarItems.length > 1) {
+          this.reducedNewsTimer = setInterval(() => {
+            this.reducedMotionNewsIndex = (this.reducedMotionNewsIndex + 1) % this.newsBarItems.length;
+            this.cdr.detectChanges();
+          }, 5000);
+        } else {
+          this.recomputeTickerDuration();
+        }
       },
       error: () => {
         this.newsBarEnabled = false;
@@ -1078,7 +1180,7 @@ export class HomeComponent implements OnInit, OnDestroy {
       }
     });
 
-    this.publicService.getPublishedMeritLists().subscribe({
+    this.publicMeritService.getSummary().subscribe({
       next: (res) => {
         this.publishedLists = res?.lists || [];
         this.cdr.detectChanges();
@@ -1090,14 +1192,60 @@ export class HomeComponent implements OnInit, OnDestroy {
   ngOnDestroy() {
     this.stopHeroAutoSlide();
     this.stopInfoBannerTimer();
+    if (this.reducedNewsTimer) {
+      clearInterval(this.reducedNewsTimer);
+      this.reducedNewsTimer = null;
+    }
   }
 
   // Info Banner Auto Slide Logic (5000ms crossfade cycle)
   startInfoBannerTimer() {
     this.stopInfoBannerTimer();
+    if (this.prefersReducedMotion) return;
     this.infoSlideTimer = setInterval(() => {
-      this.currentInfoSlideIndex = (this.currentInfoSlideIndex + 1) % this.infoBannerSlides.length;
+      if (!this.infoPaused) {
+        this.currentInfoSlideIndex = (this.currentInfoSlideIndex + 1) % this.infoBannerSlides.length;
+      }
     }, 5000);
+  }
+
+  pauseInfoSlider() {
+    this.infoPaused = true;
+  }
+
+  resumeInfoSlider() {
+    this.infoPaused = false;
+  }
+
+  onSlideImgError(event: Event) {
+    const img = event.target as HTMLImageElement | null;
+    if (img) {
+      img.style.display = 'none';
+    }
+  }
+
+  onHeroTouchStart(e: TouchEvent) {
+    this.heroTouchStartX = e.changedTouches[0]?.clientX ?? 0;
+  }
+
+  onHeroTouchEnd(e: TouchEvent) {
+    const dx = (e.changedTouches[0]?.clientX ?? 0) - this.heroTouchStartX;
+    if (Math.abs(dx) > 40) {
+      if (dx < 0) this.nextSlideManual();
+      else this.prevSlide();
+    }
+  }
+
+  onInfoTouchStart(e: TouchEvent) {
+    this.infoTouchStartX = e.changedTouches[0]?.clientX ?? 0;
+  }
+
+  onInfoTouchEnd(e: TouchEvent) {
+    const dx = (e.changedTouches[0]?.clientX ?? 0) - this.infoTouchStartX;
+    if (Math.abs(dx) > 40) {
+      if (dx < 0) this.nextInfoSlideManual();
+      else this.prevInfoSlide();
+    }
   }
 
   stopInfoBannerTimer() {
@@ -1125,6 +1273,7 @@ export class HomeComponent implements OnInit, OnDestroy {
   // Hero Auto Slider Logic
   startHeroAutoSlide() {
     this.stopHeroAutoSlide();
+    if (this.prefersReducedMotion) return;
     this.autoSlideTimer = setInterval(() => {
       if (!this.isPaused) {
         this.nextSlide();

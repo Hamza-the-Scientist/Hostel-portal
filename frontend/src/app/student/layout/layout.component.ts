@@ -57,7 +57,6 @@ export class LayoutComponent {
     if (url.includes('apply'))        return 'Hostel Application';
     if (url.includes('hostel'))       return 'My Hostel';
     if (url.includes('room-change'))  return 'Room Change Request';
-    if (url.includes('merit-result')) return 'Merit Result';
     if (url.includes('challans'))     return 'Challans & Payments';
     if (url.includes('notifications'))return 'Notifications';
     if (url.includes('complaints'))   return 'Complaints & Support';

@@ -6,15 +6,6 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 
-export interface ProcessingFeeChallan {
-  feeId: number;
-  challanNumber: string;
-  amount: number;
-  status: string;
-  createdAt: string;
-  dueDate: string;
-}
-
 export interface StudentResidencyDto {
   isExistingResident: boolean;
   residentId: number | null;
@@ -24,10 +15,35 @@ export interface StudentResidencyDto {
   roomNumber: string | null;
   bedLabel: string | null;
   checkInDate: string | null;
-  annualFeeStatus: string;
-  annualChallan?: ProcessingFeeChallan;
+  annualFeeStatus: 'Paid' | 'Verification Pending' | 'Not Paid' | string;
+  annualFeeAcademicYear?: string;
+  annualFeeVerifiedAt?: string | null;
   canRequestRoomChange: boolean;
   allowFreshApplication: boolean;
+}
+
+export interface RoomChangeOptionRoom {
+  roomId: number;
+  roomNumber: string;
+  floorNumber: number;
+  vacantBeds: number;
+}
+
+export interface RoomChangeOptionBlock {
+  blockId: number;
+  blockName: string;
+  rooms: RoomChangeOptionRoom[];
+}
+
+export interface RoomChangeOptionsDto {
+  hostelId: number;
+  hostelName: string;
+  currentBlockId: number | null;
+  currentBlockName: string | null;
+  currentRoomId: number;
+  currentRoomNumber: string;
+  currentBedLabel: string | null;
+  blocks: RoomChangeOptionBlock[];
 }
 
 export interface RoomChangeRequestDto {
@@ -35,18 +51,17 @@ export interface RoomChangeRequestDto {
   residentId: number;
   currentHostelRoom: string;
   preferredBlock?: string;
+  preferredBlockId?: number | null;
+  preferredBlockName?: string | null;
+  preferredRoomId?: number | null;
+  preferredRoomNumber?: string | null;
   reason: string;
   additionalDetails?: string;
   attachmentUrl?: string;
   status: string;
   adminRemarks?: string;
+  adminNote?: string | null;
   createdAt: string;
-}
-
-export interface VerifyPaymentRequest {
-  feeId: number;
-  transactionReference: string;
-  paymentMethod: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -59,14 +74,9 @@ export class ResidencyService {
     return this.http.get<StudentResidencyDto>(`${this.apiBase}/students/residency`);
   }
 
-  /** POST /api/students/residency/annual-challan — generate annual fee challan */
-  generateAnnualChallan(): Observable<ProcessingFeeChallan> {
-    return this.http.post<ProcessingFeeChallan>(`${this.apiBase}/students/residency/annual-challan`, {});
-  }
-
-  /** POST /api/students/residency/verify-annual-fee — mark annual fee as paid */
-  verifyAnnualFee(request: VerifyPaymentRequest): Observable<StudentResidencyDto> {
-    return this.http.post<StudentResidencyDto>(`${this.apiBase}/students/residency/verify-annual-fee`, request);
+  /** GET /api/students/room-change/options — blocks & vacant rooms in current hostel */
+  getRoomChangeOptions(): Observable<RoomChangeOptionsDto> {
+    return this.http.get<RoomChangeOptionsDto>(`${this.apiBase}/students/room-change/options`);
   }
 
   /** GET /api/students/room-changes — list room change requests for current resident */
@@ -75,12 +85,12 @@ export class ResidencyService {
   }
 
   /** POST /api/students/room-changes — submit new room change request */
-  createRoomChangeRequest(formData: FormData): Observable<RoomChangeRequestDto> {
-    const payload = {
-      preferredBlock: formData.get('preferredBlock') as string | undefined,
-      reason: formData.get('reason') as string | undefined,
-      additionalDetails: formData.get('additionalDetails') as string | undefined,
-    };
+  createRoomChangeRequest(payload: {
+    reason: string;
+    preferredBlockId?: number | null;
+    preferredRoomId?: number | null;
+    additionalDetails?: string;
+  }): Observable<RoomChangeRequestDto> {
     return this.http.post<RoomChangeRequestDto>(`${this.apiBase}/students/room-changes`, payload);
   }
 }

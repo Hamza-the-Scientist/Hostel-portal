@@ -15,6 +15,14 @@ export interface AllocationStatusDto {
   deadline?: string; // ISO date string
 }
 
+export interface HostelImageItemDto {
+  imageId: number;
+  imageUrl: string;
+  thumbUrl?: string;
+  isPrimary: boolean;
+  sortOrder: number;
+}
+
 export interface HostelDto {
   hostelId?: number;
   name: string;
@@ -24,11 +32,13 @@ export interface HostelDto {
   wardenName?: string;
   wardenPhone?: string;
   wardenEmail?: string;
+  allocationOrder?: number;
   totalRooms?: number;
   allotedRooms?: number;
   availableRooms?: number;
   amenities?: string[];
   images?: string[];
+  imageItems?: HostelImageItemDto[];
   eligibilityRequirement?: string;
   isActive?: boolean;
 }

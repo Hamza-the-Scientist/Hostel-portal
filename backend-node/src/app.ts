@@ -23,10 +23,19 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+app.set('trust proxy', 1);
 
 // Disable ETag and prevent 304 Not Modified / stale browser caching on API responses
+// (Except documented cacheable public merit-list & hostel-image endpoints)
 app.set('etag', false);
-app.use('/api', (_req: Request, res: Response, next) => {
+app.use('/api', (req: Request, res: Response, next) => {
+  if (
+    req.path.startsWith('/public/merit-lists') ||
+    req.path.startsWith('/public/hostel-images')
+  ) {
+    next();
+    return;
+  }
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');

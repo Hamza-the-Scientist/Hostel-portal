@@ -33,6 +33,7 @@ import { StudentDocument, StudentDocumentType } from '../entities/StudentDocumen
 import { StudentProfile } from '../entities/StudentProfile';
 import { HomeSlide } from '../entities/HomeSlide';
 import { StudentFeedback } from '../entities/StudentFeedback';
+import { getResidentFeeStatus } from './resident-fee.service';
 import { UPLOAD_ROOT } from './student-documents.service';
 import { isAllocationAccepting } from './hostel.service';
 import {
@@ -507,7 +508,20 @@ export class AdminService {
         occupiedBeds,
         vacantBeds,
         amenities: h.amenities ? h.amenities.map((a) => a.amenityName) : [],
-        images: h.images ? h.images.map((i) => i.imageUrl) : [],
+        images: h.images
+          ? [...h.images].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.imageId - b.imageId).map((i) => i.imageUrl)
+          : [],
+        imageItems: h.images
+          ? [...h.images]
+              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.imageId - b.imageId)
+              .map((i) => ({
+                imageId: i.imageId,
+                imageUrl: i.imageUrl,
+                thumbUrl: i.thumbName ? `/api/public/hostel-images/${h.hostelId}/${i.thumbName}` : i.imageUrl,
+                isPrimary: Boolean(i.isPrimary),
+                sortOrder: i.sortOrder ?? 0,
+              }))
+          : [],
         isActive: h.isActive,
       };
     });
@@ -832,17 +846,28 @@ export class AdminService {
       }
 
       if (body.images !== undefined) {
-        await imgRepo.delete({ hostelId: id });
-        const images = body.images
-          .filter((img) => img && img.trim())
-          .map((img, idx) =>
+        // Keep multipart-uploaded disk images intact; only sync legacy/sample URL entries
+        const existing = await imgRepo.find({ where: { hostelId: id } });
+        const keepUrls = new Set(body.images.map((u) => (u || '').trim()).filter(Boolean));
+        for (const ex of existing) {
+          if (!ex.storedName && !keepUrls.has(ex.imageUrl)) {
+            await imgRepo.delete({ imageId: ex.imageId });
+          }
+        }
+        const remaining = await imgRepo.find({ where: { hostelId: id } });
+        const existingUrlSet = new Set(remaining.map((r) => r.imageUrl));
+        let nextOrder = remaining.length > 0 ? Math.max(...remaining.map((r) => r.sortOrder || 0)) + 1 : 0;
+        const newImages = body.images
+          .filter((img) => img && img.trim() && !/^data:image\//i.test(img.trim()) && !existingUrlSet.has(img.trim()))
+          .map((img) =>
             imgRepo.create({
               hostelId: id,
               imageUrl: img.trim(),
-              isPrimary: idx === 0,
+              isPrimary: remaining.length === 0 && nextOrder === 0,
+              sortOrder: nextOrder++,
             })
           );
-        if (images.length) await imgRepo.save(images);
+        if (newImages.length) await imgRepo.save(newImages);
       }
     });
 
@@ -916,7 +941,20 @@ export class AdminService {
       occupiedBeds,
       vacantBeds,
       amenities: h.amenities ? h.amenities.map((a) => a.amenityName) : [],
-      images: h.images ? h.images.map((i) => i.imageUrl) : [],
+      images: h.images
+        ? [...h.images].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.imageId - b.imageId).map((i) => i.imageUrl)
+        : [],
+      imageItems: h.images
+        ? [...h.images]
+            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.imageId - b.imageId)
+            .map((i) => ({
+              imageId: i.imageId,
+              imageUrl: i.imageUrl,
+              thumbUrl: i.thumbName ? `/api/public/hostel-images/${h.hostelId}/${i.thumbName}` : i.imageUrl,
+              isPrimary: Boolean(i.isPrimary),
+              sortOrder: i.sortOrder ?? 0,
+            }))
+        : [],
       isActive: h.isActive,
     };
   }
@@ -1217,6 +1255,9 @@ export class AdminService {
     const rec = s?.universityRecord;
     const prof = s?.profile;
     const annualFee = Number(settings.annualResidentFee ?? 25000);
+    const feeStatus = s?.studentId
+      ? await getResidentFeeStatus(s.studentId, activeYear.label)
+      : { status: 'Not Paid' as const, academicYear: activeYear.label, verifiedAt: null };
 
     return {
       residentId: r.residentId,
@@ -1250,6 +1291,7 @@ export class AdminService {
       residencyStatus: r.isCurrentResident ? 'Active Resident' : 'Checked Out',
       currentAcademicYear: activeYear.label,
       annualResidentFee: annualFee,
+      annualFeeStatus: feeStatus,
       challans: challans.map((c: any) => ({
         challanId: c.challanId,
         challanNumber: c.challanNumber,
@@ -1348,6 +1390,258 @@ export class AdminService {
       dueDate,
       status: challan.status,
       academicYear: activeYear.label,
+    };
+  }
+
+  private async evaluateBulkChallanCandidates(params: {
+    scope?: string;
+    hostelId?: number;
+    residentIds?: number[];
+  }) {
+    const [activeYear, settings] = await Promise.all([
+      this.getActiveAcademicYear(),
+      this.getOrCreateSettings(),
+    ]);
+    const amount = Number(settings.annualResidentFee ?? 25000);
+    const deadlineDays = Math.max(1, Number(settings.allocationPaymentDeadlineDays ?? 15));
+    const defaultDueDate = new Date(Date.now() + deadlineDays * 86_400_000).toISOString().split('T')[0];
+
+    const scope = params.scope === 'selected' || params.scope === 'filtered' ? params.scope : 'all';
+    const qb = this.residentRepo
+      .createQueryBuilder('r')
+      .leftJoinAndSelect('r.allocation', 'alloc')
+      .leftJoinAndSelect('alloc.student', 'st')
+      .leftJoinAndSelect('st.user', 'u')
+      .leftJoinAndSelect('alloc.bed', 'bed')
+      .leftJoinAndSelect('bed.room', 'room')
+      .leftJoinAndSelect('room.floor', 'floor')
+      .leftJoinAndSelect('floor.block', 'block');
+
+    if (scope === 'selected') {
+      const ids = Array.isArray(params.residentIds) ? params.residentIds.filter((n) => Number.isInteger(n) && n > 0) : [];
+      if (ids.length === 0) {
+        return {
+          academicYearId: activeYear.academicYearId,
+          academicYear: activeYear.label,
+          amount,
+          defaultDueDate,
+          willAssign: [],
+          skipped: [],
+        };
+      }
+      qb.where('r.residentId IN (:...ids)', { ids });
+    } else {
+      qb.where('r.isCurrentResident = 1');
+      if (scope === 'filtered' && params.hostelId) {
+        qb.andWhere('block.hostelId = :hostelId', { hostelId: Number(params.hostelId) });
+      }
+    }
+
+    const candidates = await qb.orderBy('r.residentId', 'ASC').getMany();
+    const resIds = candidates.map((c) => c.residentId);
+    const existingSet = new Set<number>();
+    if (resIds.length > 0) {
+      const existingRows: Array<{ ResidentId: number }> = await AppDataSource.query(
+        `SELECT ResidentId FROM Challans WHERE ResidentId IN (?) AND (AcademicYearId = ? OR AcademicYear = ?)`,
+        [resIds, activeYear.academicYearId, activeYear.label]
+      );
+      for (const row of existingRows) {
+        if (row.ResidentId) existingSet.add(Number(row.ResidentId));
+      }
+    }
+
+    const willAssign: Array<{
+      residentId: number;
+      studentId: number | null;
+      userId: number | null;
+      studentName: string;
+      rollNumber: string;
+    }> = [];
+    const skipped: Array<{ id: number; residentId: number; studentName: string; rollNumber: string; reason: string }> = [];
+
+    for (const r of candidates) {
+      const st = r.allocation?.student;
+      const studentName = `${st?.user?.firstName || ''} ${st?.user?.lastName || ''}`.trim() || `Resident #${r.residentId}`;
+      const rollNumber = st?.registrationNumber || '';
+      const isConfirmedCurrent =
+        Boolean(r.isCurrentResident) &&
+        Boolean(r.allocation?.isActive) &&
+        !r.allocation?.isDeleted &&
+        r.allocation?.status === 'Confirmed';
+
+      if (!isConfirmedCurrent) {
+        skipped.push({
+          id: r.residentId,
+          residentId: r.residentId,
+          studentName,
+          rollNumber,
+          reason: 'Not a current resident of a confirmed allocation',
+        });
+        continue;
+      }
+
+      if (existingSet.has(r.residentId)) {
+        skipped.push({
+          id: r.residentId,
+          residentId: r.residentId,
+          studentName,
+          rollNumber,
+          reason: `Already has an annual challan for ${activeYear.label}`,
+        });
+        continue;
+      }
+
+      willAssign.push({
+        residentId: r.residentId,
+        studentId: st?.studentId ?? null,
+        userId: st?.userId ?? null,
+        studentName,
+        rollNumber,
+      });
+    }
+
+    return {
+      academicYearId: activeYear.academicYearId,
+      academicYear: activeYear.label,
+      amount,
+      defaultDueDate,
+      willAssign,
+      skipped,
+    };
+  }
+
+  /** GET /api/admin/residents/challans/bulk/preview */
+  async previewBulkResidentChallans(params: { scope?: string; hostelId?: number; residentIds?: number[] }) {
+    const res = await this.evaluateBulkChallanCandidates(params);
+    return {
+      academicYear: res.academicYear,
+      amount: res.amount,
+      defaultDueDate: res.defaultDueDate,
+      totalCandidates: res.willAssign.length + res.skipped.length,
+      willAssignCount: res.willAssign.length,
+      skippedCount: res.skipped.length,
+      skipped: res.skipped,
+    };
+  }
+
+  /** POST /api/admin/residents/challans/bulk */
+  async assignBulkResidentChallans(
+    body: {
+      scope?: string;
+      residentIds?: number[];
+      hostelId?: number;
+      dueDate?: string;
+      notify?: boolean;
+    },
+    actor: AdminActor
+  ) {
+    const dueStr = String(body?.dueDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueStr)) {
+      throw { status: 400, message: 'A valid due date (YYYY-MM-DD) is required.' };
+    }
+    const todayStr = new Date().toISOString().split('T')[0];
+    if (dueStr < todayStr) {
+      throw { status: 400, message: 'Due date cannot be in the past.' };
+    }
+
+    const notify = body?.notify !== false;
+    const ayInfo = await this.evaluateBulkChallanCandidates({
+      scope: body?.scope,
+      hostelId: body?.hostelId,
+      residentIds: body?.residentIds,
+    });
+
+    if (isNaN(ayInfo.amount) || ayInfo.amount <= 0) {
+      throw { status: 400, message: 'Annual Resident Fee setting must be greater than zero.' };
+    }
+
+    const ayCompact = ayInfo.academicYear.replace(/[^0-9]/g, '') || '2026';
+    const dueAt = new Date(`${dueStr}T23:59:59+05:00`);
+    const now = new Date();
+    let assignedCount = 0;
+    const failed: Array<{ id: number; reason: string }> = [];
+
+    await AppDataSource.transaction(async (manager) => {
+      const chRepo = manager.getRepository(Challan);
+      const nRepo = manager.getRepository(Notification);
+      const auditRepo = manager.getRepository(AuditLog);
+
+      const BATCH = 200;
+      const insertedForNotif: Array<{ userId: number; challanNumber: string }> = [];
+
+      for (let i = 0; i < ayInfo.willAssign.length; i += BATCH) {
+        const slice = ayInfo.willAssign.slice(i, i + BATCH);
+        const rows = slice.map((c) => {
+          const uniq = crypto.randomBytes(3).toString('hex').toUpperCase();
+          const challanNumber = `ANN-${ayCompact}-${c.residentId}-${uniq}`;
+          if (c.userId) {
+            insertedForNotif.push({ userId: c.userId, challanNumber });
+          }
+          return {
+            feeId: null,
+            residentId: c.residentId,
+            studentId: c.studentId,
+            type: 'AnnualResidentFee' as const,
+            academicYearId: ayInfo.academicYearId,
+            academicYear: ayInfo.academicYear,
+            challanNumber,
+            amount: ayInfo.amount,
+            status: 'Issued',
+            issuedAt: now,
+            dueDate: dueStr,
+            dueAt,
+          };
+        });
+
+        const insRes = await chRepo
+          .createQueryBuilder()
+          .insert()
+          .into(Challan)
+          .values(rows)
+          .orIgnore()
+          .execute();
+        assignedCount += Number((insRes.raw as any)?.affectedRows ?? rows.length);
+      }
+
+      if (notify && insertedForNotif.length > 0 && assignedCount > 0) {
+        for (let i = 0; i < insertedForNotif.length; i += BATCH) {
+          const nSlice = insertedForNotif.slice(i, i + BATCH).map((item) => ({
+            userId: item.userId,
+            title: 'Annual Hostel Fee Challan Assigned',
+            message: `Your annual hostel fee challan (${item.challanNumber}) for ${ayInfo.academicYear} of PKR ${ayInfo.amount.toLocaleString()} has been issued. Due date: ${dueStr}.`,
+            type: 'Challan',
+            isRead: false,
+            link: '/student/challans',
+          }));
+          await nRepo.createQueryBuilder().insert().into(Notification).values(nSlice).execute();
+        }
+      }
+
+      await auditRepo.save(
+        auditRepo.create({
+          tableName: 'Challans',
+          recordId: `bulk-${ayInfo.academicYear}`,
+          action: 'INSERT',
+          newValues: {
+            action: 'BULK_ASSIGN_ANNUAL_CHALLANS',
+            scope: body?.scope || 'all',
+            academicYear: ayInfo.academicYear,
+            amount: ayInfo.amount,
+            dueDate: dueStr,
+            assignedCount,
+            skippedCount: ayInfo.skipped.length,
+            notify,
+          },
+          performedByUserId: actor.userId,
+          ipAddress: actor.ipAddress || null,
+        })
+      );
+    });
+
+    return {
+      assigned: assignedCount,
+      skipped: ayInfo.skipped,
+      failed,
     };
   }
 
@@ -1658,6 +1952,28 @@ export class AdminService {
       },
       preferences,
       eligibleHostels,
+      allocation: await (async () => {
+        const activeAlloc = await AppDataSource.getRepository(Allocation).findOne({
+          where: { applicationId: app.applicationId, isActive: true, isDeleted: false },
+          relations: ['bed', 'bed.room', 'bed.room.floor', 'bed.room.floor.block', 'bed.room.floor.block.hostel'],
+        });
+        if (!activeAlloc) return null;
+        const finalCh = await this.challanRepo.findOne({
+          where: { applicationId: app.applicationId, type: 'FinalAllocationFee' },
+        });
+        return {
+          allocationId: activeAlloc.allocationId,
+          status: activeAlloc.status,
+          isManual: Boolean(activeAlloc.isManual),
+          quotaOverride: Boolean(activeAlloc.quotaOverride),
+          manualReason: activeAlloc.manualReason || null,
+          hostelName: activeAlloc.bed?.room?.floor?.block?.hostel?.name || null,
+          blockName: activeAlloc.bed?.room?.floor?.block?.blockName || null,
+          roomNumber: activeAlloc.bed?.room?.roomNumber || null,
+          bedLabel: activeAlloc.bed?.bedLabel || null,
+          canRemoveAssignment: !finalCh || finalCh.status !== 'Verified',
+        };
+      })(),
       processingFee: fee
         ? {
             feeId: fee.feeId,
@@ -2098,6 +2414,7 @@ export class AdminService {
                 allocationId: alloc.allocationId,
                 residentId: alloc.resident?.residentId ?? null,
                 checkInDate: alloc.resident?.checkInDate ?? null,
+                isManual: Boolean(alloc.isManual),
                 hasPhoto: meta?.hasPhoto ?? false,
                 photoVersion: meta?.photoVersion ?? null,
               }
@@ -2549,12 +2866,52 @@ export class AdminService {
     const rows = await this.buildRoomChangesQuery(status).getMany();
     const studentIds = rows.map((r: any) => r.resident?.allocation?.studentId).filter((x: any) => Boolean(x));
     const photoMap = await this.getStudentMetaMap(studentIds);
+
+    const prefBlockIds = Array.from(new Set(rows.map((r: any) => r.preferredBlockId).filter(Boolean)));
+    const prefRoomIds = Array.from(
+      new Set(rows.map((r: any) => r.preferredRoomId || r.requestedRoomId).filter(Boolean))
+    );
+
+    const prefBlockMap = new Map<number, string>();
+    if (prefBlockIds.length > 0) {
+      const bRows: Array<{ BlockId: number; BlockName: string }> = await AppDataSource.query(
+        `SELECT BlockId, BlockName FROM Blocks WHERE BlockId IN (?)`,
+        [prefBlockIds]
+      );
+      for (const b of bRows) prefBlockMap.set(Number(b.BlockId), b.BlockName);
+    }
+
+    const prefRoomMap = new Map<number, { roomNumber: string; blockName: string; vacantBeds: number }>();
+    if (prefRoomIds.length > 0) {
+      const rRows: Array<{ RoomId: number; RoomNumber: string; BlockName: string; vacantBeds: number }> =
+        await AppDataSource.query(
+          `SELECT r.RoomId, r.RoomNumber, bl.BlockName,
+                  SUM(CASE WHEN b.Status = 'Available' AND b.IsActive = 1 AND b.IsDeleted = 0 THEN 1 ELSE 0 END) AS vacantBeds
+           FROM Rooms r
+           INNER JOIN Floors f ON f.FloorId = r.FloorId
+           INNER JOIN Blocks bl ON bl.BlockId = f.BlockId
+           LEFT JOIN Beds b ON b.RoomId = r.RoomId
+           WHERE r.RoomId IN (?)
+           GROUP BY r.RoomId, r.RoomNumber, bl.BlockName`,
+          [prefRoomIds]
+        );
+      for (const rm of rRows) {
+        prefRoomMap.set(Number(rm.RoomId), {
+          roomNumber: rm.RoomNumber,
+          blockName: rm.BlockName,
+          vacantBeds: Number(rm.vacantBeds || 0),
+        });
+      }
+    }
+
     return rows.map((r: any) => {
       const a = r.resident?.allocation;
       const sid = a?.studentId ?? null;
       const photo = sid ? photoMap.get(sid) : undefined;
       const curRoom = a?.bed?.room;
       const req = r.requestedRoom;
+      const pRoomId = r.preferredRoomId ?? r.requestedRoomId ?? null;
+      const pRoomInfo = pRoomId ? prefRoomMap.get(Number(pRoomId)) : undefined;
       return {
         requestId: r.requestId,
         residentId: r.residentId,
@@ -2569,6 +2926,13 @@ export class AdminService {
         currentBed: a?.bed?.bedLabel || null,
         requestedHostel: req?.floor?.block?.hostel?.name || null,
         requestedRoom: req?.roomNumber || null,
+        preferredBlockId: r.preferredBlockId ?? null,
+        preferredBlockName: r.preferredBlockId
+          ? prefBlockMap.get(Number(r.preferredBlockId)) || pRoomInfo?.blockName || null
+          : pRoomInfo?.blockName || null,
+        preferredRoomId: pRoomId,
+        preferredRoomNumber: pRoomInfo?.roomNumber || req?.roomNumber || null,
+        preferredRoomVacantBeds: pRoomInfo ? pRoomInfo.vacantBeds : null,
         newBedId: r.newBedId ?? null,
         reason: r.reason,
         adminNote: r.adminNote ?? null,
@@ -2582,11 +2946,20 @@ export class AdminService {
   async getAvailableBedsForResident(residentId: number) {
     const resident = await this.residentRepo.findOne({
       where: { residentId },
-      relations: ['allocation', 'allocation.student'],
+      relations: [
+        'allocation',
+        'allocation.student',
+        'allocation.bed',
+        'allocation.bed.room',
+        'allocation.bed.room.floor',
+        'allocation.bed.room.floor.block',
+      ],
     });
     const gender = resident?.allocation?.student?.gender;
-    if (!resident || !gender) {
-      throw { status: 404, message: 'Resident or gender not found.' };
+    const currentHostelId = resident?.allocation?.bed?.room?.floor?.block?.hostelId;
+    const currentBedId = resident?.allocation?.bedId;
+    if (!resident || !gender || !currentHostelId) {
+      throw { status: 404, message: 'Resident or hostel assignment not found.' };
     }
 
     const beds = await this.bedRepo
@@ -2597,10 +2970,12 @@ export class AdminService {
       .innerJoinAndSelect('bl.hostel', 'h')
       .where("b.status = 'Available'")
       .andWhere('b.isActive = 1 AND b.isDeleted = 0')
-      .andWhere('r.isActive = 1 AND r.isDeleted = 0')
+      .andWhere('r.isActive = 1 AND r.IsDeleted = 0')
       .andWhere('h.isActive = 1 AND h.isDeleted = 0')
+      .andWhere('h.hostelId = :hostelId', { hostelId: currentHostelId })
+      .andWhere('b.bedId != :currentBedId', { currentBedId: currentBedId || 0 })
       .andWhere('LOWER(h.gender) = :gender', { gender: gender.toLowerCase() })
-      .orderBy('h.name', 'ASC')
+      .orderBy('bl.blockName', 'ASC')
       .addOrderBy('r.roomNumber', 'ASC')
       .addOrderBy('b.bedLabel', 'ASC')
       .getMany();
@@ -2608,7 +2983,9 @@ export class AdminService {
     return beds.map((b) => ({
       bedId: b.bedId,
       bedLabel: b.bedLabel,
+      roomId: b.room?.roomId ?? null,
       roomNumber: b.room?.roomNumber || '',
+      blockId: b.room?.floor?.block?.blockId ?? null,
       blockName: b.room?.floor?.block?.blockName || '',
       hostelName: b.room?.floor?.block?.hostel?.name || '',
     }));
@@ -2896,6 +3273,7 @@ export class AdminService {
     ]);
     return {
       enabled: Boolean(settings.newsBarEnabled ?? true),
+      speed: [30, 45, 70].includes(Number(settings.newsBarSpeed)) ? Number(settings.newsBarSpeed) : 45,
       items: rows.map((r) => ({
         announcementId: r.announcementId,
         text: r.content || r.title || '',
@@ -2911,8 +3289,9 @@ export class AdminService {
   async getPublicNewsBar() {
     const settings = await this.getOrCreateSettings();
     const enabled = Boolean(settings.newsBarEnabled ?? true);
+    const speed = [30, 45, 70].includes(Number(settings.newsBarSpeed)) ? Number(settings.newsBarSpeed) : 45;
     if (!enabled) {
-      return { enabled: false, items: [] };
+      return { enabled: false, speed, items: [] };
     }
 
     const now = new Date();
@@ -2936,6 +3315,7 @@ export class AdminService {
 
     return {
       enabled: true,
+      speed,
       items: visible.map((r) => ({
         announcementId: r.announcementId,
         text: r.content || r.title || '',
@@ -2947,6 +3327,7 @@ export class AdminService {
   async updateAdminNewsBar(
     body: {
       enabled?: boolean;
+      speed?: number;
       items?: Array<{
         text?: string;
         link?: string | null;
@@ -2958,6 +3339,8 @@ export class AdminService {
     actor: AdminActor
   ) {
     const enabled = body?.enabled !== false;
+    const rawSpeed = Number(body?.speed ?? 45);
+    const speed = [30, 45, 70].includes(rawSpeed) ? rawSpeed : 45;
     const rawItems = Array.isArray(body?.items) ? body.items : [];
     if (rawItems.length > 20) {
       throw { status: 400, message: 'Maximum 20 news bar items are allowed.' };
@@ -3018,6 +3401,7 @@ export class AdminService {
       const adminId = adminEntity?.adminId || 1;
 
       settings.newsBarEnabled = enabled;
+      settings.newsBarSpeed = speed;
       await setRepo.save(settings);
 
       await annRepo.createQueryBuilder().delete().from(Announcement).execute();
@@ -3042,7 +3426,7 @@ export class AdminService {
           recordId: 'news-bar',
           action: 'UPDATE',
           oldValues: { enabled: oldEnabled, count: oldCount },
-          newValues: { enabled, count: cleaned.length },
+          newValues: { enabled, speed, count: cleaned.length },
           performedByUserId: actor.userId,
           ipAddress: actor.ipAddress || null,
         })

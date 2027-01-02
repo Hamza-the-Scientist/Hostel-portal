@@ -215,6 +215,11 @@ textarea {
   will-change: opacity, transform;
 }
 
+/* Explicit overlay layering: modal (1200) < CDK overlays / datepicker (1500) < toasts (10000) */
+.cdk-overlay-container {
+  z-index: 1500 !important;
+}
+
 /* Angular Material Dialog Overrides (Uniform 16px radius, 90vh max-height, and safe padding) */
 .mat-mdc-dialog-container,
 .mdc-dialog__container {

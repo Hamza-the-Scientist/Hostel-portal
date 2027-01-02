@@ -1,9 +1,10 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterModule } from '@angular/router';
-import { finalize } from 'rxjs/operators';
-import { PublicService } from '../public.service';
+import { Subject, Subscription } from 'rxjs';
+import { debounceTime, distinctUntilChanged, finalize } from 'rxjs/operators';
+import { PublicMeritService } from '../public-merit.service';
 
 @Component({
   selector: 'app-public-merit-list',
@@ -58,6 +59,17 @@ import { PublicService } from '../public.service';
         </div>
 
         <ng-container *ngIf="roundData() as rd">
+          <!-- 429 Rate Limit Countdown Banner (keeps last good data visible) -->
+          <div
+            class="deadline-note"
+            *ngIf="rateLimitCountdown() > 0"
+            role="status"
+            style="background:#fef3c7; border-color:#f59e0b; color:#92400e;"
+          >
+            <strong>High traffic:</strong> Too many requests. Retrying automatically in
+            <strong>{{ rateLimitCountdown() }}s</strong>...
+          </div>
+
           <!-- Deadline Note -->
           <div class="deadline-note" *ngIf="rd.feeDeadline">
             <strong>Important:</strong> Allocated students must pay the hostel fee before
@@ -92,7 +104,8 @@ import { PublicService } from '../public.service';
                 <input
                   id="pm-search"
                   type="text"
-                  [(ngModel)]="searchQ"
+                  [ngModel]="searchQ"
+                  (ngModelChange)="onSearchInput($event)"
                   (keyup.enter)="applyFilters(1)"
                   placeholder="Search CNIC (at least 4 digits, e.g. 41301)..."
                 />
@@ -249,13 +262,14 @@ import { PublicService } from '../public.service';
     }
   `],
 })
-export class PublicMeritListComponent implements OnInit {
-  private publicSvc = inject(PublicService);
+export class PublicMeritListComponent implements OnInit, OnDestroy {
+  private publicMeritSvc = inject(PublicMeritService);
   private route = inject(ActivatedRoute);
 
   readonly loadingLists = signal(true);
   readonly loadingEntries = signal(false);
   readonly loadError = signal('');
+  readonly rateLimitCountdown = signal(0);
   readonly lists = signal<any[]>([]);
   readonly selectedRound = signal<number | null>(null);
   readonly roundData = signal<any>(null);
@@ -265,8 +279,36 @@ export class PublicMeritListComponent implements OnInit {
   filterDept = 'all';
   searchQ = '';
 
+  private searchInput$ = new Subject<string>();
+  private searchSub?: Subscription;
+  private retryTimer: any = null;
+  private pendingRetryPage = 1;
+
   ngOnInit() {
+    this.searchSub = this.searchInput$
+      .pipe(debounceTime(400), distinctUntilChanged())
+      .subscribe((val) => {
+        this.searchQ = val;
+        this.applyFilters(1);
+      });
     this.loadLists();
+  }
+
+  ngOnDestroy() {
+    this.searchSub?.unsubscribe();
+    this.clearRetryTimer();
+  }
+
+  private clearRetryTimer() {
+    if (this.retryTimer) {
+      clearInterval(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  onSearchInput(value: string) {
+    this.searchQ = value;
+    this.searchInput$.next(value);
   }
 
   loadLists() {
@@ -275,8 +317,8 @@ export class PublicMeritListComponent implements OnInit {
 
     this.loadingLists.set(true);
     this.loadError.set('');
-    this.publicSvc
-      .getPublishedMeritLists()
+    this.publicMeritSvc
+      .getSummary()
       .pipe(finalize(() => this.loadingLists.set(false)))
       .subscribe({
         next: (res) => {
@@ -322,6 +364,9 @@ export class PublicMeritListComponent implements OnInit {
   applyFilters(page: number) {
     const rn = this.selectedRound();
     if (!rn) return;
+    this.clearRetryTimer();
+    this.rateLimitCountdown.set(0);
+
     const params: Record<string, string> = { page: String(page), pageSize: '25' };
     if (this.statusTab !== 'all') params['status'] = this.statusTab;
     if (this.filterHostel !== 'all') params['hostel'] = this.filterHostel;
@@ -329,12 +374,30 @@ export class PublicMeritListComponent implements OnInit {
     if (this.searchQ.trim()) params['q'] = this.searchQ.trim();
 
     this.loadingEntries.set(true);
-    this.publicSvc
-      .getPublishedMeritRound(rn, params)
+    this.publicMeritSvc
+      .getRoundEntries(rn, params)
       .pipe(finalize(() => this.loadingEntries.set(false)))
       .subscribe({
         next: (res) => this.roundData.set(res),
-        error: () => this.roundData.set(null),
+        error: (err) => {
+          if (err?.status === 429) {
+            const retryAfter = Math.max(1, Number(err?.error?.retryAfter || err?.headers?.get?.('Retry-After') || 5));
+            this.pendingRetryPage = page;
+            this.rateLimitCountdown.set(retryAfter);
+            this.retryTimer = setInterval(() => {
+              const cur = this.rateLimitCountdown();
+              if (cur <= 1) {
+                this.clearRetryTimer();
+                this.rateLimitCountdown.set(0);
+                this.applyFilters(this.pendingRetryPage);
+              } else {
+                this.rateLimitCountdown.set(cur - 1);
+              }
+            }, 1000);
+          } else if (!this.roundData()) {
+            this.roundData.set(null);
+          }
+        },
       });
   }
 }
